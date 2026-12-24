@@ -31,6 +31,20 @@ static WipeDraw_t g_origWipeDraw = nullptr;
 
 using EglSwap_t = EGLBoolean (*)(EGLDisplay, EGLSurface);
 static EglSwap_t g_origEglSwap = nullptr;
+static EglSwap_t g_realEglSwap = nullptr;
+
+static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface);
+
+static EGLBoolean CallNextSwap(EGLDisplay dpy, EGLSurface surface) {
+    if (g_origEglSwap && g_origEglSwap != reinterpret_cast<EglSwap_t>(&hooked_eglSwapBuffers)) {
+        return g_origEglSwap(dpy, surface);
+    }
+    if (!g_realEglSwap) {
+        void* egl = dlopen("libEGL.so", RTLD_LAZY);
+        if (egl) g_realEglSwap = reinterpret_cast<EglSwap_t>(dlsym(egl, "eglSwapBuffers"));
+    }
+    return g_realEglSwap ? g_realEglSwap(dpy, surface) : EGL_FALSE;
+}
 
 // Optional game lookup symbol observed in original libpwipe.so (resolved safely via dlsym)
 using GetLastScorer_t = void* (*)();
@@ -127,6 +141,15 @@ static void DrawDebugBar(double now) {
 }
 
 static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
+    static thread_local bool t_inSwap = false;
+    if (t_inSwap) {
+        if (!g_realEglSwap) {
+            void* egl = dlopen("libEGL.so", RTLD_LAZY);
+            if (egl) g_realEglSwap = reinterpret_cast<EglSwap_t>(dlsym(egl, "eglSwapBuffers"));
+        }
+        return g_realEglSwap ? g_realEglSwap(dpy, surface) : EGL_FALSE;
+    }
+    t_inSwap = true;
     g_eglFrames = g_eglFrames + 1;
 
     pthread_mutex_lock(&g_wipeMutex);
@@ -136,7 +159,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
 
     // Fast path when debug mode is off: skip ImGui completely when idle (0% FPS overhead)
     if (!kDebugMode && !doTrigger && !g_wipe.active) {
-        return g_origEglSwap ? g_origEglSwap(dpy, surface) : eglSwapBuffers(dpy, surface);
+        { EGLBoolean ok = CallNextSwap(dpy, surface); t_inSwap = false; return ok; }
     }
 
     EGLint w = 0, h = 0;
@@ -191,14 +214,14 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     }
 
-    return g_origEglSwap ? g_origEglSwap(dpy, surface) : eglSwapBuffers(dpy, surface);
+    { EGLBoolean ok = CallNextSwap(dpy, surface); t_inSwap = false; return ok; }
 }
 
 static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t page) {
     if (*slot == newFn) return false;
     void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(page - 1));
     if (mprotect(start, page, PROT_READ | PROT_WRITE) != 0) return false;
-    if (origOut && *origOut == nullptr) *origOut = *slot;
+    if (origOut && *origOut == nullptr && *slot != newFn) *origOut = *slot;
     __atomic_store_n(slot, newFn, __ATOMIC_SEQ_CST);
     mprotect(start, page, PROT_READ); // restore read-only protection cleanly
     return true;
@@ -243,7 +266,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         const char* name = strtab + symtab[ELF64_R_SYM(plt[i].r_info)].st_name;
         void** slot = reinterpret_cast<void**>(base + plt[i].r_offset);
 
-        if (std::strcmp(name, "eglSwapBuffers") == 0) {
+        if (std::strcmp(name, "eglSwapBuffers") == 0 && std::strstr(info->dlpi_name, "libnba2k20")) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_eglSwapBuffers), reinterpret_cast<void**>(&g_origEglSwap), page)) {
                 g_hookedEgl = true;
                 LOGI("hooked eglSwapBuffers in %s", info->dlpi_name);
