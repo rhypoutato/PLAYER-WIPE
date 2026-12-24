@@ -1,5 +1,5 @@
 #pragma once
-// Phase 2: End of Quarter (EQ1-C — Full-Width Edge-to-Edge Broadcast Ticker)
+// Phase 2: End of Quarter (EQ1-C Final — Simple Clean Broadcast Ticker, Oversized Overlapping Logos)
 // Include after starting_lineup.h (uses player_wipe.h textures/fonts + lineup_detail::Canvas).
 #include "starting_lineup.h"
 
@@ -81,11 +81,11 @@ namespace report_detail {
 inline void DrawLogoLockup(const lineup_detail::Canvas& c, const lineup_detail::Canvas& big,
                            const CachedTexture& nba, float cx, float cy, float h, float alpha) {
     // Small NBA badge + tight red italic "2K" + white "27"
-    const float fSize = h * 0.92f;
+    const float fSize = h * 0.94f;
     const float k2kW  = big.Width("2K", fSize, -1.0f);
     const float k27W  = big.Width("27", fSize, -1.0f);
     const float nbaW  = (nba.id != 0) ? (h * 0.56f) : 0.0f;
-    const float gap   = (nba.id != 0) ? 7.0f : 0.0f;
+    const float gap   = (nba.id != 0) ? 8.0f : 0.0f;
     const float total = nbaW + gap + k2kW + 2.0f + k27W;
     float x = cx - total * 0.5f;
 
@@ -100,7 +100,6 @@ inline void DrawLogoLockup(const lineup_detail::Canvas& c, const lineup_detail::
 
 inline void MakeAbbrev(const char* teamName, const char* logoKey, char* out, size_t outCap) {
     if (!out || outCap < 4) return;
-    // Common NBA mascot/name abbreviations so the ticker reads cleanly
     struct Pair { const char* key; const char* abbr; };
     static const Pair kMap[] = {
         {"hawks","ATL"},{"celtics","BOS"},{"nets","BKN"},{"hornets","CHA"},
@@ -137,6 +136,17 @@ inline void MakeAbbrev(const char* teamName, const char* logoKey, char* out, siz
     out[k] = '\0';
 }
 
+inline void MakeMascot(const char* teamName, const char* logoKey, char* out, size_t outCap) {
+    if (!out || outCap < 2) return;
+    const char* src = (teamName && teamName[0]) ? teamName : (logoKey ? logoKey : "");
+    const char* sp = std::strrchr(src, ' ');
+    const char* word = (sp && sp[1]) ? (sp + 1) : src;
+    size_t i = 0;
+    for (; word[i] && i + 1 < outCap; ++i)
+        out[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(word[i])));
+    out[i] = '\0';
+}
+
 inline const char* QuarterLabel(int q) {
     switch (q) {
         case 1: return "END OF 1ST";
@@ -144,6 +154,15 @@ inline const char* QuarterLabel(int q) {
         case 3: return "END OF 3RD";
         case 4: return "END OF 4TH";
         default: return "END OF QTR";
+    }
+}
+
+inline void FormatLeaderLine(const ReportPlayerLeader& l, char* out, size_t outCap) {
+    const char* hash = std::strchr(l.posNum, '#');
+    if (hash && hash[0]) {
+        std::snprintf(out, outCap, "%s %s - %d PTS  %d REB", l.lastName, hash, l.pts, l.reb);
+    } else {
+        std::snprintf(out, outCap, "%s - %d PTS  %d REB", l.lastName, l.pts, l.reb);
     }
 }
 
@@ -182,7 +201,7 @@ inline void EndQuarter_Draw() {
     const ImU32 awayCol = d.away.secondary ? d.away.secondary : IM_COL32(200, 32, 48, 255);
     const ImU32 homeCol = d.home.secondary ? d.home.secondary : IM_COL32(0, 140, 72, 255);
     const ImU32 kWhite  = IM_COL32(255, 255, 255, 255);
-    const ImU32 kMuted  = IM_COL32(170, 178, 192, 255);
+    const ImU32 kMuted  = IM_COL32(180, 188, 202, 255);
 
     // Full-width edge-to-edge bottom coordinates anchored flush to bottom
     const float barTop  = 576.0f + slide;
@@ -213,67 +232,70 @@ inline void EndQuarter_Draw() {
     c.dl->AddConvexPolyFilled(rightCap, 4, c.C(homeCol));
 
     // Raised overlapping center tab sitting slightly above top seam
-    const float tabW = 410.0f, tabTop = barTop - 16.0f, tabBot = subTop;
+    const float tabW = 352.0f, tabTop = barTop - 16.0f, tabBot = subTop;
     const float tabL = 672.0f - tabW * 0.5f, tabR = 672.0f + tabW * 0.5f;
-    c.dl->AddRectFilled(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(IM_COL32(23, 26, 33, 255)), 6.0f * c.s,
+    c.dl->AddRectFilled(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(IM_COL32(23, 26, 33, 255)), 4.0f * c.s,
                         ImDrawFlags_RoundCornersTop);
-    c.dl->AddRect(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(kWhite, 0.18f), 6.0f * c.s,
+    c.dl->AddRect(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(kWhite, 0.16f), 4.0f * c.s,
                   ImDrawFlags_RoundCornersTop, 1.0f * c.s);
-    // Split accent top hairline on raised tab
-    c.dl->AddLine(c.P(tabL + 4.0f, tabTop), c.P(672.0f, tabTop), c.C(awayCol), 2.5f * c.s);
-    c.dl->AddLine(c.P(672.0f, tabTop), c.P(tabR - 4.0f, tabTop), c.C(homeCol), 2.5f * c.s);
+    // Split accent top bar on raised tab
+    c.dl->AddLine(c.P(tabL + 1.0f, tabTop + 1.0f), c.P(672.0f, tabTop + 1.0f), c.C(awayCol), 3.0f * c.s);
+    c.dl->AddLine(c.P(672.0f, tabTop + 1.0f), c.P(tabR - 1.0f, tabTop + 1.0f), c.C(homeCol), 3.0f * c.s);
 
-    // Inside raised center tab: red pill "END OF 1ST" + NBA 2K27 lockup
-    const float pillX = tabL + 22.0f, pillY = barTop + 26.0f, pillW = 192.0f, pillH = 44.0f;
-    c.dl->AddRectFilled(c.P(pillX, pillY), c.P(pillX + pillW, pillY + pillH),
-                        c.C(IM_COL32(198, 28, 44, 255)), 22.0f * c.s);
-    c.Text(report_detail::QuarterLabel(d.quarter), pillX + pillW * 0.5f, pillY + 9.0f, 26.0f, 0.8f,
-           kWhite, 0.5f, pillW - 18.0f, true);
-    report_detail::DrawLogoLockup(c, big, g_eqTex.nba, tabR - 102.0f, pillY + pillH * 0.5f, 38.0f, alpha);
+    // Center tab vertical 2-line stack: NBA 2K27 (top) + plain bold END OF 1ST (bottom, NO container)
+    report_detail::DrawLogoLockup(c, big, g_eqTex.nba, 672.0f, tabTop + 52.0f, 46.0f, alpha);
+    big.Text(report_detail::QuarterLabel(d.quarter), 672.0f, tabTop + 88.0f, 34.0f, 1.2f,
+             kWhite, 0.5f, tabW - 28.0f, true);
 
-    // Away side: logo + abbrev + huge score
-    char awayScoreStr[12], homeScoreStr[12];
+    const float midY = (barTop + subTop) * 0.5f;
+    char awayScoreStr[12], homeScoreStr[12], awayMascot[32], homeMascot[32];
     std::snprintf(awayScoreStr, sizeof(awayScoreStr), "%d", d.away.score);
     std::snprintf(homeScoreStr, sizeof(homeScoreStr), "%d", d.home.score);
-    const float midY = (barTop + subTop) * 0.5f;
+    report_detail::MakeMascot(d.away.teamName, d.away.logoKey, awayMascot, sizeof(awayMascot));
+    report_detail::MakeMascot(d.home.teamName, d.home.logoKey, homeMascot, sizeof(homeMascot));
+
+    // Away side: oversized logo overlapping top seam + IND/PACERS nudged closer to score
     if (g_eqTex.awayLogo.id != 0)
-        wipe_detail::DrawLogo(c.dl, g_eqTex.awayLogo, c.P(142, midY).x, c.P(142, midY).y, 82.0f * c.s, alpha);
-    big.Text(d.away.abbrev, 206.0f, midY - 26.0f, 52.0f, 1.0f, kWhite, 0.0f, 118.0f, true);
-    big.Text(awayScoreStr, 428.0f, midY - 46.0f, 92.0f, 0.0f, kWhite, 1.0f, 160.0f, true);
+        wipe_detail::DrawLogo(c.dl, g_eqTex.awayLogo, c.P(146.0f, midY - 12.0f).x,
+                              c.P(146.0f, midY - 12.0f).y, 146.0f * c.s, alpha);
+    big.Text(d.away.abbrev, 286.0f, midY - 38.0f, 54.0f, 1.0f, kWhite, 0.5f, 130.0f, true);
+    c.Text(awayMascot, 286.0f, midY + 18.0f, 20.0f, 1.2f, awayCol, 0.5f, 140.0f, true);
+    big.Text(awayScoreStr, 448.0f, midY - 46.0f, 94.0f, 0.0f, kWhite, 1.0f, 140.0f, true);
 
-    // Home side: huge score + abbrev + logo
-    big.Text(homeScoreStr, 916.0f, midY - 46.0f, 92.0f, 0.0f, kWhite, 0.0f, 160.0f, true);
-    big.Text(d.home.abbrev, 1138.0f, midY - 26.0f, 52.0f, 1.0f, kWhite, 1.0f, 118.0f, true);
+    // Home side: huge score + MIA/HEAT nudged closer to score + oversized logo overlapping top seam
+    big.Text(homeScoreStr, 896.0f, midY - 46.0f, 94.0f, 0.0f, kWhite, 0.0f, 140.0f, true);
+    big.Text(d.home.abbrev, 1058.0f, midY - 38.0f, 54.0f, 1.0f, kWhite, 0.5f, 130.0f, true);
+    c.Text(homeMascot, 1058.0f, midY + 18.0f, 20.0f, 1.2f, homeCol, 0.5f, 140.0f, true);
     if (g_eqTex.homeLogo.id != 0)
-        wipe_detail::DrawLogo(c.dl, g_eqTex.homeLogo, c.P(1202, midY).x, c.P(1202, midY).y, 82.0f * c.s, alpha);
+        wipe_detail::DrawLogo(c.dl, g_eqTex.homeLogo, c.P(1198.0f, midY - 12.0f).x,
+                              c.P(1198.0f, midY - 12.0f).y, 146.0f * c.s, alpha);
 
-    // Bottom ticker strip: Away leader (left) | Q1–Q4 splits (center) | Home leader (right)
+    // Bottom ticker strip (ASCII hyphens '-' only — zero '?' missing glyphs)
     const float subMidY = (subTop + barBot) * 0.5f;
-    const float subTxtY = subMidY - 12.0f;
+    const float subTxtY = subMidY - 11.0f;
 
     if (d.away.leader.valid) {
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "%s  %d PTS", d.away.leader.lastName, d.away.leader.pts);
+        char buf[80];
+        report_detail::FormatLeaderLine(d.away.leader, buf, sizeof(buf));
         c.dl->AddCircleFilled(c.P(58.0f, subMidY), 4.5f * c.s, c.C(awayCol));
-        c.Text(buf, 74.0f, subTxtY, 22.0f, 0.6f, kWhite, 0.0f, 300.0f, true);
+        c.Text(buf, 74.0f, subTxtY, 21.0f, 0.5f, kWhite, 0.0f, 360.0f, true);
     }
 
     if (d.home.leader.valid) {
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "%s  %d PTS", d.home.leader.lastName, d.home.leader.pts);
+        char buf[80];
+        report_detail::FormatLeaderLine(d.home.leader, buf, sizeof(buf));
         c.dl->AddCircleFilled(c.P(1286.0f, subMidY), 4.5f * c.s, c.C(homeCol));
-        c.Text(buf, 1270.0f, subTxtY, 22.0f, 0.6f, kWhite, 1.0f, 300.0f, true);
+        c.Text(buf, 1270.0f, subTxtY, 21.0f, 0.5f, kWhite, 1.0f, 360.0f, true);
     }
 
-    // Center quarter split line: Q1 31–26 | Q2 – | Q3 – | Q4 –
     char qLine[128] = {};
     size_t pos = 0;
     for (int i = 0; i < 4; ++i) {
-        if (i > 0 && pos < sizeof(qLine)) pos += std::snprintf(qLine + pos, sizeof(qLine) - pos, "   |   ");
+        if (i > 0 && pos < sizeof(qLine)) pos += std::snprintf(qLine + pos, sizeof(qLine) - pos, "  |  ");
         if (d.qFilled[i])
-            pos += std::snprintf(qLine + pos, sizeof(qLine) - pos, "Q%d  %d–%d", i + 1, d.qAway[i], d.qHome[i]);
+            pos += std::snprintf(qLine + pos, sizeof(qLine) - pos, "Q%d %d-%d", i + 1, d.qAway[i], d.qHome[i]);
         else
-            pos += std::snprintf(qLine + pos, sizeof(qLine) - pos, "Q%d  –", i + 1);
+            pos += std::snprintf(qLine + pos, sizeof(qLine) - pos, "Q%d -", i + 1);
     }
-    c.Text(qLine, 672.0f, subTxtY, 22.0f, 0.4f, kMuted, 0.5f, 540.0f, false);
+    c.Text(qLine, 672.0f, subTxtY, 21.0f, 0.4f, kMuted, 0.5f, 460.0f, false);
 }

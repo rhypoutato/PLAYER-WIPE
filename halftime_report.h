@@ -196,7 +196,7 @@ inline void Halftime_Draw() {
         big.Text(initials, px + pw * 0.5f, py + 120.0f, 132.0f, 2.0f, kWhite, 0.5f, pw - 20.0f, true);
     }
 
-    // Right side of hero: HALFTIME LEADER badge, big name, #num · TEAM, borderless stats
+    // Right side of hero: HALFTIME LEADER badge, big name, #num - TEAM, borderless stats
     const float rX = 590.0f + (1.0f - ease) * 30.0f;
     c.dl->AddRectFilled(c.P(rX, 210.0f), c.P(rX + 194.0f, 240.0f), c.C(leadCol), 5.0f * c.s);
     c.Text("HALFTIME LEADER", rX + 97.0f, 215.0f, 19.0f, 1.0f,
@@ -207,7 +207,7 @@ inline void Halftime_Draw() {
     char subLine[96];
     const char* hash = std::strchr(lead.posNum, '#');
     if (lead.valid && hash)
-        std::snprintf(subLine, sizeof(subLine), "%s  ·  %s", hash, leadTeam.teamName);
+        std::snprintf(subLine, sizeof(subLine), "%s  -  %s", hash, leadTeam.teamName);
     else
         std::snprintf(subLine, sizeof(subLine), "%s", leadTeam.teamName);
     c.Text(subLine, rX, 344.0f, 24.0f, 1.0f, kMuted, 0.0f, 660.0f, false);
@@ -254,7 +254,7 @@ inline void Halftime_Draw() {
                 std::snprintf(qb, sizeof(qb), "%d", qs[i]);
                 c.Text(qb, cols[i + 1], ry + 3.0f, 26.0f, 0.2f, kWhite, 0.5f, 60.0f, true);
             } else {
-                c.Text("–", cols[i + 1], ry + 3.0f, 24.0f, 0.0f, kMuted, 0.5f, 60.0f, false);
+                c.Text("-", cols[i + 1], ry + 3.0f, 24.0f, 0.0f, kMuted, 0.5f, 60.0f, false);
             }
         }
         char tb[12];
