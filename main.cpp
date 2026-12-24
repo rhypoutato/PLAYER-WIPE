@@ -26,7 +26,7 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 
 // Set to false once verified in-game to restore 0% idle overhead & remove debug strip
-static constexpr bool kDebugMode = true;
+static constexpr bool kDebugMode = false;
 
 // Skip calling original Wipe_Draw so the game's default logo wipe is completely removed
 static constexpr bool kHideDefaultWipe = true;

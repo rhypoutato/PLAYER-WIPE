@@ -77,18 +77,25 @@ inline void Wipe_ClearTexCache() {
 inline CachedTexture Wipe_GetTexture(const char* dir, const char* dirAlt, const char* key, const char* tag) {
     if (!dir || !key || key[0] == '\0') return {};
 
-    std::string safe;
-    for (const char* p = key; *p; ++p) {
-        char c = *p;
-        if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-') {
-            safe.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    char safeBuf[96];
+    size_t slen = 0;
+    for (const char* p = key; *p && slen + 1 < sizeof(safeBuf); ++p) {
+        unsigned char uc = static_cast<unsigned char>(*p);
+        if (std::isalnum(uc) || uc == '_' || uc == '-') {
+            safeBuf[slen++] = static_cast<char>(std::tolower(uc));
         }
     }
-    if (safe.empty()) return {};
+    safeBuf[slen] = '\0';
+    if (slen == 0) return {};
 
-    std::string cacheKey = std::string(tag) + ":" + safe;
+    std::string cacheKey;
+    cacheKey.reserve(std::strlen(tag) + 1 + slen);
+    cacheKey.append(tag);
+    cacheKey.push_back(':');
+    cacheKey.append(safeBuf, slen);
     auto it = g_texCache.find(cacheKey);
     if (it != g_texCache.end()) return it->second;
+    const std::string safe(safeBuf, slen);
 
     CachedTexture tex{};
     tex.tried = true;
@@ -340,7 +347,7 @@ inline void DrawNba2k27Lockup(
     const int vtxStart = dl->VtxBuffer.Size;
     DrawTextShadow(dl, numFont, numSz, ImVec2(tx, ty), IM_COL32(232, 25, 44, 255), alpha, "2K");
     const float kW = numFont->CalcTextSizeA(numSz, FLT_MAX, 0.0f, "2K").x;
-    DrawTextShadow(dl, numFont, numSz, ImVec2(tx + kW, ty), IM_COL32(255, 255, 255, 255), alpha, "27");
+    DrawTextShadow(dl, numFont, numSz, ImVec2(tx + kW - 2.0f * scale, ty), IM_COL32(255, 255, 255, 255), alpha, "27");
     for (int i = vtxStart; i < dl->VtxBuffer.Size; ++i) {
         ImDrawVert& v = dl->VtxBuffer[i];
         v.pos.x = tx + (v.pos.x - tx) * 1.3f;
