@@ -23,7 +23,6 @@ inline HalftimeState    g_ht    = {};
 inline HalftimeTexCache g_htTex = {};
 
 inline void Halftime_Trigger(const QuarterReportData& data) {
-    Wipe_ClearTexCache();
     g_htTex     = {};
     g_ht.data   = data;
     g_ht.start  = ImGui::GetTime();
@@ -51,9 +50,9 @@ inline void DrawTugBar(const lineup_detail::Canvas& c, float x, float y, float w
     std::snprintf(aBuf, sizeof(aBuf), "%d", awayVal);
     std::snprintf(hBuf, sizeof(hBuf), "%d", homeVal);
 
-    c.Text(aBuf, x + numW - 8.0f, y, 18.0f, 0.2f, kWhite, 1.0f, numW, true);
-    c.Text(label, midX, y + 1.0f, 15.0f, 0.6f, kMuted, 0.5f, lblW, false);
-    c.Text(hBuf, x + w - numW + 8.0f, y, 18.0f, 0.2f, kWhite, 0.0f, numW, true);
+    c.Text(aBuf, x + numW - 8.0f, y, 18.0f, 0.0f, kWhite, 1.0f, numW, false);
+    c.Text(label, midX, y + 1.0f, 15.0f, 0.4f, kMuted, 0.5f, lblW, false);
+    c.Text(hBuf, x + w - numW + 8.0f, y, 18.0f, 0.0f, kWhite, 0.0f, numW, false);
 
     const float sum = static_cast<float>(std::max(1, awayVal + homeVal));
     const float aFrac = std::clamp(static_cast<float>(awayVal) / sum, 0.08f, 0.92f);
@@ -121,9 +120,9 @@ inline void Halftime_Draw() {
 
     const ImU32 kWhite  = IM_COL32(255, 255, 255, 255);
     const ImU32 kMuted  = IM_COL32(168, 176, 190, 255);
-    const ImU32 awayCol = d.away.secondary ? d.away.secondary : IM_COL32(200, 32, 48, 255);
-    const ImU32 homeCol = d.home.secondary ? d.home.secondary : IM_COL32(0, 140, 72, 255);
-    const ImU32 leadCol = leadTeam.secondary ? leadTeam.secondary : awayCol;
+    ImU32 awayCol = 0, homeCol = 0;
+    report_detail::PickTeamColors(d.away, d.home, awayCol, homeCol);
+    const ImU32 leadCol = awayLeads ? awayCol : homeCol;
 
     // 1) Full-bleed matte dark charcoal backdrop (#121419)
     c.dl->AddRectFilled(ImVec2(0, 0), sz, wipe_detail::WithAlpha(IM_COL32(18, 20, 25, 255), alpha));
@@ -199,8 +198,8 @@ inline void Halftime_Draw() {
     // Right side of hero: HALFTIME LEADER badge, big name, #num - TEAM, borderless stats
     const float rX = 590.0f + (1.0f - ease) * 30.0f;
     c.dl->AddRectFilled(c.P(rX, 210.0f), c.P(rX + 194.0f, 240.0f), c.C(leadCol), 5.0f * c.s);
-    c.Text("HALFTIME LEADER", rX + 97.0f, 215.0f, 19.0f, 1.0f,
-           lineup_detail::OnColor(leadCol), 0.5f, 178.0f, true);
+    c.Text("HALFTIME LEADER", rX + 97.0f, 215.0f, 19.0f, 0.8f,
+           lineup_detail::OnColor(leadCol), 0.5f, 178.0f, false);
 
     big.Text(lead.valid ? lead.lastName : leadTeam.teamName, rX, 250.0f, 92.0f, 1.5f, kWhite, 0.0f, 680.0f, true);
 
@@ -247,19 +246,19 @@ inline void Halftime_Draw() {
 
     auto drawQRow = [&](float ry, const ReportTeamStats& ts, ImU32 col, const int qs[4]) {
         c.dl->AddRectFilled(c.P(bL + 1.0f, ry - 4.0f), c.P(bL + 8.0f, ry + 34.0f), c.C(col));
-        big.Text(ts.abbrev, cols[0], ry + 1.0f, 28.0f, 0.6f, kWhite, 0.0f, 90.0f, true);
+        c.Text(ts.abbrev, cols[0], ry + 2.0f, 26.0f, 0.4f, kWhite, 0.0f, 90.0f, false);
         for (int i = 0; i < 4; ++i) {
             if (d.qFilled[i]) {
                 char qb[12];
                 std::snprintf(qb, sizeof(qb), "%d", qs[i]);
-                c.Text(qb, cols[i + 1], ry + 3.0f, 26.0f, 0.2f, kWhite, 0.5f, 60.0f, true);
+                c.Text(qb, cols[i + 1], ry + 3.0f, 26.0f, 0.0f, kWhite, 0.5f, 60.0f, false);
             } else {
                 c.Text("-", cols[i + 1], ry + 3.0f, 24.0f, 0.0f, kMuted, 0.5f, 60.0f, false);
             }
         }
         char tb[12];
         std::snprintf(tb, sizeof(tb), "%d", ts.score);
-        big.Text(tb, cols[5], ry + 1.0f, 30.0f, 0.2f, kWhite, 0.5f, 80.0f, true);
+        c.Text(tb, cols[5], ry + 1.0f, 28.0f, 0.0f, kWhite, 0.5f, 80.0f, false);
     };
     drawQRow(bT + 56.0f, d.away, awayCol, d.qAway);
     c.dl->AddLine(c.P(bL + 18.0f, bT + 102.0f), c.P(splitX - 18.0f, bT + 102.0f), c.C(kWhite, 0.08f), 1.0f * c.s);

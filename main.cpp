@@ -606,15 +606,15 @@ static bool ReadTeamBoxScore(const void* team, int score, ReportTeamStats& out) 
             report_detail::MakeAbbrev(out.teamName, out.logoKey, out.abbrev, sizeof(out.abbrev));
         }
 
-        const int pts = g_getPts ? g_getPts(pd) : p.pts;
-        const int reb = g_getReb ? g_getReb(pd) : p.reb;
-        const int ast = g_getAst ? g_getAst(pd) : p.ast;
-        const int stl = g_getStl ? g_getStl(pd) : 0;
-        const int blk = g_getBlk ? g_getBlk(pd) : 0;
-        const int tov = g_getTo  ? g_getTo(pd)  : 0;
-        const int fgm = g_getFgm ? g_getFgm(pd) : 0;
-        const int tpm = g_get3pm ? g_get3pm(pd) : 0;
-        const int ftm = g_getFtm ? g_getFtm(pd) : 0;
+        const int pts = std::max(0, g_getPts ? g_getPts(pd) : p.pts);
+        const int reb = std::max(0, g_getReb ? g_getReb(pd) : p.reb);
+        const int ast = std::max(0, g_getAst ? g_getAst(pd) : p.ast);
+        const int stl = std::max(0, g_getStl ? g_getStl(pd) : 0);
+        const int blk = std::max(0, g_getBlk ? g_getBlk(pd) : 0);
+        const int tov = std::max(0, g_getTo  ? g_getTo(pd)  : 0);
+        const int fgm = std::max(0, g_getFgm ? g_getFgm(pd) : 0);
+        const int tpm = std::max(0, g_get3pm ? g_get3pm(pd) : 0);
+        const int ftm = std::max(0, g_getFtm ? g_getFtm(pd) : 0);
         const int pm  = g_getPm  ? g_getPm(pd)  : 0;
 
         out.reb += reb; out.ast += ast; out.stl += stl; out.blk += blk;
@@ -638,7 +638,11 @@ static bool ReadTeamBoxScore(const void* team, int score, ReportTeamStats& out) 
     };
 
     if (g_getTeamPlayer) {
-        for (int i = 0; i < 15; ++i) visitPlayer(g_getTeamPlayer(team, i));
+        for (int i = 0; i < 15; ++i) {
+            const void* pd = g_getTeamPlayer(team, i);
+            if (!pd) break;
+            visitPlayer(pd);
+        }
     }
     if (seenN == 0 && g_getStarter) {
         for (int i = 0; i < 5; ++i) visitPlayer(g_getStarter(team, i));
@@ -669,9 +673,25 @@ static void TriggerHalftimeReport(const char* src) {
     pthread_mutex_unlock(&g_wipeMutex);
     if (recent) return;
 
+    if (g_getAwayScore && g_getHomeScore) {
+        const int aNow = g_getAwayScore();
+        const int hNow = g_getHomeScore();
+        pthread_mutex_lock(&g_wipeMutex);
+        if (!g_qFilled[1]) {
+            g_qAway[1]      = std::max(0, aNow - g_prevAwayScore);
+            g_qHome[1]      = std::max(0, hNow - g_prevHomeScore);
+            g_qFilled[1]    = true;
+            g_prevAwayScore = aNow;
+            g_prevHomeScore = hNow;
+        }
+        pthread_mutex_unlock(&g_wipeMutex);
+    }
     QuarterReportData data{};
     if (!CaptureReportSnapshot(2, data)) return;
-    LOGI("halftime trigger: %s (%d-%d)", src, data.away.score, data.home.score);
+    LOGI("halftime trigger: %s (%d-%d) A[reb=%d ast=%d stl=%d blk=%d to=%d fgm=%d 3pm=%d ftm=%d] H[reb=%d ast=%d stl=%d blk=%d to=%d fgm=%d 3pm=%d ftm=%d]",
+         src, data.away.score, data.home.score,
+         data.away.reb, data.away.ast, data.away.stl, data.away.blk, data.away.tov, data.away.fgm, data.away.tpm, data.away.ftm,
+         data.home.reb, data.home.ast, data.home.stl, data.home.blk, data.home.tov, data.home.fgm, data.home.tpm, data.home.ftm);
     pthread_mutex_lock(&g_wipeMutex);
     g_htPendingData = data;
     g_htPending     = true;

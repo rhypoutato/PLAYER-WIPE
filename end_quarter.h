@@ -166,6 +166,36 @@ inline void FormatLeaderLine(const ReportPlayerLeader& l, char* out, size_t outC
     }
 }
 
+
+inline float ColorDistSq(ImU32 a, ImU32 b) {
+    const float dr = static_cast<float>(((a >> IM_COL32_R_SHIFT) & 0xFF) - ((b >> IM_COL32_R_SHIFT) & 0xFF));
+    const float dg = static_cast<float>(((a >> IM_COL32_G_SHIFT) & 0xFF) - ((b >> IM_COL32_G_SHIFT) & 0xFF));
+    const float db = static_cast<float>(((a >> IM_COL32_B_SHIFT) & 0xFF) - ((b >> IM_COL32_B_SHIFT) & 0xFF));
+    return dr * dr + dg * dg + db * db;
+}
+
+inline void PickTeamColors(const ReportTeamStats& away, const ReportTeamStats& home,
+                           ImU32& awayOut, ImU32& homeOut) {
+    awayOut = away.secondary ? away.secondary : (away.primary ? away.primary : IM_COL32(200, 32, 48, 255));
+    homeOut = home.secondary ? home.secondary : (home.primary ? home.primary : IM_COL32(0, 140, 72, 255));
+    // Avoid gold-vs-orange clash (e.g. IND vs MIA) by preferring primary if colors are too close
+    const float kMinDistSq = 135.0f * 135.0f;
+    if (ColorDistSq(awayOut, homeOut) < kMinDistSq) {
+        if (home.primary && lineup_detail::Luma(home.primary) > 36.0f &&
+            ColorDistSq(awayOut, home.primary) >= kMinDistSq) {
+            homeOut = home.primary;
+        } else if (away.primary && lineup_detail::Luma(away.primary) > 36.0f &&
+                   ColorDistSq(away.primary, homeOut) >= kMinDistSq) {
+            awayOut = away.primary;
+        } else if (away.primary && home.primary && ColorDistSq(away.primary, home.primary) >= kMinDistSq) {
+            awayOut = away.primary;
+            homeOut = home.primary;
+        } else {
+            homeOut = IM_COL32(208, 34, 52, 255); // guaranteed contrast fallback
+        }
+    }
+}
+
 } // namespace report_detail
 
 inline void EndQuarter_Draw() {
@@ -198,8 +228,8 @@ inline void EndQuarter_Draw() {
     if (g_wipeNameFont) big.font = g_wipeNameFont;
 
     const QuarterReportData& d = g_eq.data;
-    const ImU32 awayCol = d.away.secondary ? d.away.secondary : IM_COL32(200, 32, 48, 255);
-    const ImU32 homeCol = d.home.secondary ? d.home.secondary : IM_COL32(0, 140, 72, 255);
+    ImU32 awayCol = 0, homeCol = 0;
+    report_detail::PickTeamColors(d.away, d.home, awayCol, homeCol);
     const ImU32 kWhite  = IM_COL32(255, 255, 255, 255);
     const ImU32 kMuted  = IM_COL32(180, 188, 202, 255);
 
@@ -259,13 +289,13 @@ inline void EndQuarter_Draw() {
         wipe_detail::DrawLogo(c.dl, g_eqTex.awayLogo, c.P(146.0f, midY - 12.0f).x,
                               c.P(146.0f, midY - 12.0f).y, 146.0f * c.s, alpha);
     big.Text(d.away.abbrev, 286.0f, midY - 38.0f, 54.0f, 1.0f, kWhite, 0.5f, 130.0f, true);
-    c.Text(awayMascot, 286.0f, midY + 18.0f, 20.0f, 1.2f, awayCol, 0.5f, 140.0f, true);
+    c.Text(awayMascot, 286.0f, midY + 18.0f, 20.0f, 1.2f, awayCol, 0.5f, 140.0f, false);
     big.Text(awayScoreStr, 448.0f, midY - 46.0f, 94.0f, 0.0f, kWhite, 1.0f, 140.0f, true);
 
     // Home side: huge score + MIA/HEAT nudged closer to score + oversized logo overlapping top seam
     big.Text(homeScoreStr, 896.0f, midY - 46.0f, 94.0f, 0.0f, kWhite, 0.0f, 140.0f, true);
     big.Text(d.home.abbrev, 1058.0f, midY - 38.0f, 54.0f, 1.0f, kWhite, 0.5f, 130.0f, true);
-    c.Text(homeMascot, 1058.0f, midY + 18.0f, 20.0f, 1.2f, homeCol, 0.5f, 140.0f, true);
+    c.Text(homeMascot, 1058.0f, midY + 18.0f, 20.0f, 1.2f, homeCol, 0.5f, 140.0f, false);
     if (g_eqTex.homeLogo.id != 0)
         wipe_detail::DrawLogo(c.dl, g_eqTex.homeLogo, c.P(1198.0f, midY - 12.0f).x,
                               c.P(1198.0f, midY - 12.0f).y, 146.0f * c.s, alpha);
@@ -278,14 +308,14 @@ inline void EndQuarter_Draw() {
         char buf[80];
         report_detail::FormatLeaderLine(d.away.leader, buf, sizeof(buf));
         c.dl->AddCircleFilled(c.P(58.0f, subMidY), 4.5f * c.s, c.C(awayCol));
-        c.Text(buf, 74.0f, subTxtY, 21.0f, 0.5f, kWhite, 0.0f, 360.0f, true);
+        c.Text(buf, 74.0f, subTxtY, 21.0f, 0.3f, kWhite, 0.0f, 360.0f, false);
     }
 
     if (d.home.leader.valid) {
         char buf[80];
         report_detail::FormatLeaderLine(d.home.leader, buf, sizeof(buf));
         c.dl->AddCircleFilled(c.P(1286.0f, subMidY), 4.5f * c.s, c.C(homeCol));
-        c.Text(buf, 1270.0f, subTxtY, 21.0f, 0.5f, kWhite, 1.0f, 360.0f, true);
+        c.Text(buf, 1270.0f, subTxtY, 21.0f, 0.3f, kWhite, 1.0f, 360.0f, false);
     }
 
     char qLine[128] = {};
