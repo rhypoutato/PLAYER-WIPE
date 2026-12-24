@@ -19,6 +19,10 @@ static constexpr const char* kPortraitDir    = "/sdcard/PatatasPortraits/";
 static constexpr const char* kPortraitDirAlt = "/storage/emulated/0/PatatasPortraits/";
 static constexpr const char* kLogoDir        = "/sdcard/PatatasPortraits/logos/";
 static constexpr const char* kLogoDirAlt     = "/storage/emulated/0/PatatasPortraits/logos/";
+static constexpr const char* kStart5Dir      = "/sdcard/PatatasPortraits/starting5/";
+static constexpr const char* kStart5DirAlt   = "/storage/emulated/0/PatatasPortraits/starting5/";
+static constexpr const char* kPwipeDir       = "/sdcard/PatatasPortraits/playerwipe/";
+static constexpr const char* kPwipeDirAlt    = "/storage/emulated/0/PatatasPortraits/playerwipe/";
 
 inline char g_lastImgStatus[96] = "Img:IDLE";
 inline ImFont* g_wipeNarrowFont = nullptr;
@@ -101,7 +105,7 @@ inline CachedTexture Wipe_GetTexture(const char* dir, const char* dirAlt, const 
         pixels = stbi_load(path, &w, &h, &ch, 4);
     }
 
-    if (std::strcmp(tag, "port") == 0) {
+    if (std::strcmp(tag, "port") == 0 || std::strcmp(tag, "pw") == 0 || std::strcmp(tag, "s5") == 0) {
         if (!pixels) {
             std::snprintf(g_lastImgStatus, sizeof(g_lastImgStatus), "Img:MISS %s.png", safe.c_str());
         } else if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
@@ -177,6 +181,16 @@ inline bool Wipe_IsActive(double now) {
         return false;
     }
     return true;
+}
+
+// Loads from a dedicated subfolder (starting5/ or playerwipe/) first, then falls back to root PatatasPortraits/
+inline CachedTexture Wipe_GetPortrait(const char* subDir, const char* subDirAlt, const char* key, const char* tag) {
+    if (!key || key[0] == '\0') return {};
+    if (subDir && subDir[0] != '\0') {
+        CachedTexture tex = Wipe_GetTexture(subDir, subDirAlt, key, tag);
+        if (tex.id != 0) return tex;
+    }
+    return Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, key, "port");
 }
 
 inline CachedTexture Wipe_LoadTeamLogo(const char* logoKey, const char* teamName) {
@@ -653,7 +667,7 @@ inline void Wipe_Draw(bool gameWipeActive = false) {
     masterA = std::clamp(masterA, 0.0f, 1.0f);
 
     const CachedTexture logo     = Wipe_LoadTeamLogo(g_wipe.logoKey, g_wipe.teamName);
-    const CachedTexture portrait = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, g_wipe.portraitKey, "port");
+    const CachedTexture portrait = Wipe_GetPortrait(kPwipeDir, kPwipeDirAlt, g_wipe.portraitKey, "pw");
 
     // ---- OUTRO MODE: TEAM CREST (extended duration covers ending replay wipe) ----
     if (g_wipe.mode == WIPE_MODE_OUTRO_CREST) {

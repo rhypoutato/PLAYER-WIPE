@@ -45,6 +45,7 @@ static EglSwap_t g_realEglSwap = nullptr;
 using GetLastScorer_t  = void* (*)();
 using GetStatInt_t     = int (*)(const void* playerData);
 using GetJerseyNum_t   = int (*)(const void* playerData);
+using GetPlayerName_t  = const void* (*)(const void* playerData);
 using GetTeamByIndex_t = const void* (*)(int index);
 
 static GetLastScorer_t  g_getLastScorer  = nullptr;
@@ -52,6 +53,8 @@ static GetStatInt_t     g_getPts         = nullptr;
 static GetStatInt_t     g_getReb         = nullptr;
 static GetStatInt_t     g_getAst         = nullptr;
 static GetJerseyNum_t   g_getJersey      = nullptr;
+static GetPlayerName_t  g_getFirstName   = nullptr;
+static GetPlayerName_t  g_getLastName    = nullptr;
 static GetTeamByIndex_t g_getTeamByIndex = nullptr;
 
 // The game's text lookup: VCLocalize()->GetString(string_crc)
@@ -90,19 +93,19 @@ static volatile double g_lastWipeAt = -1.0;
 
 // Cached live player snapshot for the current wipe burst
 struct LiveScorerData {
-    char     firstName[32];
-    char     lastName[32];
-    char     teamName[48];
-    char     posNum[24];
+    char  firstName[32];
+    char  lastName[32];
+    char  teamName[48];
+    char  posNum[24];
     char     portraitKey[64];
-    uint16_t portraitId;
     char     logoKey[48];
-    int      pts;
-    int      reb;
-    int      ast;
-    ImU32    primaryColor;
-    ImU32    secondaryColor;
-    bool     valid;
+    uint16_t portraitId;
+    int   pts;
+    int   reb;
+    int   ast;
+    ImU32 primaryColor;
+    ImU32 secondaryColor;
+    bool  valid;
 };
 
 // Edge-detection state to split continuous per-frame Wipe_Draw calls into clean Intro & Outro bursts
@@ -384,8 +387,22 @@ static bool ReadPlayerDataSnapshot(const void* pd, LiveScorerData& out) {
 
     char fn[32] = "";
     char ln[32] = "";
-    bool okF = SafeReadUtf16Upper(firstPtr, fn, sizeof(fn));
-    bool okL = SafeReadUtf16Upper(lastPtr,  ln, sizeof(ln));
+    // Confirmed from name4_hex.txt: [pd+0x14] = first-name CRC, [pd+0x10] = last-name CRC
+    const uint32_t lastCrc  = *reinterpret_cast<const uint32_t*>(bytes + 0x10);
+    const uint32_t firstCrc = *reinterpret_cast<const uint32_t*>(bytes + 0x14);
+    void* loc = g_vcLocalize ? g_vcLocalize() : nullptr;
+
+    bool okF = false;
+    if (loc && g_localizeGet && firstCrc != 0) okF = SafeReadUtf16Upper(g_localizeGet(loc, firstCrc), fn, sizeof(fn));
+    if (!okF && loc && g_localizeGet && firstCrc != 0) okF = SafeReadUtf16Upper(g_localizeGet(loc, firstCrc | 1u), fn, sizeof(fn));
+    if (!okF && g_getFirstName) okF = SafeReadUtf16Upper(g_getFirstName(pd), fn, sizeof(fn));
+    if (!okF) okF = SafeReadUtf16Upper(firstPtr, fn, sizeof(fn));
+
+    bool okL = false;
+    if (loc && g_localizeGet && lastCrc != 0) okL = SafeReadUtf16Upper(g_localizeGet(loc, lastCrc), ln, sizeof(ln));
+    if (!okL && loc && g_localizeGet && lastCrc != 0) okL = SafeReadUtf16Upper(g_localizeGet(loc, lastCrc | 1u), ln, sizeof(ln));
+    if (!okL && g_getLastName) okL = SafeReadUtf16Upper(g_getLastName(pd), ln, sizeof(ln));
+    if (!okL) okL = SafeReadUtf16Upper(lastPtr, ln, sizeof(ln));
     if (!okF && !okL) return false;
 
     std::strncpy(out.firstName, okF ? fn : "", sizeof(out.firstName) - 1);
@@ -412,8 +429,8 @@ static bool ReadPlayerDataSnapshot(const void* pd, LiveScorerData& out) {
     if (out.reb < 0 || out.reb > 100) out.reb = 0;
     if (out.ast < 0 || out.ast > 100) out.ast = 0;
 
-    MakeCleanKey(out.firstName, out.lastName, out.portraitKey, sizeof(out.portraitKey));
     out.portraitId = *reinterpret_cast<const uint16_t*>(bytes + 0x2c);
+    MakeCleanKey(out.firstName, out.lastName, out.portraitKey, sizeof(out.portraitKey));
     FillTeamInfo(pd, out);
     out.valid = true;
     return true;
@@ -752,6 +769,8 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_getReb         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z37BoxScoreMenu_InGame_GetPlayerReboundsPK10PLAYERDATA"));
             g_getAst         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z36BoxScoreMenu_InGame_GetPlayerAssistsPK10PLAYERDATA"));
             g_getJersey      = reinterpret_cast<GetJerseyNum_t>(dlsym(h, "_Z26PlayerData_GetJerseyNumberPK10PLAYERDATA"));
+            g_getFirstName   = reinterpret_cast<GetPlayerName_t>(dlsym(h, "_Z23PlayerData_GetFirstNamePK10PLAYERDATA"));
+            g_getLastName    = reinterpret_cast<GetPlayerName_t>(dlsym(h, "_Z22PlayerData_GetLastNamePK10PLAYERDATA"));
             g_getTeamByIndex = reinterpret_cast<GetTeamByIndex_t>(dlsym(h, "_Z27GameMode_GetTeamDataByIndexi"));
             g_vcLocalize     = reinterpret_cast<VCLocalize_t>(dlsym(h, "_Z10VCLocalizev"));
             g_localizeGet    = reinterpret_cast<LocalizeGet_t>(dlsym(h, "_ZN10VCLOCALIZE9GetStringE10string_crc"));
