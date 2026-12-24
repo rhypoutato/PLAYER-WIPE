@@ -266,11 +266,28 @@ inline void Lineup_Draw() {
     // Subtle full-width separator hairline under header
     c.dl->AddLine(c.P(60, 256), c.P(1284, 256), c.C(kWhite, 0.14f), 1.0f);
 
-    // 5 evenly spaced starter cards with gentle slide-in
-    const float slide = (1.0f - wipe_detail::EaseOutCubic(in)) * 26.0f;
+    // 5 evenly spaced starter cards with staggered broadcast slide-ups
     const float startX = 60.0f, gap = 26.0f, cardW = 220.0f;
     for (int i = 0; i < 5; ++i) {
+        const float ct = std::clamp((t - i * 0.045f) / 0.28f, 0.0f, 1.0f);
+        const float cs = (1.0f - wipe_detail::EaseOutCubic(ct)) * 44.0f;
+        const float savedA = c.alpha;
+        c.alpha = savedA * std::min(1.0f, ct * 1.45f);
+        big.alpha = c.alpha;
         lineup_detail::Card(c, big, team, team.players[i], g_lineupTex.portraits[i], i,
-                            startX + i * (cardW + gap), 290.0f + slide);
+                            startX + i * (cardW + gap), 290.0f + cs);
+        c.alpha = savedA;
+        big.alpha = savedA;
+    }
+
+    // Subtle diagonal accent wipe sweep on each team reveal
+    if (t < 0.30f) {
+        const float wt = wipe_detail::EaseOutCubic(t / 0.30f);
+        const float wx = -240.0f + wt * 1840.0f;
+        const ImVec2 sweep[4] = {
+            c.P(wx - 58.0f, 0), c.P(wx + 20.0f, 0),
+            c.P(wx - 110.0f, 756), c.P(wx - 188.0f, 756)
+        };
+        c.dl->AddConvexPolyFilled(sweep, 4, wipe_detail::WithAlpha(team.secondary, (1.0f - wt) * 0.48f));
     }
 }

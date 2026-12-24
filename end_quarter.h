@@ -43,7 +43,8 @@ struct ReportTeamStats {
 };
 
 struct QuarterReportData {
-    int             quarter; // 1, 2, 3, or 4
+    int             quarter; // 1, 2, 3, 4, or 5+ (OT)
+    bool            isStart; // true = START OF QTR (Q2/Q3/Q4/OT), false = END OF QTR / FINAL
     int             qAway[4];
     int             qHome[4];
     bool            qFilled[4];
@@ -147,13 +148,21 @@ inline void MakeMascot(const char* teamName, const char* logoKey, char* out, siz
     out[i] = '\0';
 }
 
-inline const char* QuarterLabel(int q) {
+inline const char* QuarterLabel(int q, bool isStart = false, bool tied = false) {
+    if (isStart) {
+        switch (q) {
+            case 2: return "START OF 2ND";
+            case 3: return "START OF 3RD";
+            case 4: return "START OF 4TH";
+            default: return (q >= 5) ? "OVERTIME" : "TIP-OFF";
+        }
+    }
     switch (q) {
         case 1: return "END OF 1ST";
         case 2: return "END OF 2ND";
         case 3: return "END OF 3RD";
-        case 4: return "END OF 4TH";
-        default: return "END OF QTR";
+        case 4: return tied ? "END OF 4TH" : "FINAL";
+        default: return (q >= 5) ? (tied ? "END OF OT" : "FINAL / OT") : "END OF QTR";
     }
 }
 
@@ -201,12 +210,15 @@ inline void PickTeamColors(const ReportTeamStats& away, const ReportTeamStats& h
 inline void EndQuarter_Draw() {
     if (!g_eq.active) return;
     const double elapsed = ImGui::GetTime() - g_eq.start;
-    if (elapsed < 0.0 || elapsed >= kEqMaxSec) { g_eq.active = false; return; }
+    const double maxDur  = g_eq.data.isStart ? 5.2 : kEqMaxSec;
+    if (elapsed < 0.0 || elapsed >= maxDur) { g_eq.active = false; return; }
 
-    const float in    = std::min(static_cast<float>(elapsed / 0.24), 1.0f);
-    const float out   = std::min(static_cast<float>((kEqMaxSec - elapsed) / 0.24), 1.0f);
-    const float alpha = std::max(0.0f, std::min(in, out));
-    const float slide = (1.0f - wipe_detail::EaseOutCubic(in)) * 120.0f;
+    const float inT   = std::min(static_cast<float>(elapsed / 0.32), 1.0f);
+    const float outT  = std::min(static_cast<float>((maxDur - elapsed) / 0.24), 1.0f);
+    const float eIn   = wipe_detail::EaseOutCubic(inT);
+    const float eOut  = (outT < 1.0f) ? (1.0f - wipe_detail::EaseInCubic(1.0f - outT)) : 1.0f;
+    const float alpha = std::max(0.0f, std::min(eIn, eOut));
+    const float slide = (1.0f - eIn) * 140.0f + (1.0f - eOut) * 90.0f;
 
     if (!g_eqTex.loaded) {
         g_eqTex.loaded   = true;
@@ -230,77 +242,97 @@ inline void EndQuarter_Draw() {
     const QuarterReportData& d = g_eq.data;
     ImU32 awayCol = 0, homeCol = 0;
     report_detail::PickTeamColors(d.away, d.home, awayCol, homeCol);
+    const ImU32 aBase   = d.away.primary ? d.away.primary : awayCol;
+    const ImU32 hBase   = d.home.primary ? d.home.primary : homeCol;
     const ImU32 kWhite  = IM_COL32(255, 255, 255, 255);
-    const ImU32 kMuted  = IM_COL32(180, 188, 202, 255);
+    const ImU32 kInk    = IM_COL32(16, 18, 24, 255);
+    const ImU32 kMuted  = IM_COL32(182, 190, 204, 255);
 
-    // Full-width edge-to-edge bottom coordinates anchored flush to bottom
-    const float barTop  = 576.0f + slide;
-    const float subTop  = 706.0f + slide;
+    const float barTop  = 598.0f + slide;
+    const float subTop  = 704.0f + slide;
     const float barBot  = 756.0f + slide;
-    const float barLeft = -c.ox / c.s;
-    const float barRgt  = (sz.x - c.ox) / c.s;
+    const float fullL   = -c.ox / c.s;
+    const float fullR   = (sz.x - c.ox) / c.s;
 
-    // Main matte #121419 ticker background
-    c.dl->AddRectFilled(c.P(barLeft, barTop), c.P(barRgt, barBot), c.C(IM_COL32(18, 20, 25, 248)));
-    // Darker bottom ticker sub-strip
-    c.dl->AddRectFilled(c.P(barLeft, subTop), c.P(barRgt, barBot), c.C(IM_COL32(11, 13, 17, 252)));
-    // Hairline top border & sub-strip divider
-    c.dl->AddLine(c.P(barLeft, barTop), c.P(barRgt, barTop), c.C(kWhite, 0.16f), 1.0f * c.s);
-    c.dl->AddLine(c.P(barLeft, subTop), c.P(barRgt, subTop), c.C(kWhite, 0.12f), 1.0f * c.s);
+    // Auto solid dark/black backing strip across bottom so scoreboard pops on bright floors
+    c.dl->AddRectFilled(c.P(fullL, barTop - 10.0f), c.P(fullR, barBot),
+                        c.C(IM_COL32(8, 9, 12, 238)));
 
-    // Diagonal left (away) and right (home) team accent caps
-    const ImVec2 leftCap[4] = {
-        c.P(barLeft, barTop), c.P(barLeft + 62.0f, barTop),
-        c.P(barLeft + 92.0f, subTop), c.P(barLeft, subTop)
+    // Main matte bar shell (left/right indented slightly inside full-width backing)
+    const float mL = 44.0f, mR = 1300.0f;
+    c.dl->AddRectFilled(c.P(mL, barTop), c.P(mR, subTop), c.C(IM_COL32(18, 20, 26, 252)));
+    c.dl->AddRectFilled(c.P(fullL, subTop), c.P(fullR, barBot), c.C(IM_COL32(10, 12, 16, 255)));
+
+    // Left (away) slanted angular team wing + accent stripe
+    const ImVec2 lWing[4] = {
+        c.P(mL, barTop), c.P(214.0f, barTop),
+        c.P(182.0f, subTop), c.P(mL + 36.0f, subTop)
     };
-    c.dl->AddConvexPolyFilled(leftCap, 4, c.C(awayCol));
-
-    const ImVec2 rightCap[4] = {
-        c.P(barRgt - 62.0f, barTop), c.P(barRgt, barTop),
-        c.P(barRgt, subTop), c.P(barRgt - 92.0f, subTop)
+    c.dl->AddConvexPolyFilled(lWing, 4, c.C(aBase));
+    const ImVec2 lStrip[4] = {
+        c.P(mL - 12.0f, barTop), c.P(mL, barTop),
+        c.P(mL + 36.0f, subTop), c.P(mL + 22.0f, subTop)
     };
-    c.dl->AddConvexPolyFilled(rightCap, 4, c.C(homeCol));
+    c.dl->AddConvexPolyFilled(lStrip, 4, c.C(awayCol));
 
-    // Raised overlapping center tab sitting slightly above top seam
-    const float tabW = 352.0f, tabTop = barTop - 16.0f, tabBot = subTop;
+    // Right (home) slanted angular team wing + accent stripe
+    const ImVec2 rWing[4] = {
+        c.P(1130.0f, barTop), c.P(mR, barTop),
+        c.P(mR - 36.0f, subTop), c.P(1162.0f, subTop)
+    };
+    c.dl->AddConvexPolyFilled(rWing, 4, c.C(hBase));
+    const ImVec2 rStrip[4] = {
+        c.P(mR, barTop), c.P(mR + 12.0f, barTop),
+        c.P(mR - 22.0f, subTop), c.P(mR - 36.0f, subTop)
+    };
+    c.dl->AddConvexPolyFilled(rStrip, 4, c.C(homeCol));
+
+    // Subtle hairline dividers
+    c.dl->AddLine(c.P(mL, barTop), c.P(mR, barTop), c.C(kWhite, 0.16f), 1.0f * c.s);
+    c.dl->AddLine(c.P(fullL, subTop), c.P(fullR, subTop), c.C(kWhite, 0.12f), 1.0f * c.s);
+
+    // Real team logos inside both slanted outer wings
+    const float midY = (barTop + subTop) * 0.5f;
+    if (g_eqTex.awayLogo.id != 0)
+        wipe_detail::DrawLogo(c.dl, g_eqTex.awayLogo, c.P(134.0f, midY).x,
+                              c.P(134.0f, midY).y, 88.0f * c.s, alpha);
+    if (g_eqTex.homeLogo.id != 0)
+        wipe_detail::DrawLogo(c.dl, g_eqTex.homeLogo, c.P(1210.0f, midY).x,
+                              c.P(1210.0f, midY).y, 88.0f * c.s, alpha);
+
+    // Elevated center slate block: NBA 2K27 + crisp solid white pill (FINAL / END OF 1ST / START OF 2ND)
+    const float tabW = 248.0f, tabTop = barTop - 18.0f, tabBot = subTop;
     const float tabL = 672.0f - tabW * 0.5f, tabR = 672.0f + tabW * 0.5f;
-    c.dl->AddRectFilled(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(IM_COL32(23, 26, 33, 255)), 4.0f * c.s,
+    c.dl->AddRectFilled(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(IM_COL32(26, 30, 38, 255)), 5.0f * c.s,
                         ImDrawFlags_RoundCornersTop);
-    c.dl->AddRect(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(kWhite, 0.16f), 4.0f * c.s,
+    c.dl->AddRect(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(kWhite, 0.18f), 5.0f * c.s,
                   ImDrawFlags_RoundCornersTop, 1.0f * c.s);
-    // Split accent top bar on raised tab
     c.dl->AddLine(c.P(tabL + 1.0f, tabTop + 1.0f), c.P(672.0f, tabTop + 1.0f), c.C(awayCol), 3.0f * c.s);
     c.dl->AddLine(c.P(672.0f, tabTop + 1.0f), c.P(tabR - 1.0f, tabTop + 1.0f), c.C(homeCol), 3.0f * c.s);
 
-    // Center tab vertical 2-line stack: NBA 2K27 (top) + plain bold END OF 1ST (bottom, NO container)
-    report_detail::DrawLogoLockup(c, big, g_eqTex.nba, 672.0f, tabTop + 52.0f, 46.0f, alpha);
-    big.Text(report_detail::QuarterLabel(d.quarter), 672.0f, tabTop + 88.0f, 34.0f, 1.2f,
-             kWhite, 0.5f, tabW - 28.0f, true);
+    report_detail::DrawLogoLockup(c, big, g_eqTex.nba, 672.0f, tabTop + 34.0f, 38.0f, alpha);
 
-    const float midY = (barTop + subTop) * 0.5f;
+    const bool tied = (d.away.score == d.home.score);
+    const char* pillTxt = report_detail::QuarterLabel(d.quarter, d.isStart, tied);
+    const float pillW = 204.0f, pillH = 38.0f, pillY = tabTop + 64.0f;
+    c.dl->AddRectFilled(c.P(672.0f - pillW * 0.5f, pillY), c.P(672.0f + pillW * 0.5f, pillY + pillH),
+                        c.C(kWhite), 19.0f * c.s);
+    big.Text(pillTxt, 672.0f, pillY + 4.0f, 29.0f, 0.8f, kInk, 0.5f, pillW - 18.0f, true);
+
+    // Scores + Mascot Names
     char awayScoreStr[12], homeScoreStr[12], awayMascot[32], homeMascot[32];
     std::snprintf(awayScoreStr, sizeof(awayScoreStr), "%d", d.away.score);
     std::snprintf(homeScoreStr, sizeof(homeScoreStr), "%d", d.home.score);
     report_detail::MakeMascot(d.away.teamName, d.away.logoKey, awayMascot, sizeof(awayMascot));
     report_detail::MakeMascot(d.home.teamName, d.home.logoKey, homeMascot, sizeof(homeMascot));
 
-    // Away side: oversized logo overlapping top seam + IND/PACERS nudged closer to score
-    if (g_eqTex.awayLogo.id != 0)
-        wipe_detail::DrawLogo(c.dl, g_eqTex.awayLogo, c.P(146.0f, midY - 12.0f).x,
-                              c.P(146.0f, midY - 12.0f).y, 146.0f * c.s, alpha);
-    big.Text(d.away.abbrev, 286.0f, midY - 38.0f, 54.0f, 1.0f, kWhite, 0.5f, 130.0f, true);
-    c.Text(awayMascot, 286.0f, midY + 18.0f, 20.0f, 1.2f, awayCol, 0.5f, 140.0f, false);
-    big.Text(awayScoreStr, 448.0f, midY - 46.0f, 94.0f, 0.0f, kWhite, 1.0f, 140.0f, true);
+    big.Text(awayMascot, 368.0f, midY - 24.0f, 40.0f, 1.0f, awayCol, 1.0f, 180.0f, true);
+    big.Text(awayScoreStr, 520.0f, midY - 40.0f, 80.0f, 0.0f, kWhite, 1.0f, 136.0f, true);
 
-    // Home side: huge score + MIA/HEAT nudged closer to score + oversized logo overlapping top seam
-    big.Text(homeScoreStr, 896.0f, midY - 46.0f, 94.0f, 0.0f, kWhite, 0.0f, 140.0f, true);
-    big.Text(d.home.abbrev, 1058.0f, midY - 38.0f, 54.0f, 1.0f, kWhite, 0.5f, 130.0f, true);
-    c.Text(homeMascot, 1058.0f, midY + 18.0f, 20.0f, 1.2f, homeCol, 0.5f, 140.0f, false);
-    if (g_eqTex.homeLogo.id != 0)
-        wipe_detail::DrawLogo(c.dl, g_eqTex.homeLogo, c.P(1198.0f, midY - 12.0f).x,
-                              c.P(1198.0f, midY - 12.0f).y, 146.0f * c.s, alpha);
+    big.Text(homeScoreStr, 824.0f, midY - 40.0f, 80.0f, 0.0f, kWhite, 0.0f, 136.0f, true);
+    big.Text(homeMascot, 976.0f, midY - 24.0f, 40.0f, 1.0f, homeCol, 0.0f, 180.0f, true);
 
-    // Bottom ticker strip (ASCII hyphens '-' only — zero '?' missing glyphs)
+    // Slim bottom ticker sub-strip (leaders left/right + Q1-Q4 line score centered)
     const float subMidY = (subTop + barBot) * 0.5f;
     const float subTxtY = subMidY - 11.0f;
 

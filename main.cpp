@@ -22,6 +22,7 @@
 #include "name_font_data.h"
 #include "player_wipe.h"
 #include "halftime_report.h"
+#include "title_card.h"
 
 #define LOG_TAG "libpwipe"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -153,6 +154,8 @@ static double         g_lastWipeCallSec   = -100.0;
 static double         g_lastIntroStartSec = -100.0;
 
 // Guarded by g_wipeMutex
+static bool       g_titlePending  = false;
+static bool       g_titleDismiss  = false;
 static bool       g_lineupPending = false;
 static bool       g_lineupDismiss = false;
 static LineupData g_lineupData    = {};
@@ -531,6 +534,8 @@ static void TriggerLineup(const char* event, bool early) {
     pthread_mutex_lock(&g_wipeMutex);
     if (!early && g_lineupEarly && t - g_lineupAt < 120.0) { // tip-off: close the overlay
         g_lineupEarly   = false;
+        g_titlePending  = false;
+        g_titleDismiss  = true;
         g_lineupPending = false;
         g_lineupDismiss = true;
         g_lineupAt      = t;
@@ -547,7 +552,14 @@ static void TriggerLineup(const char* event, bool early) {
 
     pthread_mutex_lock(&g_wipeMutex);
     g_lineupData    = data;
-    g_lineupPending = true;
+    if (early) {
+        g_titlePending  = true;
+        g_titleDismiss  = false;
+        g_lineupPending = false;
+    } else {
+        g_lineupPending = true;
+        g_titlePending  = false;
+    }
     g_lineupDismiss = false;
     g_lineupAt      = t;
     g_lineupEarly   = early;
@@ -742,7 +754,7 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
 
     if (q == 2) {
         TriggerHalftimeReport("EVT_QuarterEnded_Q2");
-    } else if (q == 1 || q == 3) {
+    } else if (q == 1 || q == 3 || q >= 4) {
         const double t = MonotonicNowSec();
         pthread_mutex_lock(&g_wipeMutex);
         const bool recent = (t - g_lastEqAt) < 10.0;
@@ -750,6 +762,7 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
         if (!recent) {
             QuarterReportData data{};
             if (CaptureReportSnapshot(q, data)) {
+                data.isStart = false;
                 LOGI("end_quarter trigger: Q%d (%d-%d)", q, data.away.score, data.home.score);
                 pthread_mutex_lock(&g_wipeMutex);
                 g_eqPendingData = data;
@@ -766,6 +779,8 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
 static uintptr_t hooked_QuarterStart(int quarter) {
     LOGI("lineup event: QuarterStart %d", quarter);
     pthread_mutex_lock(&g_wipeMutex);
+    g_titlePending  = false;
+    g_titleDismiss  = true;
     g_lineupPending = false;
     g_lineupDismiss = true;
     g_lineupEarly   = false;
@@ -779,6 +794,19 @@ static uintptr_t hooked_QuarterStart(int quarter) {
         g_prevHomeScore = 0;
     }
     pthread_mutex_unlock(&g_wipeMutex);
+    // Show Start-of-Quarter compact banner for Q2, Q3, Q4, OT (skip Q1 — handled by Titlecard + Starting Five)
+    if (quarter >= 2) {
+        QuarterReportData data{};
+        if (CaptureReportSnapshot(quarter, data)) {
+            data.isStart = true;
+            pthread_mutex_lock(&g_wipeMutex);
+            g_eqPendingData = data;
+            g_eqPending     = true;
+            g_eqDismiss     = false;
+            g_lastEqAt      = MonotonicNowSec();
+            pthread_mutex_unlock(&g_wipeMutex);
+        }
+    }
     return g_origQuarterStart ? g_origQuarterStart(quarter) : 0;
 }
 
@@ -913,6 +941,10 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     int            mode           = g_pendingMode;
     LiveScorerData snap           = g_pendingData;
     g_pendingTrigger = false;
+    if (g_titleDismiss) TitleCard_Dismiss();
+    if (g_titlePending && g_imguiInitialized) TitleCard_Trigger(g_lineupData, g_lineupEarly);
+    if (g_imguiInitialized) g_titlePending = false;
+    g_titleDismiss = false;
     if (g_lineupDismiss) Lineup_Dismiss();
     if (g_lineupPending && g_imguiInitialized) Lineup_Trigger(g_lineupData, g_lineupEarly);
     if (g_imguiInitialized) g_lineupPending = false;
@@ -925,12 +957,13 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     if (g_htPending && g_imguiInitialized) Halftime_Trigger(g_htPendingData);
     if (g_imguiInitialized) g_htPending = false;
     g_htDismiss = false;
+    const bool titleWaiting  = g_titlePending;
     const bool lineupWaiting = g_lineupPending;
     const bool eqWaiting     = g_eqPending;
     const bool htWaiting     = g_htPending;
     pthread_mutex_unlock(&g_wipeMutex);
 
-    if (!kDebugMode && !doTrigger && !g_wipe.active && !g_lineup.active && !lineupWaiting &&
+    if (!kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
         !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting) {
         EGLBoolean ok = CallNextSwap(dpy, surface);
         t_inSwap = false;
@@ -968,6 +1001,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             );
         }
 
+        TitleCard_Draw();
         Lineup_Draw();
         Halftime_Draw();
         EndQuarter_Draw();
