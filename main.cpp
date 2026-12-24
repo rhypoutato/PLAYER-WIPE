@@ -1,6 +1,7 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <android/log.h>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -44,8 +45,8 @@ using WipeDraw_t = void (*)(void* wipe);
 static WipeDraw_t g_origWipeDraw = nullptr;
 
 using EglSwap_t = EGLBoolean (*)(EGLDisplay, EGLSurface);
-static EglSwap_t g_origEglSwap = nullptr;
-static EglSwap_t g_realEglSwap = nullptr;
+static std::atomic<bool>      g_swap_hooked{false};
+static std::atomic<EglSwap_t> g_orig_swap{nullptr};
 
 // Verified live game lookup symbols from pwipe_syms.txt, pwipe_check2.txt & pwipe_team2.txt
 using GetLastScorer_t  = void* (*)();
@@ -617,12 +618,17 @@ static bool ReadTeamBoxScore(const void* team, int score, ReportTeamStats& out) 
         const int ftm = std::max(0, g_getFtm ? g_getFtm(pd) : 0);
         const int pm  = g_getPm  ? g_getPm(pd)  : 0;
 
-        out.reb += reb; out.ast += ast; out.stl += stl; out.blk += blk;
-        out.tov += tov; out.fgm += fgm; out.tpm += tpm; out.ftm += ftm;
+        // Skip dummy/sentinel slots that return impossible shooting stats (e.g. fgm=1, 3pm=1, ftm=1 with pts=0)
+        const bool statsValid = (fgm * 2 <= pts) && (tpm * 3 <= pts) && (ftm <= pts);
+        if (statsValid) {
+            out.reb += reb; out.ast += ast; out.stl += stl; out.blk += blk;
+            out.tov += tov; out.fgm += fgm; out.tpm += tpm; out.ftm += ftm;
+        }
 
-        const bool better = !out.leader.valid ||
+        const bool better = statsValid && (
+                            !out.leader.valid ||
                             pts > out.leader.pts ||
-                            (pts == out.leader.pts && ast > out.leader.ast);
+                            (pts == out.leader.pts && ast > out.leader.ast));
         if (better) {
             std::snprintf(out.leader.firstName,   sizeof(out.leader.firstName),   "%s", p.firstName);
             std::snprintf(out.leader.lastName,    sizeof(out.leader.lastName),    "%s", p.lastName);
@@ -776,14 +782,11 @@ static uintptr_t hooked_QuarterStart(int quarter) {
 static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface);
 
 static EGLBoolean CallNextSwap(EGLDisplay dpy, EGLSurface surface) {
-    if (g_origEglSwap && g_origEglSwap != reinterpret_cast<EglSwap_t>(&hooked_eglSwapBuffers)) {
-        return g_origEglSwap(dpy, surface);
+    EglSwap_t orig = g_orig_swap.load(std::memory_order_acquire);
+    if (orig && orig != reinterpret_cast<EglSwap_t>(&hooked_eglSwapBuffers)) {
+        return orig(dpy, surface);
     }
-    if (!g_realEglSwap) {
-        void* egl = dlopen("libEGL.so", RTLD_LAZY);
-        if (egl) g_realEglSwap = reinterpret_cast<EglSwap_t>(dlsym(egl, "eglSwapBuffers"));
-    }
-    return g_realEglSwap ? g_realEglSwap(dpy, surface) : EGL_FALSE;
+    return EGL_FALSE;
 }
 
 static void InitImGui(int width, int height) {
@@ -895,11 +898,7 @@ static void DrawDebugBar() {
 static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     static thread_local bool t_inSwap = false;
     if (t_inSwap) {
-        if (!g_realEglSwap) {
-            void* egl = dlopen("libEGL.so", RTLD_LAZY);
-            if (egl) g_realEglSwap = reinterpret_cast<EglSwap_t>(dlsym(egl, "eglSwapBuffers"));
-        }
-        return g_realEglSwap ? g_realEglSwap(dpy, surface) : EGL_FALSE;
+        return CallNextSwap(dpy, surface);
     }
     t_inSwap = true;
     g_eglFrames = g_eglFrames + 1;
@@ -981,6 +980,23 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     return ok;
 }
 
+static bool install_swap_got_hook(void** got_slot, EglSwap_t replacement, uintptr_t page) {
+    if (!got_slot || !replacement) return false;
+    if (g_swap_hooked.load(std::memory_order_acquire)) return true;
+    void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(got_slot) & ~(page - 1));
+    if (mprotect(start, page, PROT_READ | PROT_WRITE) != 0) return false;
+    void* prev = __atomic_load_n(got_slot, __ATOMIC_ACQUIRE);
+    if (prev == reinterpret_cast<void*>(replacement)) {
+        g_swap_hooked.store(true, std::memory_order_release);
+        return true;
+    }
+    if (!prev) return false;
+    g_orig_swap.store(reinterpret_cast<EglSwap_t>(prev), std::memory_order_release);
+    __atomic_store_n(got_slot, reinterpret_cast<void*>(replacement), __ATOMIC_RELEASE);
+    g_swap_hooked.store(true, std::memory_order_release);
+    return true;
+}
+
 static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t page) {
     if (*slot == newFn) return false;
     void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(page - 1));
@@ -1056,11 +1072,11 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         void** slot = reinterpret_cast<void**>(base + plt[i].r_offset);
 
         if (std::strcmp(name, "eglSwapBuffers") == 0 && std::strstr(info->dlpi_name, "libnba2k20")) {
-            // libshot.so takes this slot too: retake it and chain to whoever is there now
-            if (*slot != reinterpret_cast<void*>(&hooked_eglSwapBuffers)) g_origEglSwap = nullptr;
-            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_eglSwapBuffers), reinterpret_cast<void**>(&g_origEglSwap), page)) {
+            // One-shot chain hook: save current slot (e.g. libcourtstyle.so / libshot.so) and never clobber it
+            if (!g_swap_hooked.load(std::memory_order_acquire) &&
+                install_swap_got_hook(slot, &hooked_eglSwapBuffers, page)) {
                 g_hookedEgl = true;
-                LOGI("hooked eglSwapBuffers in %s", info->dlpi_name);
+                LOGI("hooked eglSwapBuffers (one-shot chain) in %s", info->dlpi_name);
             }
         } else if (std::strcmp(name, kWipeDrawSym) == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_WipeDraw),
@@ -1104,9 +1120,13 @@ static void* HookThread(void*) {
     Dl_info me{};
     if (!dladdr(reinterpret_cast<void*>(&HookThread), &me)) return nullptr;
     sleep(2);
-    // No early exit: libshot.so re-patches for up to 2 minutes, so outlast it
-    for (int i = 0; i < 180; ++i) {
+    // Poll until libnba2k20 & eglSwapBuffers/Wipe_Draw/events are hooked once, then exit cleanly
+    for (int i = 0; i < 60; ++i) {
         dl_iterate_phdr(PatchLibrary, me.dli_fbase);
+        if (g_swap_hooked.load(std::memory_order_acquire) && g_hookedWipe && g_foundScorer &&
+            g_origQuarterStart && g_origQuarterEnded && g_origHalfTimeStart) {
+            break;
+        }
         sleep(1);
     }
     return nullptr;
