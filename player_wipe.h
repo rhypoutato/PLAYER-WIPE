@@ -19,32 +19,35 @@ static constexpr const char* kPortraitDir    = "/sdcard/PatatasPortraits/";
 static constexpr const char* kPortraitDirAlt = "/storage/emulated/0/PatatasPortraits/";
 static constexpr const char* kLogoDir        = "/sdcard/PatatasPortraits/logos/";
 static constexpr const char* kLogoDirAlt     = "/storage/emulated/0/PatatasPortraits/logos/";
+
 inline char g_lastImgStatus[96] = "Img:IDLE";
 
 enum WipeMode {
-    WIPE_MODE_INTRO_AND_CARD = 0, // Team Crest -> Player Info card -> clear for Replay
-    WIPE_MODE_OUTRO_CREST    = 1  // Team Crest outro -> clear for live game
+    WIPE_MODE_INTRO_AND_CARD = 0, // Team Crest -> Bold Kinetic Split card -> clear for Replay
+    WIPE_MODE_OUTRO_CREST    = 1  // Team Crest outro (covers ending replay wipe cleanly)
 };
 
 struct WipeState {
     bool     active;
     WipeMode mode;
     double   start;
-    double   duration;        // ~2.20s for Intro+Card, ~0.95s for Outro Crest
-    char     firstName[32];   // e.g. "JAYSON"
-    char     lastName[32];    // e.g. "TATUM"
-    char     teamName[48];    // e.g. "BOSTON CELTICS"
-    char     posNum[24];      // e.g. "SF | #0"
+    double   duration;        // ~2.30s for Intro+Card, ~1.45s for Outro Crest
+    char     firstName[32];
+    char     lastName[32];
+    char     teamName[48];
+    char     posNum[24];
     int      pts;
     int      reb;
     int      ast;
-    char     portraitKey[64]; // /sdcard/PatatasPortraits/<key>.png
-    char     logoKey[32];     // /sdcard/PatatasPortraits/logos/<key>.png
-    ImU32    accentColor;     // Team RGB accent color (alpha applied dynamically)
+    char     portraitKey[64]; // /sdcard/PatatasPortraits/<first>_<last>.png
+    char     logoKey[48];     // /sdcard/PatatasPortraits/logos/<team>.png
+    ImU32    primaryColor;    // Team primary RGB (right panel + intro/outro bg)
+    ImU32    secondaryColor;  // Team secondary RGB (stripes, borders, accents)
 };
 
 inline WipeState g_wipe = {
-    false, WIPE_MODE_INTRO_AND_CARD, 0.0, 2.20, "", "", "", "", 0, 0, 0, "", "", IM_COL32(0, 230, 118, 255)
+    false, WIPE_MODE_INTRO_AND_CARD, 0.0, 2.30, "", "", "", "", 0, 0, 0, "", "",
+    IM_COL32(29, 66, 138, 255), IM_COL32(255, 199, 44, 255)
 };
 
 struct CachedTexture {
@@ -58,14 +61,12 @@ inline std::unordered_map<std::string, CachedTexture> g_texCache;
 
 inline void Wipe_ClearTexCache() {
     for (auto& kv : g_texCache) {
-        if (kv.second.id != 0) {
-            glDeleteTextures(1, &kv.second.id);
-        }
+        if (kv.second.id != 0) glDeleteTextures(1, &kv.second.id);
     }
     g_texCache.clear();
 }
 
-inline CachedTexture Wipe_GetTexture(const char* dir, const char* key, const char* tag) {
+inline CachedTexture Wipe_GetTexture(const char* dir, const char* dirAlt, const char* key, const char* tag) {
     if (!dir || !key || key[0] == '\0') return {};
 
     std::string safe;
@@ -84,23 +85,18 @@ inline CachedTexture Wipe_GetTexture(const char* dir, const char* key, const cha
     CachedTexture tex{};
     tex.tried = true;
 
-    // Keep VRAM footprint tiny on low-end devices
-    if (g_texCache.size() >= 24) {
-        Wipe_ClearTexCache();
-    }
+    if (g_texCache.size() >= 24) Wipe_ClearTexCache();
 
     char path[256];
     std::snprintf(path, sizeof(path), "%s%s.png", dir, safe.c_str());
 
     int w = 0, h = 0, ch = 0;
     unsigned char* pixels = stbi_load(path, &w, &h, &ch, 4);
-    if (!pixels && std::strcmp(tag, "port") == 0) {
-        std::snprintf(path, sizeof(path), "%s%s.png", kPortraitDirAlt, safe.c_str());
-        pixels = stbi_load(path, &w, &h, &ch, 4);
-    } else if (!pixels && std::strcmp(tag, "logo") == 0) {
-        std::snprintf(path, sizeof(path), "%s%s.png", kLogoDirAlt, safe.c_str());
+    if (!pixels && dirAlt) {
+        std::snprintf(path, sizeof(path), "%s%s.png", dirAlt, safe.c_str());
         pixels = stbi_load(path, &w, &h, &ch, 4);
     }
+
     if (std::strcmp(tag, "port") == 0) {
         if (!pixels) {
             std::snprintf(g_lastImgStatus, sizeof(g_lastImgStatus), "Img:MISS %s.png", safe.c_str());
@@ -110,6 +106,7 @@ inline CachedTexture Wipe_GetTexture(const char* dir, const char* key, const cha
             std::snprintf(g_lastImgStatus, sizeof(g_lastImgStatus), "Img:OK %dx%d", w, h);
         }
     }
+
     if (pixels && w > 0 && h > 0 && w <= 4096 && h <= 4096) {
         GLuint id = 0;
         glGenTextures(1, &id);
@@ -142,8 +139,9 @@ inline void Wipe_Trigger(
     int ast,
     const char* portraitKey,
     const char* logoKey,
-    ImU32 accentRgb = IM_COL32(0, 230, 118, 255),
-    double duration = 2.20
+    ImU32 primaryRgb,
+    ImU32 secondaryRgb,
+    double duration = 2.30
 ) {
     auto copyStr = [](char* dst, size_t n, const char* src) {
         std::strncpy(dst, src ? src : "", n - 1);
@@ -156,14 +154,15 @@ inline void Wipe_Trigger(
     copyStr(g_wipe.portraitKey, sizeof(g_wipe.portraitKey), portraitKey);
     copyStr(g_wipe.logoKey,     sizeof(g_wipe.logoKey),     logoKey);
 
-    g_wipe.mode        = mode;
-    g_wipe.pts         = pts;
-    g_wipe.reb         = reb;
-    g_wipe.ast         = ast;
-    g_wipe.accentColor = accentRgb;
-    g_wipe.duration    = std::max(0.60, duration);
-    g_wipe.start       = ImGui::GetTime();
-    g_wipe.active      = true;
+    g_wipe.mode           = mode;
+    g_wipe.pts            = pts;
+    g_wipe.reb            = reb;
+    g_wipe.ast            = ast;
+    g_wipe.primaryColor   = primaryRgb;
+    g_wipe.secondaryColor = secondaryRgb;
+    g_wipe.duration       = std::max(0.60, duration);
+    g_wipe.start          = ImGui::GetTime();
+    g_wipe.active         = true;
 }
 
 inline bool Wipe_IsActive(double now) {
@@ -202,12 +201,13 @@ inline float EaseInCubic(float t) {
     return t * t * t;
 }
 
-inline void DrawSlantedBar(ImDrawList* dl, float xLeft, float width, float height, float slant, ImU32 col) {
+// Diagonal split bar leaning top-left -> bottom-right (matches Option B mockup)
+inline void DrawDiagBar(ImDrawList* dl, float xTop, float width, float height, float slope, ImU32 col) {
     dl->AddQuadFilled(
-        ImVec2(xLeft + slant, 0.0f),
-        ImVec2(xLeft + width + slant, 0.0f),
-        ImVec2(xLeft + width, height),
-        ImVec2(xLeft, height),
+        ImVec2(xTop, 0.0f),
+        ImVec2(xTop + width, 0.0f),
+        ImVec2(xTop + width + slope, height),
+        ImVec2(xTop + slope, height),
         col
     );
 }
@@ -218,14 +218,7 @@ inline void DrawTextShadow(ImDrawList* dl, ImFont* font, float size, ImVec2 pos,
     dl->AddText(font, size, pos, WithAlpha(col, alpha), text);
 }
 
-// Fully opaque (1.0 alpha during hold) so nothing from the default wipe bleeds through
-inline void DrawGradientBg(ImDrawList* dl, float sw, float sh, ImU32 accent, float alpha) {
-    const ImU32 leftCol  = Darken(IM_COL32(10, 14, 18, 255), 1.0f, alpha);
-    const ImU32 rightCol = Darken(accent, 0.44f, alpha);
-    dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(sw, sh), leftCol, rightCol, rightCol, leftCol);
-}
-
-inline void DrawLogoWatermark(ImDrawList* dl, const CachedTexture& logo, float cx, float cy, float size, float alpha) {
+inline void DrawLogo(ImDrawList* dl, const CachedTexture& logo, float cx, float cy, float size, float alpha) {
     if (logo.id == 0) return;
     float aspect = static_cast<float>(logo.w) / static_cast<float>(logo.h);
     float w = size * aspect;
@@ -239,47 +232,272 @@ inline void DrawLogoWatermark(ImDrawList* dl, const CachedTexture& logo, float c
     );
 }
 
+inline void DrawCornerBrackets(ImDrawList* dl, float sw, float sh, float scale, ImU32 sec, float alpha) {
+    const float m = 22.0f * scale;
+    const float len = 36.0f * scale;
+    const float th = 3.5f * scale;
+    ImU32 cSec = WithAlpha(sec, alpha * 0.90f);
+    ImU32 cDim = WithAlpha(IM_COL32(255, 255, 255, 255), alpha * 0.30f);
+
+    // Top-left subtle bracket
+    dl->AddLine(ImVec2(m, m), ImVec2(m + len, m), cDim, 2.0f * scale);
+    dl->AddLine(ImVec2(m, m), ImVec2(m, m + len), cDim, 2.0f * scale);
+    // Bottom-left subtle bracket
+    dl->AddLine(ImVec2(m, sh - m), ImVec2(m + len, sh - m), cDim, 2.0f * scale);
+    dl->AddLine(ImVec2(m, sh - m), ImVec2(m, sh - m - len), cDim, 2.0f * scale);
+    // Top-right accent bracket
+    dl->AddLine(ImVec2(sw - m, m), ImVec2(sw - m - len, m), cSec, th);
+    dl->AddLine(ImVec2(sw - m, m), ImVec2(sw - m, m + len), cSec, th);
+    // Bottom-right accent bracket
+    dl->AddLine(ImVec2(sw - m, sh - m), ImVec2(sw - m - len, sh - m), cSec, th);
+    dl->AddLine(ImVec2(sw - m, sh - m), ImVec2(sw - m, sh - m - len), cSec, th);
+}
+
+inline float ColorLum(ImU32 col) {
+    float r = static_cast<float>((col)       & 0xFF) / 255.0f;
+    float g = static_cast<float>((col >> 8)  & 0xFF) / 255.0f;
+    float b = static_cast<float>((col >> 16) & 0xFF) / 255.0f;
+    return 0.299f * r + 0.587f * g + 0.114f * b;
+}
+
+inline ImU32 MixColor(ImU32 a, ImU32 b, float t, float alpha = 1.0f) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    float ar = static_cast<float>((a)       & 0xFF), ag = static_cast<float>((a >> 8)  & 0xFF), ab = static_cast<float>((a >> 16) & 0xFF);
+    float br = static_cast<float>((b)       & 0xFF), bg = static_cast<float>((b >> 8)  & 0xFF), bb = static_cast<float>((b >> 16) & 0xFF);
+    int r = static_cast<int>(ar + (br - ar) * t);
+    int g = static_cast<int>(ag + (bg - ag) * t);
+    int bl = static_cast<int>(ab + (bb - ab) * t);
+    int al = static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
+    return IM_COL32(std::clamp(r, 0, 255), std::clamp(g, 0, 255), std::clamp(bl, 0, 255), al);
+}
+
+inline bool IsNearMonochrome(ImU32 col) {
+    int r = static_cast<int>((col)       & 0xFF);
+    int g = static_cast<int>((col >> 8)  & 0xFF);
+    int b = static_cast<int>((col >> 16) & 0xFF);
+    int mx = std::max({r, g, b});
+    int mn = std::min({r, g, b});
+    return (mx - mn) < 26;
+}
+
+inline void DrawAngledStripe(ImDrawList* dl, float xBL, float yBL, float width, float runX, float riseY, ImU32 col) {
+    ImVec2 pts[4] = {
+        ImVec2(xBL, yBL),
+        ImVec2(xBL + width, yBL),
+        ImVec2(xBL + width + runX, yBL - riseY),
+        ImVec2(xBL + runX, yBL - riseY)
+    };
+    dl->AddConvexPolyFilled(pts, 4, col);
+}
+
+inline void DrawTechCorners(ImDrawList* dl, float sw, float sh, float scale, ImU32 sec, float alpha) {
+    const float m = 18.0f * scale;
+    const float outerLen = 58.0f * scale;
+    const float innerLen = 28.0f * scale;
+    const float th = 3.5f * scale;
+    const ImU32 cSec = WithAlpha(sec, alpha * 0.95f);
+    const ImU32 cWht = WithAlpha(IM_COL32(255, 255, 255, 255), alpha * 0.85f);
+
+    auto drawOne = [&](float cx, float cy, float sx, float sy) {
+        // Outer white L
+        dl->AddLine(ImVec2(cx, cy), ImVec2(cx + sx * outerLen, cy), cWht, 2.0f * scale);
+        dl->AddLine(ImVec2(cx, cy), ImVec2(cx, cy + sy * outerLen), cWht, 2.0f * scale);
+        // Inner bold secondary L
+        const float off = 8.0f * scale;
+        float ix = cx + sx * off;
+        float iy = cy + sy * off;
+        dl->AddLine(ImVec2(ix, iy), ImVec2(ix + sx * innerLen, iy), cSec, th);
+        dl->AddLine(ImVec2(ix, iy), ImVec2(ix, iy + sy * innerLen), cSec, th);
+        // Tiny angled inner notch
+        dl->AddLine(ImVec2(ix + sx * innerLen, iy), ImVec2(ix + sx * (innerLen + 8.0f * scale), iy + sy * 8.0f * scale), cSec, 2.0f * scale);
+        dl->AddLine(ImVec2(ix, iy + sy * innerLen), ImVec2(ix + sx * 8.0f * scale, iy + sy * (innerLen + 8.0f * scale)), cSec, 2.0f * scale);
+    };
+
+    drawOne(m, m, 1.0f, 1.0f);
+    drawOne(sw - m, m, -1.0f, 1.0f);
+    drawOne(m, sh - m, 1.0f, -1.0f);
+    drawOne(sw - m, sh - m, -1.0f, -1.0f);
+}
+
+// Variant 2B: Dark Stealth Speed (darker primary-tinted bg + automatic lift for dark/monochrome teams)
 inline void DrawTeamCrestScene(
     ImDrawList* dl, ImFont* font, const CachedTexture& logo,
-    float sw, float sh, float scale, float slant,
-    ImU32 accent, const char* teamName, float p, float alpha
+    float sw, float sh, float scale, float /*slope*/,
+    ImU32 primary, ImU32 secondary, const char* teamName, float p, float alpha
 ) {
-    const float pop = EaseOutCubic(std::clamp(p / 0.45f, 0.0f, 1.0f));
-    const float stripeX = sw * 0.50f + (p - 0.5f) * 44.0f * scale;
+    const float pop = EaseOutCubic(std::clamp(p / 0.42f, 0.0f, 1.0f));
+    const float drift = (p - 0.5f) * 26.0f * scale;
+    const float lum = ColorLum(primary);
+    const bool isMono = IsNearMonochrome(primary);
+    const bool isDarkTeam = (lum < 0.23f) || isMono;
 
-    DrawSlantedBar(dl, stripeX - slant * 0.5f, 38.0f * scale, sh, slant,
-                   WithAlpha(IM_COL32(255, 255, 255, 255), alpha * 0.14f));
-    DrawSlantedBar(dl, stripeX - slant * 0.5f - 6.0f * scale, 5.0f * scale, sh, slant,
-                   WithAlpha(accent, alpha * 0.85f));
+    // Darker shade of team primary for background (lifted slightly for Spurs/Nets/dark teams)
+    const ImU32 bgCenter = isMono
+        ? IM_COL32(20, 24, 30, static_cast<int>(alpha * 255.0f))
+        : (isDarkTeam
+            ? MixColor(IM_COL32(14, 18, 26, 255), primary, 0.52f, alpha)
+            : Darken(primary, 0.36f, alpha));
+    const ImU32 bgEdge = isMono
+        ? IM_COL32(11, 13, 17, static_cast<int>(alpha * 255.0f))
+        : Darken(bgCenter, 0.62f, alpha);
 
-    // Faint background crest watermark
-    DrawLogoWatermark(dl, logo, sw * 0.5f, sh * 0.5f, sh * 0.88f, alpha * 0.12f);
+    // Subtle rich gradient backdrop (zero FBO, zero blur)
+    dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(sw, sh), bgEdge, bgCenter, bgEdge, bgCenter);
 
-    // Crisp centered crest
-    const float crestSz = sh * (0.34f + 0.04f * pop);
-    DrawLogoWatermark(dl, logo, sw * 0.5f, sh * 0.43f, crestSz, alpha);
+    // High-contrast stripe & title bar fill colors
+    ImU32 stripePri = primary;
+    ImU32 stripeSec = secondary;
+    if (isMono) {
+        // Spurs, Nets, etc.: crisp gunmetal steel + bright silver/white pop
+        stripePri = IM_COL32(78, 86, 98, 255);
+        stripeSec = (ColorLum(secondary) < 0.65f) ? IM_COL32(215, 222, 230, 255) : secondary;
+    } else if (isDarkTeam) {
+        // Pelicans, Timberwolves, Nuggets, etc.: lift primary so stripes pop cleanly
+        stripePri = MixColor(primary, IM_COL32(115, 135, 175, 255), 0.38f, 1.0f);
+    }
 
-    // Team name + thin accent underline
+    // Subtle giant background watermark crest
+    DrawLogo(dl, logo, sw * 0.5f, sh * 0.49f, sh * 0.88f, alpha * (isMono ? 0.12f : 0.10f));
+
+    // Kinetic diagonal speed stripes slashing bottom-left -> top-right (left & right clusters)
+    const float rise = sh * 0.54f;
+    const float run  = sh * 0.48f;
+    const float cyBand = sh * 0.72f;
+    const float slideL = (1.0f - pop) * -90.0f * scale + drift * 0.6f;
+    const float slideR = (1.0f - pop) *  90.0f * scale - drift * 0.6f;
+
+    // Left cluster
+    DrawAngledStripe(dl, sw * 0.08f + slideL, cyBand, 118.0f * scale, run * 0.92f, rise * 0.84f, WithAlpha(stripePri, alpha * 0.95f));
+    DrawAngledStripe(dl, -20.0f * scale + slideL, cyBand + 34.0f * scale, 64.0f * scale, run * 0.95f, rise * 0.92f, WithAlpha(stripeSec, alpha * 0.98f));
+    DrawAngledStripe(dl, -62.0f * scale + slideL, cyBand - 16.0f * scale, 22.0f * scale, run * 0.55f, rise * 0.52f, WithAlpha(stripePri, alpha * 0.78f));
+    // Thin crisp white speed lines (left)
+    dl->AddLine(ImVec2(sw * 0.04f + slideL, cyBand + 30.0f * scale), ImVec2(sw * 0.04f + slideL + run * 0.52f, cyBand + 30.0f * scale - rise * 0.50f),
+                WithAlpha(IM_COL32(255, 255, 255, 255), alpha * 0.90f), 3.0f * scale);
+
+    // Right cluster
+    DrawAngledStripe(dl, sw * 0.64f + slideR, cyBand - 24.0f * scale, 126.0f * scale, run * 0.92f, rise * 0.88f, WithAlpha(stripePri, alpha * 0.95f));
+    DrawAngledStripe(dl, sw * 0.80f + slideR, cyBand + 26.0f * scale, 68.0f * scale, run * 0.96f, rise * 0.92f, WithAlpha(stripeSec, alpha * 0.98f));
+    DrawAngledStripe(dl, sw * 0.90f + slideR, cyBand - 6.0f * scale, 30.0f * scale, run * 0.45f, rise * 0.42f, WithAlpha(stripePri, alpha * 0.78f));
+    // Thin crisp white speed lines (right)
+    dl->AddLine(ImVec2(sw * 0.79f + slideR, cyBand - 18.0f * scale), ImVec2(sw * 0.79f + slideR + run * 0.55f, cyBand - 18.0f * scale - rise * 0.52f),
+                WithAlpha(IM_COL32(255, 255, 255, 255), alpha * 0.90f), 3.0f * scale);
+
+    // Center logo framing ring + diamond chevron ticks (pure 2D primitives)
+    const float cx = sw * 0.5f;
+    const float cy = sh * 0.44f;
+    const float crestSz = sh * (0.37f + 0.04f * pop);
+    const float ringR = crestSz * 0.59f;
+
+    // Subtle dark backing circle behind crest so logo always reads clean
+    dl->AddCircleFilled(ImVec2(cx, cy), ringR * 0.90f, WithAlpha(bgEdge, alpha * 0.92f), 48);
+    dl->AddCircle(ImVec2(cx, cy), ringR * 0.90f, WithAlpha(stripePri, alpha * 0.95f), 48, 3.5f * scale);
+
+    // Left & right segmented secondary arcs
+    const float arcDeg = 0.88f; // ~50 degrees each half
+    dl->PathArcTo(ImVec2(cx, cy), ringR * 1.04f, -arcDeg, arcDeg, 24);
+    dl->PathStroke(WithAlpha(stripeSec, alpha * 0.95f), 0, 5.5f * scale);
+    dl->PathArcTo(ImVec2(cx, cy), ringR * 1.04f, 3.1415926f - arcDeg, 3.1415926f + arcDeg, 24);
+    dl->PathStroke(WithAlpha(stripeSec, alpha * 0.95f), 0, 5.5f * scale);
+
+    // Side diamond chevron pointers
+    const float dX = ringR * 1.12f;
+    const float dSz = 16.0f * scale;
+    ImVec2 lTri[3] = { ImVec2(cx - dX - dSz, cy), ImVec2(cx - dX, cy - dSz * 0.85f), ImVec2(cx - dX, cy + dSz * 0.85f) };
+    ImVec2 rTri[3] = { ImVec2(cx + dX + dSz, cy), ImVec2(cx + dX, cy - dSz * 0.85f), ImVec2(cx + dX, cy + dSz * 0.85f) };
+    dl->AddConvexPolyFilled(lTri, 3, WithAlpha(stripeSec, alpha));
+    dl->AddConvexPolyFilled(rTri, 3, WithAlpha(stripeSec, alpha));
+
+    // Crisp centered crest (or fallback monogram if logo PNG missing)
+    if (logo.id != 0) {
+        DrawLogo(dl, logo, cx, cy, crestSz, alpha);
+    } else {
+        const char* tFallback = (teamName && teamName[0]) ? teamName : "NBA";
+        char initBuf[4] = {0};
+        initBuf[0] = tFallback[0];
+        if (tFallback[1]) initBuf[1] = tFallback[1];
+        if (tFallback[2]) initBuf[2] = tFallback[2];
+        const float iSz = 68.0f * scale;
+        ImVec2 is = font->CalcTextSizeA(iSz, FLT_MAX, 0.0f, initBuf);
+        DrawTextShadow(dl, font, iSz, ImVec2(cx - is.x * 0.5f, cy - is.y * 0.5f), stripeSec, alpha, initBuf);
+    }
+
+    // Slanted title bar bordered with offset secondary accent bars (matches 2B)
     const char* tName = (teamName && teamName[0]) ? teamName : "TEAM NAME";
-    const float nameSize = 40.0f * scale;
-    ImVec2 sz = font->CalcTextSizeA(nameSize, FLT_MAX, 0.0f, tName);
-    const float tx = (sw - sz.x) * 0.5f;
-    const float ty = sh * 0.70f;
-    DrawTextShadow(dl, font, nameSize, ImVec2(tx, ty), IM_COL32(255, 255, 255, 255), alpha, tName);
+    const float nameSize = 36.0f * scale;
+    ImVec2 tSz = font->CalcTextSizeA(nameSize, FLT_MAX, 0.0f, tName);
+    const float barW = std::max(tSz.x + 96.0f * scale, 420.0f * scale) * pop;
+    const float barH = 56.0f * scale;
+    const float barSlant = 34.0f * scale;
+    const float barX = (sw - barW) * 0.5f - barSlant * 0.5f;
+    const float barY = sh * 0.755f;
 
-    const float lineW = std::max(sz.x, 220.0f * scale) * pop;
-    dl->AddRectFilled(
-        ImVec2((sw - lineW) * 0.5f, ty + sz.y + 8.0f * scale),
-        ImVec2((sw + lineW) * 0.5f, ty + sz.y + 13.0f * scale),
-        WithAlpha(accent, alpha)
-    );
+    // Offset secondary top-left & bottom-right accent backing bars
+    ImVec2 accTop[4] = {
+        ImVec2(barX + barSlant - 8.0f * scale, barY - 6.0f * scale),
+        ImVec2(barX + barW * 0.42f + barSlant, barY - 6.0f * scale),
+        ImVec2(barX + barW * 0.42f, barY + barH * 0.40f),
+        ImVec2(barX - 8.0f * scale, barY + barH * 0.40f)
+    };
+    ImVec2 accBot[4] = {
+        ImVec2(barX + barW * 0.58f + barSlant, barY + barH * 0.60f),
+        ImVec2(barX + barW + barSlant + 8.0f * scale, barY + barH * 0.60f),
+        ImVec2(barX + barW + 8.0f * scale, barY + barH + 6.0f * scale),
+        ImVec2(barX + barW * 0.58f, barY + barH + 6.0f * scale)
+    };
+    dl->AddConvexPolyFilled(accTop, 4, WithAlpha(stripeSec, alpha * 0.98f));
+    dl->AddConvexPolyFilled(accBot, 4, WithAlpha(stripeSec, alpha * 0.98f));
+
+    // Main slanted title bar
+    ImVec2 barPts[4] = {
+        ImVec2(barX + barSlant, barY),
+        ImVec2(barX + barW + barSlant, barY),
+        ImVec2(barX + barW, barY + barH),
+        ImVec2(barX, barY + barH)
+    };
+    dl->AddConvexPolyFilled(barPts, 4, WithAlpha(stripePri, alpha * 0.96f));
+    dl->AddPolyline(barPts, 4, WithAlpha(stripeSec, alpha * 0.95f), ImDrawFlags_Closed, 2.5f * scale);
+
+    // High-contrast team name centered inside slanted bar
+    const ImU32 textCol = (ColorLum(stripePri) > 0.62f) ? IM_COL32(16, 18, 22, 255) : IM_COL32(255, 255, 255, 255);
+    if (pop > 0.35f) {
+        DrawTextShadow(dl, font, nameSize,
+                       ImVec2(sw * 0.5f - tSz.x * 0.5f, barY + (barH - tSz.y) * 0.5f),
+                       textCol, alpha * std::min(1.0f, (pop - 0.35f) / 0.35f), tName);
+    }
+
+    // Crisp dual-tone tech corner brackets
+    DrawTechCorners(dl, sw, sh, scale, stripeSec, alpha);
+}
+
+inline void DrawSlantedStatBox(
+    ImDrawList* dl, ImFont* font, float x, float y, float w, float h,
+    float slant, ImU32 secondary, float alpha, int val, const char* label, float scale
+) {
+    ImVec2 pts[4] = {
+        ImVec2(x + slant, y),
+        ImVec2(x + w + slant, y),
+        ImVec2(x + w, y + h),
+        ImVec2(x, y + h)
+    };
+    dl->AddConvexPolyFilled(pts, 4, WithAlpha(IM_COL32(18, 22, 28, 255), alpha * 0.92f));
+    dl->AddPolyline(pts, 4, WithAlpha(secondary, alpha * 0.95f), ImDrawFlags_Closed, 3.0f * scale);
+
+    char numBuf[16];
+    std::snprintf(numBuf, sizeof(numBuf), "%d", val);
+    const float numSz = 46.0f * scale;
+    const float lblSz = 17.0f * scale;
+    ImVec2 nSz = font->CalcTextSizeA(numSz, FLT_MAX, 0.0f, numBuf);
+    ImVec2 lSz = font->CalcTextSizeA(lblSz, FLT_MAX, 0.0f, label);
+
+    const float cx = x + (w + slant) * 0.5f;
+    DrawTextShadow(dl, font, numSz, ImVec2(cx - nSz.x * 0.5f, y + 12.0f * scale), secondary, alpha, numBuf);
+    DrawTextShadow(dl, font, lblSz, ImVec2(cx - lSz.x * 0.5f - slant * 0.25f, y + h - lSz.y - 11.0f * scale),
+                   IM_COL32(235, 240, 245, 255), alpha, label);
 }
 
 } // namespace wipe_detail
 
-// Exact 4-step broadcast flow:
-//   Intro trigger: Team Crest -> Player Info card -> cleanly fades out for Replay Highlight
-//   Outro trigger: Team Crest outro -> cleanly fades out for live game
+// Option B: Bold Kinetic Split (zero blur, zero FBOs, zero idle cost)
 inline void Wipe_Draw() {
     const double now = ImGui::GetTime();
     if (!Wipe_IsActive(now)) return;
@@ -292,167 +510,156 @@ inline void Wipe_Draw() {
     const float sw    = io.DisplaySize.x;
     const float sh    = io.DisplaySize.y;
     const float scale = std::clamp(sh / 720.0f, 0.70f, 2.0f);
-    const float slant = 120.0f * scale;
+    const float slope = 128.0f * scale;
 
-    // Fast fade in (0..0.08) and smooth fade out (0.85..1.00)
+    // Smooth fast-in / fast-out master fade (fully opaque during hold to hide default wipe)
     float masterA = 1.0f;
-    if (t < 0.08f) masterA = wipe_detail::EaseOutCubic(t / 0.08f);
-    else if (t > 0.85f) masterA = 1.0f - wipe_detail::EaseInCubic((t - 0.85f) / 0.15f);
+    if (t < 0.07f) masterA = wipe_detail::EaseOutCubic(t / 0.07f);
+    else if (t > 0.88f) masterA = 1.0f - wipe_detail::EaseInCubic((t - 0.88f) / 0.12f);
     masterA = std::clamp(masterA, 0.0f, 1.0f);
 
-    // Fully opaque background during hold so default wipe never shows through
-    wipe_detail::DrawGradientBg(dl, sw, sh, g_wipe.accentColor, masterA);
+    const CachedTexture logo     = Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_wipe.logoKey, "logo");
+    const CachedTexture portrait = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, g_wipe.portraitKey, "port");
 
-    const CachedTexture logo     = Wipe_GetTexture(kLogoDir, g_wipe.logoKey, "logo");
-    const CachedTexture portrait = Wipe_GetTexture(kPortraitDir, g_wipe.portraitKey, "port");
-
-    // ---- OUTRO MODE: TEAM CREST ONLY ----
+    // ---- OUTRO MODE: TEAM CREST (extended duration covers ending replay wipe) ----
     if (g_wipe.mode == WIPE_MODE_OUTRO_CREST) {
-        wipe_detail::DrawTeamCrestScene(dl, font, logo, sw, sh, scale, slant,
-                                        g_wipe.accentColor, g_wipe.teamName, t, masterA);
+        wipe_detail::DrawTeamCrestScene(dl, font, logo, sw, sh, scale, slope,
+                                        g_wipe.primaryColor, g_wipe.secondaryColor,
+                                        g_wipe.teamName, t, masterA);
         return;
     }
 
-    // ---- INTRO MODE: PHASE 1 = TEAM CREST (0.00..0.32) ----
-    if (t < 0.32f) {
-        float p = t / 0.32f;
-        wipe_detail::DrawTeamCrestScene(dl, font, logo, sw, sh, scale, slant,
-                                        g_wipe.accentColor, g_wipe.teamName, p, masterA);
+    // ---- INTRO PHASE 1: TEAM CREST (0.00..0.30) ----
+    if (t < 0.30f) {
+        float p = t / 0.30f;
+        wipe_detail::DrawTeamCrestScene(dl, font, logo, sw, sh, scale, slope,
+                                        g_wipe.primaryColor, g_wipe.secondaryColor,
+                                        g_wipe.teamName, p, masterA);
         return;
     }
 
-    // ---- INTRO MODE: PHASE 2 = PLAYER INFO CARD (0.32..1.00) ----
-    float p = (t - 0.32f) / 0.68f;
+    // ---- INTRO PHASE 2: OPTION B — BOLD KINETIC SPLIT (0.30..1.00) ----
+    float p = (t - 0.30f) / 0.70f;
     float slideIn = wipe_detail::EaseOutCubic(std::clamp(p / 0.24f, 0.0f, 1.0f));
     float cardA   = masterA * std::clamp(p / 0.10f, 0.0f, 1.0f);
-    float leftX   = 68.0f * scale - (1.0f - slideIn) * 60.0f * scale;
+    float splitX  = sw * 0.42f;
 
-    // Divider stripe
-    const float stripeX = sw * 0.44f + (t - 0.32f) * 32.0f * scale;
-    wipe_detail::DrawSlantedBar(dl, stripeX - slant * 0.5f, 38.0f * scale, sh, slant,
-                                wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), masterA * 0.14f));
-    wipe_detail::DrawSlantedBar(dl, stripeX - slant * 0.5f - 6.0f * scale, 5.0f * scale, sh, slant,
-                                wipe_detail::WithAlpha(g_wipe.accentColor, masterA * 0.80f));
-
-    // Faint watermark crest on left side
-    wipe_detail::DrawLogoWatermark(dl, logo, sw * 0.28f, sh * 0.52f, sh * 0.90f, cardA * 0.10f);
-
-    // Top-left header: PLAYER HIGHLIGHTS /
-    const float hdrY = 58.0f * scale;
-    const float hdrSize = 20.0f * scale;
-    wipe_detail::DrawTextShadow(dl, font, hdrSize, ImVec2(leftX, hdrY), IM_COL32(255, 255, 255, 255), cardA, "PLAYER");
-    ImVec2 pSz = font->CalcTextSizeA(hdrSize, FLT_MAX, 0.0f, "PLAYER ");
-    wipe_detail::DrawTextShadow(dl, font, hdrSize, ImVec2(leftX + pSz.x, hdrY), g_wipe.accentColor, cardA, "HIGHLIGHTS");
-    ImVec2 hSz = font->CalcTextSizeA(hdrSize, FLT_MAX, 0.0f, "PLAYER HIGHLIGHTS");
+    // Left matte charcoal half
     dl->AddQuadFilled(
-        ImVec2(leftX + hSz.x + 14.0f * scale, hdrY + hdrSize + 2.0f * scale),
-        ImVec2(leftX + hSz.x + 20.0f * scale, hdrY + hdrSize + 2.0f * scale),
-        ImVec2(leftX + hSz.x + 30.0f * scale, hdrY - 2.0f * scale),
-        ImVec2(leftX + hSz.x + 24.0f * scale, hdrY - 2.0f * scale),
-        wipe_detail::WithAlpha(g_wipe.accentColor, cardA)
+        ImVec2(0, 0), ImVec2(splitX, 0),
+        ImVec2(splitX + slope, sh), ImVec2(0, sh),
+        wipe_detail::WithAlpha(IM_COL32(20, 22, 26, 255), masterA)
+    );
+    // Right vibrant team primary half
+    const ImU32 pDark = wipe_detail::Darken(g_wipe.primaryColor, 0.78f, masterA);
+    const ImU32 pFull = wipe_detail::WithAlpha(g_wipe.primaryColor, masterA);
+    dl->AddQuadFilled(
+        ImVec2(splitX, 0), ImVec2(sw, 0),
+        ImVec2(sw, sh), ImVec2(splitX + slope, sh),
+        pFull
+    );
+    // Subtle dark gradient right edge for depth
+    dl->AddRectFilledMultiColor(
+        ImVec2(sw * 0.78f, 0), ImVec2(sw, sh),
+        wipe_detail::WithAlpha(g_wipe.primaryColor, 0.0f),
+        wipe_detail::Darken(g_wipe.primaryColor, 0.55f, masterA * 0.65f),
+        wipe_detail::Darken(g_wipe.primaryColor, 0.55f, masterA * 0.65f),
+        wipe_detail::WithAlpha(g_wipe.primaryColor, 0.0f)
     );
 
-    // Small team logo + Team Name
-    const float teamY = 148.0f * scale;
-    float teamTextX = leftX;
-    if (logo.id != 0) {
-        const float ls = 54.0f * scale;
-        wipe_detail::DrawLogoWatermark(dl, logo, leftX + ls * 0.5f, teamY + ls * 0.42f, ls, cardA);
-        teamTextX += ls + 16.0f * scale;
-    }
-    wipe_detail::DrawTextShadow(dl, font, 28.0f * scale, ImVec2(teamTextX, teamY + 8.0f * scale),
-                                IM_COL32(255, 255, 255, 255), cardA, g_wipe.teamName);
+    // Bold double diagonal stripe (team secondary + crisp white)
+    wipe_detail::DrawDiagBar(dl, splitX - 18.0f * scale, 22.0f * scale, sh, slope,
+                             wipe_detail::WithAlpha(g_wipe.secondaryColor, masterA));
+    wipe_detail::DrawDiagBar(dl, splitX + 4.0f * scale, 18.0f * scale, sh, slope,
+                             wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), masterA));
+    wipe_detail::DrawDiagBar(dl, splitX + 26.0f * scale, 3.0f * scale, sh, slope,
+                             wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), masterA * 0.55f));
+    (void)pDark;
 
-    // Stacked Player Name (FIRST / larger LAST)
-    const float firstY = 232.0f * scale;
-    const float lastY  = 292.0f * scale;
-    wipe_detail::DrawTextShadow(dl, font, 52.0f * scale, ImVec2(leftX, firstY),
+    // Corner brackets
+    wipe_detail::DrawCornerBrackets(dl, sw, sh, scale, g_wipe.secondaryColor, masterA);
+
+    // ---- LEFT SIDE CONTENT ----
+    const float leftX = 76.0f * scale - (1.0f - slideIn) * 60.0f * scale;
+
+    // Top badge: [ logo | HIGHLIGHTS ]
+    const float badgeY = 82.0f * scale;
+    const float badgeH = 44.0f * scale;
+    float bx = leftX;
+    if (logo.id != 0) {
+        dl->AddRectFilled(ImVec2(bx, badgeY), ImVec2(bx + badgeH, badgeY + badgeH),
+                          wipe_detail::WithAlpha(IM_COL32(34, 38, 44, 255), cardA));
+        dl->AddRect(ImVec2(bx, badgeY), ImVec2(bx + badgeH, badgeY + badgeH),
+                    wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), cardA * 0.35f), 0.0f, 0, 1.5f * scale);
+        wipe_detail::DrawLogo(dl, logo, bx + badgeH * 0.5f, badgeY + badgeH * 0.5f, badgeH * 0.78f, cardA);
+        bx += badgeH;
+    }
+    const char* badgeTxt = "HIGHLIGHTS";
+    const float bTxtSz = 22.0f * scale;
+    ImVec2 bSz = font->CalcTextSizeA(bTxtSz, FLT_MAX, 0.0f, badgeTxt);
+    const float bW = bSz.x + 28.0f * scale;
+    dl->AddRectFilled(ImVec2(bx, badgeY), ImVec2(bx + bW, badgeY + badgeH),
+                      wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), cardA));
+    dl->AddText(font, bTxtSz, ImVec2(bx + 14.0f * scale, badgeY + (badgeH - bSz.y) * 0.5f),
+                wipe_detail::WithAlpha(IM_COL32(18, 22, 28, 255), cardA), badgeTxt);
+
+    // Team name in secondary accent
+    wipe_detail::DrawTextShadow(dl, font, 28.0f * scale, ImVec2(leftX, 166.0f * scale),
+                                g_wipe.secondaryColor, cardA, g_wipe.teamName);
+
+    // Stacked huge player name
+    wipe_detail::DrawTextShadow(dl, font, 68.0f * scale, ImVec2(leftX, 206.0f * scale),
                                 IM_COL32(255, 255, 255, 255), cardA, g_wipe.firstName);
-    wipe_detail::DrawTextShadow(dl, font, 84.0f * scale, ImVec2(leftX, lastY),
+    wipe_detail::DrawTextShadow(dl, font, 82.0f * scale, ImVec2(leftX, 276.0f * scale),
                                 IM_COL32(255, 255, 255, 255), cardA, g_wipe.lastName);
 
-    // Thin accent underline + POS | #NUM
-    const float lineY = 394.0f * scale;
-    dl->AddRectFilled(
-        ImVec2(leftX, lineY),
-        ImVec2(leftX + 360.0f * scale * slideIn, lineY + 4.0f * scale),
-        wipe_detail::WithAlpha(g_wipe.accentColor, cardA)
-    );
+    // Dark pill tag for POS | #NUM
     if (g_wipe.posNum[0] != '\0') {
-        wipe_detail::DrawTextShadow(dl, font, 24.0f * scale, ImVec2(leftX, lineY + 16.0f * scale),
-                                    IM_COL32(215, 225, 220, 255), cardA, g_wipe.posNum);
+        const float pTagY = 382.0f * scale;
+        const float pTagSz = 23.0f * scale;
+        ImVec2 ptSz = font->CalcTextSizeA(pTagSz, FLT_MAX, 0.0f, g_wipe.posNum);
+        dl->AddRectFilled(
+            ImVec2(leftX, pTagY),
+            ImVec2(leftX + ptSz.x + 28.0f * scale, pTagY + 38.0f * scale),
+            wipe_detail::WithAlpha(IM_COL32(38, 42, 48, 255), cardA)
+        );
+        dl->AddText(font, pTagSz, ImVec2(leftX + 14.0f * scale, pTagY + (38.0f * scale - ptSz.y) * 0.5f),
+                    wipe_detail::WithAlpha(IM_COL32(245, 248, 250, 255), cardA), g_wipe.posNum);
     }
 
-    // Slanted dark stat strip (PTS | REB | AST)
-    const float stripY = sh - 156.0f * scale;
-    const float stripH = 74.0f * scale;
-    const float stripW = 460.0f * scale;
-    const float stripSlant = 28.0f * scale;
-    dl->AddQuadFilled(
-        ImVec2(leftX - 18.0f * scale + stripSlant, stripY),
-        ImVec2(leftX + stripW + stripSlant, stripY),
-        ImVec2(leftX + stripW, stripY + stripH),
-        ImVec2(leftX - 18.0f * scale, stripY + stripH),
-        wipe_detail::WithAlpha(IM_COL32(10, 14, 18, 255), cardA * 0.90f)
-    );
+    // Three separate slanted secondary-bordered stat boxes
+    const float boxY = 468.0f * scale;
+    const float boxW = 132.0f * scale;
+    const float boxH = 104.0f * scale;
+    const float boxGap = 20.0f * scale;
+    const float boxSlant = 16.0f * scale;
+    wipe_detail::DrawSlantedStatBox(dl, font, leftX,                        boxY, boxW, boxH, boxSlant, g_wipe.secondaryColor, cardA, g_wipe.pts, "PTS", scale);
+    wipe_detail::DrawSlantedStatBox(dl, font, leftX + (boxW + boxGap),      boxY, boxW, boxH, boxSlant, g_wipe.secondaryColor, cardA, g_wipe.reb, "REB", scale);
+    wipe_detail::DrawSlantedStatBox(dl, font, leftX + (boxW + boxGap) * 2,  boxY, boxW, boxH, boxSlant, g_wipe.secondaryColor, cardA, g_wipe.ast, "AST", scale);
 
-    const char* labels[3] = { "PTS", "REB", "AST" };
-    const int   vals[3]   = { g_wipe.pts, g_wipe.reb, g_wipe.ast };
-    const float colW = stripW / 3.0f;
-    for (int i = 0; i < 3; ++i) {
-        float cx = leftX + i * colW + 18.0f * scale;
-        if (i > 0) {
-            float dx = leftX + i * colW;
-            dl->AddLine(
-                ImVec2(dx + stripSlant * 0.45f, stripY + 16.0f * scale),
-                ImVec2(dx - stripSlant * 0.15f, stripY + stripH - 16.0f * scale),
-                wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), cardA * 0.30f),
-                1.5f * scale
-            );
-        }
-        char valBuf[16];
-        std::snprintf(valBuf, sizeof(valBuf), "%d", vals[i]);
-        wipe_detail::DrawTextShadow(dl, font, 17.0f * scale, ImVec2(cx, stripY + 26.0f * scale),
-                                    IM_COL32(180, 195, 190, 255), cardA, labels[i]);
-        wipe_detail::DrawTextShadow(dl, font, 38.0f * scale, ImVec2(cx + 46.0f * scale, stripY + 16.0f * scale),
-                                    IM_COL32(255, 255, 255, 255), cardA, valBuf);
-    }
+    // ---- RIGHT SIDE: GIANT JERSEY NUMBER + PORTRAIT CUTOUT ----
+    const float slideR = (1.0f - slideIn) * 80.0f * scale;
+    const float rightCenterX = sw * 0.75f + slideR;
 
-    // Right-side fallback: giant stylized jersey number when no portrait PNG exists
-    // (automatically covered/replaced as soon as /sdcard/PatatasPortraits/<first>_<last>.png is present)
-    if (portrait.id == 0) {
-        // Extract jersey digits from posNum (e.g. "PG | #5" -> "5")
+    // Giant stylized jersey number behind portrait (brighter when no PNG portrait is present)
+    {
         const char* hash = std::strchr(g_wipe.posNum, '#');
         const char* numStr = (hash && hash[1] != '\0') ? (hash + 1) : "0";
-        const float bigSz = sh * 0.62f;
+        const float bigSz = sh * 0.66f;
         ImVec2 nSz = font->CalcTextSizeA(bigSz, FLT_MAX, 0.0f, numStr);
-        const float slideR = (1.0f - slideIn) * 80.0f * scale;
-        const float nx = sw * 0.72f - nSz.x * 0.5f + slideR;
-        const float ny = sh * 0.50f - nSz.y * 0.52f;
-
-        // Subtle shifted echo behind jersey number
-        dl->AddText(font, bigSz, ImVec2(nx - 16.0f * scale, ny + 8.0f * scale),
-                    wipe_detail::WithAlpha(g_wipe.accentColor, cardA * 0.14f), numStr);
-        // Main crisp oversized jersey number
+        const float nx = rightCenterX - nSz.x * 0.5f;
+        const float ny = sh * 0.44f - nSz.y * 0.50f;
+        const float numAlpha = (portrait.id == 0) ? 0.30f : 0.16f;
         dl->AddText(font, bigSz, ImVec2(nx, ny),
-                    wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), cardA * 0.22f), numStr);
+                    wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), cardA * numAlpha), numStr);
     }
 
-    // Right-side player portrait cutout + 1 shifted ghost echo quad (zero shader cost)
+    // Crisp player portrait cutout (covers giant jersey number cleanly when present)
     if (portrait.id != 0) {
         const float pH = sh * 0.90f;
         const float pW = pH * (static_cast<float>(portrait.w) / static_cast<float>(portrait.h));
-        const float slideR = (1.0f - slideIn) * 80.0f * scale;
-        const float px = sw * 0.74f - pW * 0.5f + slideR;
+        const float px = rightCenterX - pW * 0.5f;
         const float py = sh - pH;
-
-        dl->AddImage(
-            (ImTextureID)(uintptr_t)(portrait.id),
-            ImVec2(px - 105.0f * scale, py + 12.0f * scale),
-            ImVec2(px - 105.0f * scale + pW * 0.92f, py + 12.0f * scale + pH * 0.92f),
-            ImVec2(0, 0), ImVec2(1, 1),
-            wipe_detail::WithAlpha(g_wipe.accentColor, cardA * 0.22f)
-        );
 
         dl->AddImage(
             (ImTextureID)(uintptr_t)(portrait.id),

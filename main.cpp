@@ -74,7 +74,8 @@ struct LiveScorerData {
     int   pts;
     int   reb;
     int   ast;
-    ImU32 accentColor;
+    ImU32 primaryColor;
+    ImU32 secondaryColor;
     bool  valid;
 };
 
@@ -168,10 +169,93 @@ static const void* FindTeamForPlayer(const void* pd) {
     return nullptr;
 }
 
+struct NbaTeamColors {
+    const char* key;
+    ImU32 primary;
+    ImU32 secondary;
+};
+
+static const NbaTeamColors kNbaColors[] = {
+    { "warriors",     IM_COL32(29,  66, 138, 255), IM_COL32(255, 199,  44, 255) },
+    { "gs",           IM_COL32(29,  66, 138, 255), IM_COL32(255, 199,  44, 255) },
+    { "lakers",       IM_COL32(85,  37, 131, 255), IM_COL32(253, 185,  39, 255) },
+    { "lal",          IM_COL32(85,  37, 131, 255), IM_COL32(253, 185,  39, 255) },
+    { "celtics",      IM_COL32(0,  122,  51, 255), IM_COL32(186, 150,  83, 255) },
+    { "bos",          IM_COL32(0,  122,  51, 255), IM_COL32(186, 150,  83, 255) },
+    { "bulls",        IM_COL32(206, 17,  65, 255), IM_COL32(255, 255, 255, 255) },
+    { "chi",          IM_COL32(206, 17,  65, 255), IM_COL32(255, 255, 255, 255) },
+    { "heat",         IM_COL32(152,  0,  46, 255), IM_COL32(249, 160,  27, 255) },
+    { "mia",          IM_COL32(152,  0,  46, 255), IM_COL32(249, 160,  27, 255) },
+    { "bucks",        IM_COL32(0,   71,  27, 255), IM_COL32(240, 235, 210, 255) },
+    { "mil",          IM_COL32(0,   71,  27, 255), IM_COL32(240, 235, 210, 255) },
+    { "suns",         IM_COL32(29,  17,  96, 255), IM_COL32(229,  95,  32, 255) },
+    { "phx",          IM_COL32(29,  17,  96, 255), IM_COL32(229,  95,  32, 255) },
+    { "nuggets",      IM_COL32(13,  34,  64, 255), IM_COL32(254, 197,  36, 255) },
+    { "den",          IM_COL32(13,  34,  64, 255), IM_COL32(254, 197,  36, 255) },
+    { "mavericks",    IM_COL32(0,   83, 188, 255), IM_COL32(184, 196, 202, 255) },
+    { "dal",          IM_COL32(0,   83, 188, 255), IM_COL32(184, 196, 202, 255) },
+    { "timberwolves", IM_COL32(12,  35,  64, 255), IM_COL32(120, 190,  32, 255) },
+    { "min",          IM_COL32(12,  35,  64, 255), IM_COL32(120, 190,  32, 255) },
+    { "kings",        IM_COL32(91,  43, 130, 255), IM_COL32(190, 196, 200, 255) },
+    { "sac",          IM_COL32(91,  43, 130, 255), IM_COL32(190, 196, 200, 255) },
+    { "raptors",      IM_COL32(206, 17,  65, 255), IM_COL32(180, 151,  90, 255) },
+    { "tor",          IM_COL32(206, 17,  65, 255), IM_COL32(180, 151,  90, 255) },
+    { "knicks",       IM_COL32(0,  107, 182, 255), IM_COL32(245, 132,  38, 255) },
+    { "ny",           IM_COL32(0,  107, 182, 255), IM_COL32(245, 132,  38, 255) },
+    { "sixers",       IM_COL32(0,  107, 182, 255), IM_COL32(237,  23,  76, 255) },
+    { "76ers",        IM_COL32(0,  107, 182, 255), IM_COL32(237,  23,  76, 255) },
+    { "phi",          IM_COL32(0,  107, 182, 255), IM_COL32(237,  23,  76, 255) },
+    { "cavaliers",    IM_COL32(134,  0,  56, 255), IM_COL32(253, 187,  48, 255) },
+    { "cle",          IM_COL32(134,  0,  56, 255), IM_COL32(253, 187,  48, 255) },
+    { "clippers",     IM_COL32(29,  66, 138, 255), IM_COL32(200,  16,  46, 255) },
+    { "lac",          IM_COL32(29,  66, 138, 255), IM_COL32(200,  16,  46, 255) },
+    { "thunder",      IM_COL32(0,  125, 195, 255), IM_COL32(239,  59,  36, 255) },
+    { "okc",          IM_COL32(0,  125, 195, 255), IM_COL32(239,  59,  36, 255) },
+    { "rockets",      IM_COL32(206, 17,  65, 255), IM_COL32(196, 206, 211, 255) },
+    { "hou",          IM_COL32(206, 17,  65, 255), IM_COL32(196, 206, 211, 255) },
+    { "spurs",        IM_COL32(45,  50,  56, 255), IM_COL32(196, 206, 212, 255) },
+    { "sa",           IM_COL32(45,  50,  56, 255), IM_COL32(196, 206, 212, 255) },
+    { "grizzlies",    IM_COL32(93, 118, 169, 255), IM_COL32(245, 177,  18, 255) },
+    { "mem",          IM_COL32(93, 118, 169, 255), IM_COL32(245, 177,  18, 255) },
+    { "hawks",        IM_COL32(200, 16,  46, 255), IM_COL32(253, 185,  39, 255) },
+    { "atl",          IM_COL32(200, 16,  46, 255), IM_COL32(253, 185,  39, 255) },
+    { "pacers",       IM_COL32(0,   45,  98, 255), IM_COL32(253, 187,  48, 255) },
+    { "ind",          IM_COL32(0,   45,  98, 255), IM_COL32(253, 187,  48, 255) },
+    { "magic",        IM_COL32(0,  125, 197, 255), IM_COL32(196, 206, 211, 255) },
+    { "orl",          IM_COL32(0,  125, 197, 255), IM_COL32(196, 206, 211, 255) },
+    { "pistons",      IM_COL32(29,  66, 138, 255), IM_COL32(200,  16,  46, 255) },
+    { "det",          IM_COL32(29,  66, 138, 255), IM_COL32(200,  16,  46, 255) },
+    { "hornets",      IM_COL32(29,  17,  96, 255), IM_COL32(0,  120, 140, 255) },
+    { "cha",          IM_COL32(29,  17,  96, 255), IM_COL32(0,  120, 140, 255) },
+    { "pelicans",     IM_COL32(0,   22,  65, 255), IM_COL32(180, 151,  90, 255) },
+    { "no",           IM_COL32(0,   22,  65, 255), IM_COL32(180, 151,  90, 255) },
+    { "blazers",      IM_COL32(224, 58,  62, 255), IM_COL32(255, 255, 255, 255) },
+    { "por",          IM_COL32(224, 58,  62, 255), IM_COL32(255, 255, 255, 255) },
+    { "jazz",         IM_COL32(0,   43,  92, 255), IM_COL32(249, 160,  27, 255) },
+    { "utah",         IM_COL32(0,   43,  92, 255), IM_COL32(249, 160,  27, 255) },
+    { "wizards",      IM_COL32(0,   43,  92, 255), IM_COL32(227,  24,  55, 255) },
+    { "wsh",          IM_COL32(0,   43,  92, 255), IM_COL32(227,  24,  55, 255) },
+    { "nets",         IM_COL32(38,  42,  48, 255), IM_COL32(255, 255, 255, 255) },
+    { "bkn",          IM_COL32(38,  42,  48, 255), IM_COL32(255, 255, 255, 255) }
+};
+
+static bool LookupTeamColors(const char* teamNameLower, const char* logoKey, ImU32& priOut, ImU32& secOut) {
+    for (const auto& entry : kNbaColors) {
+        if ((logoKey && std::strcmp(logoKey, entry.key) == 0) ||
+            (teamNameLower && std::strstr(teamNameLower, entry.key) != nullptr)) {
+            priOut = entry.primary;
+            secOut = entry.secondary;
+            return true;
+        }
+    }
+    return false;
+}
+
 static void FillTeamInfo(const void* pd, LiveScorerData& out) {
     std::strncpy(out.teamName, "PLAYER HIGHLIGHT", sizeof(out.teamName) - 1);
     std::strncpy(out.logoKey,  "default",          sizeof(out.logoKey)  - 1);
-    out.accentColor = IM_COL32(0, 230, 118, 255);
+    out.primaryColor   = IM_COL32(29, 66, 138, 255);
+    out.secondaryColor = IM_COL32(255, 199, 44, 255);
 
     const void* team = FindTeamForPlayer(pd);
     if (!IsPlausiblePtr(team)) return;
@@ -202,15 +286,19 @@ static void FillTeamInfo(const void* pd, LiveScorerData& out) {
     const char* keySrc = (shortName[0] != '\0') ? shortName : out.teamName;
     MakeCleanKey(keySrc, nullptr, out.logoKey, sizeof(out.logoKey));
 
-    // Real team primary color (0xAARRGGBB -> ImGui IM_COL32(r, g, b, 255))
-    if (g_getTeamColor) {
+    // Exact main team colors (primary + secondary) via 30-team table; fallback to game color
+    char lowerName[48] = "";
+    for (size_t i = 0; out.teamName[i] && i + 1 < sizeof(lowerName); ++i) {
+        lowerName[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(out.teamName[i])));
+    }
+    if (!LookupTeamColors(lowerName, out.logoKey, out.primaryColor, out.secondaryColor) && g_getTeamColor) {
         uint32_t argb = g_getTeamColor(team);
         uint8_t r = static_cast<uint8_t>((argb >> 16) & 0xFFu);
         uint8_t g = static_cast<uint8_t>((argb >> 8)  & 0xFFu);
         uint8_t b = static_cast<uint8_t>((argb)       & 0xFFu);
-        // Avoid near-black accent colors that vanish on dark backgrounds
         if (static_cast<int>(r) + static_cast<int>(g) + static_cast<int>(b) > 60) {
-            out.accentColor = IM_COL32(r, g, b, 255);
+            out.primaryColor   = IM_COL32(r, g, b, 255);
+            out.secondaryColor = IM_COL32(255, 255, 255, 255);
         }
     }
 }
@@ -266,7 +354,8 @@ static LiveScorerData CaptureLastScorer() {
     std::strncpy(data.posNum,      "POS | #0",         sizeof(data.posNum)      - 1);
     std::strncpy(data.portraitKey, "default",          sizeof(data.portraitKey) - 1);
     std::strncpy(data.logoKey,     "default",          sizeof(data.logoKey)     - 1);
-    data.accentColor = IM_COL32(0, 230, 118, 255);
+    data.primaryColor   = IM_COL32(29, 66, 138, 255);
+    data.secondaryColor = IM_COL32(255, 199, 44, 255);
 
     if (!g_getLastScorer) return data;
     void* scorer = g_getLastScorer();
@@ -421,7 +510,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
 
         if (doTrigger) {
             g_lastWipeAt = ImGui::GetTime();
-            const double dur = (mode == WIPE_MODE_OUTRO_CREST) ? 0.95 : 2.20;
+            const double dur = (mode == WIPE_MODE_OUTRO_CREST) ? 1.45 : 2.30;
             Wipe_Trigger(
                 static_cast<WipeMode>(mode),
                 snap.firstName,
@@ -433,7 +522,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 snap.ast,
                 snap.portraitKey,
                 snap.logoKey,
-                snap.accentColor,
+                snap.primaryColor,
+                snap.secondaryColor,
                 dur
             );
         }
