@@ -1,8 +1,11 @@
 #pragma once
-// Phase 1: tip-off Starting Five (away, then home). Include after player_wipe.h.
+// Phase 1: Starting Five (away, then home) — Minimalist Modern (Enhanced)
+// Include after player_wipe.h.
 #include "player_wipe.h"
 
-static constexpr double kLineupTeamSec = 3.0;
+static constexpr double kLineupTeamSec = 3.2;  // late (tip-off) trigger
+static constexpr double kLineupAwaySec = 5.5;  // early trigger: away, then home holds until tip-off
+static constexpr double kLineupMaxSec  = 45.0; // safety cap if tip-off never fires
 
 struct LineupPlayer {
     char firstName[32];
@@ -26,18 +29,19 @@ struct LineupData {
 
 struct LineupState {
     bool       active;
+    bool       hold;
     double     start;
     LineupData data;
 };
 
 inline LineupState g_lineup = {};
-inline ImFont*     g_lineupFont = nullptr; // wide sans (system Roboto); narrow font if missing
 
-inline void Lineup_Trigger(const LineupData& data) {
+inline void Lineup_Trigger(const LineupData& data, bool hold) {
     Wipe_ClearTexCache(); // so the cache cannot flush mid-frame with 10 portraits
     g_lineup.data   = data;
     g_lineup.start  = ImGui::GetTime();
     g_lineup.active = true;
+    g_lineup.hold   = hold;
 }
 
 inline void Lineup_Dismiss() { g_lineup.active = false; }
@@ -56,7 +60,7 @@ struct Canvas {
         float w = 0.0f;
         for (const char* p = text; *p;) {
             const char* e = p + 1;
-            while ((*e & 0xC0) == 0x80) ++e; // one UTF-8 character
+            while ((*e & 0xC0) == 0x80) ++e;
             w += font->CalcTextSizeA(size, FLT_MAX, 0.0f, p, e).x + space;
             p = e;
         }
@@ -66,6 +70,7 @@ struct Canvas {
     // Letter-spaced text. align: 0 left, 0.5 center, 1 right. Shrinks to maxW.
     void Text(const char* text, float x, float y, float size, float space, ImU32 col,
               float align = 0.0f, float maxW = 0.0f, bool bold = false) const {
+        if (!text || !text[0]) return;
         float w = Width(text, size, space);
         if (maxW > 0.0f && w > maxW) { const float k = maxW / w; size *= k; space *= k; w = maxW; }
         float cx = x - w * align;
@@ -73,56 +78,91 @@ struct Canvas {
             const char* e = p + 1;
             while ((*e & 0xC0) == 0x80) ++e;
             dl->AddText(font, size * s, P(cx, y), C(col), p, e);
-            if (bold) dl->AddText(font, size * s, P(cx + size * 0.03f, y), C(col), p, e);
+            if (bold) dl->AddText(font, size * s, P(cx + size * 0.032f, y), C(col), p, e);
             cx += font->CalcTextSizeA(size, FLT_MAX, 0.0f, p, e).x + space;
             p = e;
         }
     }
 };
 
-static constexpr ImU32 kWhite = IM_COL32(255, 255, 255, 255);
-static constexpr ImU32 kGray  = IM_COL32(150, 155, 165, 255);
+static constexpr ImU32 kWhite   = IM_COL32(255, 255, 255, 255);
+static constexpr ImU32 kInkDark = IM_COL32(18, 20, 26, 255);
 
-inline void Card(const Canvas& c, const LineupTeam& team, const LineupPlayer& p, float x, float y) {
-    const float w = 212.0f, h = 282.0f, mid = x + w * 0.5f;
+inline float Luma(ImU32 col) {
+    const float r = static_cast<float>((col >> IM_COL32_R_SHIFT) & 0xFF);
+    const float g = static_cast<float>((col >> IM_COL32_G_SHIFT) & 0xFF);
+    const float b = static_cast<float>((col >> IM_COL32_B_SHIFT) & 0xFF);
+    return 0.299f * r + 0.587f * g + 0.114f * b;
+}
+
+inline ImU32 OnColor(ImU32 bg) {
+    return (Luma(bg) > 150.0f) ? kInkDark : kWhite;
+}
+
+inline void Card(const Canvas& c, const Canvas& big, const LineupTeam& team,
+                 const LineupPlayer& p, int slot, float x, float y) {
+    const float w = 220.0f, h = 398.0f, mid = x + w * 0.5f;
+    const float r = 8.0f * c.s;
     const ImU32 accent = team.secondary;
+    const ImU32 accentText = OnColor(accent);
 
-    char pos[8] = "";
-    for (int i = 0; i < 7 && p.posNum[i] && p.posNum[i] != ' ' && p.posNum[i] != '|'; ++i) pos[i] = p.posNum[i];
+    static const char* const kSlot[5] = { "PG", "SG", "SF", "PF", "C" };
     const char* hash = std::strchr(p.posNum, '#');
 
-    c.dl->AddCircleFilled(c.P(x + 4.0f, y - 24.0f), 4.5f * c.s, c.C(accent));
-    c.Text(pos, x + 19.0f, y - 34.0f, 19.0f, 0.5f, kGray);
+    // Outer card shell (matte dark charcoal with subtle lighter slate face)
+    c.dl->AddRectFilled(c.P(x, y), c.P(x + w, y + h), c.C(IM_COL32(24, 27, 34, 250)), r);
 
-    const float ix = x + 8.0f, iy = y + 8.0f, iw = w - 16.0f, ih = h - 15.0f;
-    c.dl->AddRectFilled(c.P(x, y), c.P(x + w, y + h), c.C(IM_COL32(24, 26, 32, 255)));
-    c.dl->AddRectFilled(c.P(ix, iy), c.P(ix + iw, iy + ih), c.C(IM_COL32(32, 35, 43, 255)));
+    // Top team-color header band (matches Minimalist Modern Enhanced mockup)
+    const float topBarH = 26.0f;
+    c.dl->AddRectFilled(c.P(x, y), c.P(x + w, y + topBarH), c.C(accent), r, ImDrawFlags_RoundCornersTop);
+
+    // Portrait frame inside card
+    const float px = x + 6.0f, py = y + topBarH + 4.0f, pw = w - 12.0f, ph = 264.0f;
+    c.dl->AddRectFilled(c.P(px, py), c.P(px + pw, py + ph), c.C(IM_COL32(38, 43, 53, 255)), 4.0f * c.s);
 
     const CachedTexture pic = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, p.portraitKey, "port");
     if (pic.id != 0) {
         // Cover the box, keeping the top of the image (the head)
-        const float boxAsp = iw / ih;
+        const float boxAsp = pw / ph;
         const float imgAsp = static_cast<float>(pic.w) / static_cast<float>(pic.h);
         float u0 = 0.0f, v1 = 1.0f;
         if (imgAsp > boxAsp) u0 = (1.0f - boxAsp / imgAsp) * 0.5f;
         else                 v1 = imgAsp / boxAsp;
-        c.dl->AddImage((ImTextureID)(uintptr_t)pic.id, c.P(ix, iy), c.P(ix + iw, iy + ih),
+        c.dl->AddImage((ImTextureID)(uintptr_t)pic.id, c.P(px, py), c.P(px + pw, py + ph),
                        ImVec2(u0, 0.0f), ImVec2(1.0f - u0, v1), c.C(kWhite));
     } else {
         const char initials[3] = { p.firstName[0], p.lastName[0], '\0' };
-        c.Text(initials, mid, y + 100.0f, 72.0f, 2.0f, accent, 0.5f, iw, true);
+        big.Text(initials, mid, py + 86.0f, 76.0f, 2.0f, accent, 0.5f, pw - 16.0f, true);
+        // Helpful key hint if a portrait fails to match (e.g. Scottie Barnes)
+        c.Text(p.portraitKey, mid, py + 178.0f, 16.0f, 0.0f, IM_COL32(180, 188, 204, 220), 0.5f, pw - 14.0f);
     }
 
-    c.dl->AddRect(c.P(x, y), c.P(x + w, y + h), c.C(kWhite, 0.28f), 0.0f, 0, 1.0f);
-    c.dl->AddRectFilled(c.P(x, y), c.P(x + w, y + 5.0f), c.C(accent));
-    c.dl->AddTriangleFilled(c.P(x + w - 11.0f, y + h), c.P(x + w, y + h - 11.0f), c.P(x + w, y + h), c.C(accent));
+    // Centered crisp white position pill overlapping the top accent band
+    const float pillW = 62.0f, pillH = 26.0f;
+    const ImVec2 pLo = c.P(mid - pillW * 0.5f, y + 6.0f);
+    const ImVec2 pHi = c.P(mid + pillW * 0.5f, y + 6.0f + pillH);
+    c.dl->AddRectFilled(pLo, pHi, c.C(kWhite), 13.0f * c.s);
+    c.Text(kSlot[slot], mid, y + 7.5f, 22.0f, 0.5f, kInkDark, 0.5f, pillW - 10.0f, true);
 
-    c.Text(p.lastName, mid, y + 300.0f, 25.0f, 1.2f, kWhite, 0.5f, w, true);
+    // Subtle divider between portrait and footer name block
+    c.dl->AddLine(c.P(px, py + ph + 1.0f), c.P(px + pw, py + ph + 1.0f), c.C(kWhite, 0.20f), 1.0f);
+
+    // High-visibility bold italic player last name
+    const float nameY = py + ph + 10.0f;
+    big.Text(p.lastName, mid, nameY, 44.0f, 1.0f, kWhite, 0.5f, w - 18.0f, true);
+
+    // Solid high-contrast jersey number pill (#30, #2, #10, #1, #23)
     if (hash) {
-        c.dl->AddRectFilled(c.P(mid - 28.0f, y + 333.0f), c.P(mid + 28.0f, y + 360.0f), c.C(IM_COL32(36, 39, 48, 255)), 13.5f * c.s);
-        c.dl->AddRect(c.P(mid - 28.0f, y + 333.0f), c.P(mid + 28.0f, y + 360.0f), c.C(kWhite, 0.14f), 13.5f * c.s);
-        c.Text(hash, mid, y + 337.0f, 18.0f, 0.0f, kGray, 0.5f, 50.0f);
+        const float nW = 84.0f, nH = 34.0f;
+        const float nY = y + h - nH - 12.0f;
+        const ImVec2 lo = c.P(mid - nW * 0.5f, nY);
+        const ImVec2 hi = c.P(mid + nW * 0.5f, nY + nH);
+        c.dl->AddRectFilled(lo, hi, c.C(accent), 17.0f * c.s);
+        c.Text(hash, mid, nY + 3.0f, 28.0f, 0.5f, accentText, 0.5f, nW - 12.0f, true);
     }
+
+    // Crisp outer card border
+    c.dl->AddRect(c.P(x, y), c.P(x + w, y + h), c.C(kWhite, 0.42f), r, 0, 1.5f * c.s);
 }
 
 } // namespace lineup_detail
@@ -130,56 +170,71 @@ inline void Card(const Canvas& c, const LineupTeam& team, const LineupPlayer& p,
 inline void Lineup_Draw() {
     if (!g_lineup.active) return;
     const double elapsed = ImGui::GetTime() - g_lineup.start;
-    if (elapsed < 0.0 || elapsed >= 2.0 * kLineupTeamSec) { g_lineup.active = false; return; }
+    const double first = g_lineup.hold ? kLineupAwaySec : kLineupTeamSec;
+    const double total = g_lineup.hold ? kLineupMaxSec : 2.0 * kLineupTeamSec;
+    if (elapsed < 0.0 || elapsed >= total) { g_lineup.active = false; return; }
 
-    const bool  home = elapsed >= kLineupTeamSec;
-    const float t    = static_cast<float>(home ? elapsed - kLineupTeamSec : elapsed);
-    const float in   = std::min(t / 0.20f, 1.0f);
-    const float out  = std::min((static_cast<float>(kLineupTeamSec) - t) / 0.20f, 1.0f);
-    // Background stays up between the two teams so the game does not flash through
-    const float bgA = elapsed < 0.20 ? in : (elapsed > 2.0 * kLineupTeamSec - 0.20 ? out : 1.0f);
+    const bool  home = elapsed >= first;
+    const float t    = static_cast<float>(home ? elapsed - first : elapsed);
+    const float in   = std::min(t / 0.22f, 1.0f);
+    const float out  = std::min(static_cast<float>((home ? total - first : first) - t) / 0.20f, 1.0f);
+    // Keep opaque background between teams so the game never flashes through
+    const float bgA = elapsed < 0.22 ? in : (elapsed > total - 0.20 ? out : 1.0f);
 
     using lineup_detail::kWhite;
-    using lineup_detail::kGray;
     const LineupTeam& team = home ? g_lineup.data.home : g_lineup.data.away;
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
 
     lineup_detail::Canvas c;
     c.dl    = ImGui::GetForegroundDrawList();
-    c.font  = g_lineupFont ? g_lineupFont : (g_wipeNarrowFont ? g_wipeNarrowFont : ImGui::GetFont());
+    c.font  = g_wipeNarrowFont ? g_wipeNarrowFont : ImGui::GetFont();
     c.s     = std::min(sz.x / 1344.0f, sz.y / 756.0f);
     c.ox    = (sz.x - 1344.0f * c.s) * 0.5f;
     c.oy    = (sz.y - 756.0f * c.s) * 0.5f;
     c.alpha = std::max(0.0f, std::min(in, out));
 
-    c.dl->AddRectFilled(ImVec2(0, 0), sz, wipe_detail::WithAlpha(IM_COL32(19, 20, 25, 255), bgA * 0.97f));
+    // Matte deep-charcoal canvas
+    c.dl->AddRectFilled(ImVec2(0, 0), sz, wipe_detail::WithAlpha(IM_COL32(18, 20, 25, 255), bgA));
 
+    lineup_detail::Canvas big = c;
+    if (g_wipeNameFont) big.font = g_wipeNameFont;
+
+    // Subtle team crest watermark on right side behind cards (clean, zero blur)
     const CachedTexture logo = Wipe_LoadTeamLogo(team.logoKey, team.teamName);
-    if (logo.id != 0) wipe_detail::DrawLogo(c.dl, logo, c.P(672, 330).x, c.P(672, 330).y, 520.0f * c.s, c.alpha * 0.07f);
-
-    // Frame lines with team-color corner ticks
-    for (const float x : {42.0f, 1302.0f}) {
-        c.dl->AddLine(c.P(x, 0), c.P(x, 756), c.C(kWhite, 0.10f), 1.0f);
-        c.dl->AddLine(c.P(x, 0), c.P(x, 27), c.C(team.secondary), 2.0f * c.s);
-        c.dl->AddLine(c.P(x, 729), c.P(x, 756), c.C(team.secondary), 2.0f * c.s);
-    }
-    for (const float y : {41.0f, 714.0f}) {
-        c.dl->AddLine(c.P(0, y), c.P(1344, y), c.C(kWhite, 0.10f), 1.0f);
-        c.dl->AddLine(c.P(0, y), c.P(27, y), c.C(team.secondary), 2.0f * c.s);
-        c.dl->AddLine(c.P(1317, y), c.P(1344, y), c.C(team.secondary), 2.0f * c.s);
+    if (logo.id != 0) {
+        wipe_detail::DrawLogo(c.dl, logo, c.P(960, 355).x, c.P(960, 355).y, 680.0f * c.s, c.alpha * 0.11f);
     }
 
+    // Minimalist hairline frame + crisp team-color corner ticks
+    for (const float x : {38.0f, 1306.0f}) {
+        c.dl->AddLine(c.P(x, 0), c.P(x, 756), c.C(kWhite, 0.08f), 1.0f);
+        c.dl->AddLine(c.P(x, 0), c.P(x, 26), c.C(team.secondary), 2.5f * c.s);
+        c.dl->AddLine(c.P(x, 730), c.P(x, 756), c.C(team.secondary), 2.5f * c.s);
+    }
+
+    // Top-left NBA 2K27 brand lockup (red italic 2K + white 27)
     const CachedTexture nba = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
-    if (nba.id != 0) wipe_detail::DrawLogo(c.dl, nba, c.P(96, 92).x, c.P(96, 92).y, 52.0f * c.s, c.alpha);
-    c.Text("2K27", 126.0f, 82.0f, 20.0f, 1.0f, IM_COL32(225, 40, 50, 255));
+    if (nba.id != 0) wipe_detail::DrawLogo(c.dl, nba, c.P(82, 82).x, c.P(82, 82).y, 58.0f * c.s, c.alpha);
+    big.Text("2K", 112.0f, 52.0f, 56.0f, 0.0f, IM_COL32(228, 36, 46, 255), 0.0f, 0.0f, true);
+    big.Text("27", 174.0f, 52.0f, 56.0f, 0.0f, kWhite, 0.0f, 0.0f, true);
 
-    c.Text(team.teamName, 1198.0f, 82.0f, 20.0f, 1.6f, kGray, 1.0f, 500.0f);
-    if (logo.id != 0) wipe_detail::DrawLogo(c.dl, logo, c.P(1237, 92).x, c.P(1237, 92).y, 46.0f * c.s, c.alpha);
+    // Top-right team logo + bold bright white team name
+    if (logo.id != 0) wipe_detail::DrawLogo(c.dl, logo, c.P(1038, 94).x, c.P(1038, 94).y, 76.0f * c.s, c.alpha);
+    big.Text(team.teamName, 1086.0f, 68.0f, 46.0f, 1.0f, kWhite, 0.0f, 194.0f, true);
 
-    c.Text("STARTING FIVE", 84.0f, 143.0f, 90.0f, 8.0f, IM_COL32(240, 241, 244, 255), 0.0f, 730.0f);
-    c.dl->AddLine(c.P(84, 252), c.P(1260, 252), c.C(kWhite, 0.28f), 1.0f);
+    // Main display headline: large bold italic STARTING FIVE + dual-tone underline
+    big.Text("STARTING FIVE", 60.0f, 114.0f, 104.0f, 2.0f, kWhite, 0.0f, 760.0f, true);
+    c.dl->AddRectFilled(c.P(60, 224), c.P(748, 232), c.C(team.secondary));
+    c.dl->AddRectFilled(c.P(60, 235), c.P(748, 241), c.C(team.primary));
 
-    const float slide = (1.0f - wipe_detail::EaseOutCubic(in)) * 30.0f;
-    for (int i = 0; i < 5; ++i)
-        lineup_detail::Card(c, team, team.players[i], 84.0f + i * 241.0f, 333.0f + slide);
+    // Subtle full-width separator hairline under header
+    c.dl->AddLine(c.P(60, 256), c.P(1284, 256), c.C(kWhite, 0.14f), 1.0f);
+
+    // 5 evenly spaced starter cards with gentle slide-in
+    const float slide = (1.0f - wipe_detail::EaseOutCubic(in)) * 26.0f;
+    const float startX = 60.0f, gap = 26.0f, cardW = 220.0f;
+    for (int i = 0; i < 5; ++i) {
+        lineup_detail::Card(c, big, team, team.players[i], i,
+                            startX + i * (cardW + gap), 290.0f + slide);
+    }
 }
