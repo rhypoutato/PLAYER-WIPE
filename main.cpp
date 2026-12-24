@@ -768,6 +768,8 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         void** slot = reinterpret_cast<void**>(base + plt[i].r_offset);
 
         if (std::strcmp(name, "eglSwapBuffers") == 0 && std::strstr(info->dlpi_name, "libnba2k20")) {
+            // libshot.so takes this slot too: retake it and chain to whoever is there now
+            if (*slot != reinterpret_cast<void*>(&hooked_eglSwapBuffers)) g_origEglSwap = nullptr;
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_eglSwapBuffers), reinterpret_cast<void**>(&g_origEglSwap), page)) {
                 g_hookedEgl = true;
                 LOGI("hooked eglSwapBuffers in %s", info->dlpi_name);
@@ -796,9 +798,9 @@ static void* HookThread(void*) {
     Dl_info me{};
     if (!dladdr(reinterpret_cast<void*>(&HookThread), &me)) return nullptr;
     sleep(2);
-    for (int i = 0; i < 120; ++i) {
+    // No early exit: libshot.so re-patches for up to 2 minutes, so outlast it
+    for (int i = 0; i < 180; ++i) {
         dl_iterate_phdr(PatchLibrary, me.dli_fbase);
-        if (g_hookedEgl && g_hookedWipe && g_origHuddleBreak && g_origJumpBall && g_origQuarterStart) break;
         sleep(1);
     }
     return nullptr;
