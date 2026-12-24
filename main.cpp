@@ -731,7 +731,7 @@ static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t pag
     if (mprotect(start, page, PROT_READ | PROT_WRITE) != 0) return false;
     if (origOut && *origOut == nullptr && *slot != newFn) *origOut = *slot;
     __atomic_store_n(slot, newFn, __ATOMIC_SEQ_CST);
-    mprotect(start, page, PROT_READ);
+    // Do NOT strip PROT_WRITE — .got.plt slots can share a 4KB page with writable .data globals
     return true;
 }
 
