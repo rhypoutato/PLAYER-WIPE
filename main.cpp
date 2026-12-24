@@ -45,7 +45,6 @@ using GetLastScorer_t  = void* (*)();
 using GetStatInt_t     = int (*)(const void* playerData);
 using GetJerseyNum_t   = int (*)(const void* playerData);
 using GetTeamByIndex_t = const void* (*)(int index);
-using GetTeamColor_t   = uint32_t (*)(const void* teamData);
 
 static GetLastScorer_t  g_getLastScorer  = nullptr;
 static GetStatInt_t     g_getPts         = nullptr;
@@ -53,7 +52,12 @@ static GetStatInt_t     g_getReb         = nullptr;
 static GetStatInt_t     g_getAst         = nullptr;
 static GetJerseyNum_t   g_getJersey      = nullptr;
 static GetTeamByIndex_t g_getTeamByIndex = nullptr;
-static GetTeamColor_t   g_getTeamColor   = nullptr;
+
+// The game's text lookup: VCLocalize()->GetString(string_crc)
+using VCLocalize_t    = void* (*)();
+using LocalizeGet_t   = const uint16_t* (*)(void* self, uint32_t crc);
+static VCLocalize_t  g_vcLocalize  = nullptr;
+static LocalizeGet_t g_localizeGet = nullptr;
 
 static bool g_imguiInitialized = false;
 static volatile bool g_hookedEgl    = false;
@@ -90,7 +94,6 @@ static double         g_lastWipeCallSec   = -100.0;
 static double         g_lastIntroStartSec = -100.0;
 
 static char g_dbgScorer[128] = "NONE";
-static unsigned g_teamFlags[2] = {0, 0}; // name flags at team+0xc0 / +0xc4, shown in debug bar
 static int  g_teamIdx = -1; // matched team slot for the debug bar, -1 = miss
 
 static double MonotonicNowSec() {
@@ -272,71 +275,74 @@ static const NbaTeamColors kNbaColors[] = {
     { "bkn",          IM_COL32(38,  42,  48, 255), IM_COL32(255, 255, 255, 255) }
 };
 
-static bool LookupTeamColors(const char* teamNameLower, const char* logoKey, ImU32& priOut, ImU32& secOut) {
-    for (const auto& entry : kNbaColors) {
-        if ((logoKey && std::strcmp(logoKey, entry.key) == 0) ||
-            (teamNameLower && std::strstr(teamNameLower, entry.key) != nullptr)) {
-            priOut = entry.primary;
-            secOut = entry.secondary;
-            return true;
-        }
+struct NbaNick { const char* text; const char* key; };
+static const NbaNick kNicks[] = {
+    {"76ERS","76ers"}, {"SIXERS","76ers"}, {"BUCKS","bucks"}, {"BULLS","bulls"}, {"CAVALIERS","cavaliers"}, {"CAVS","cavaliers"},
+    {"CELTICS","celtics"}, {"CLIPPERS","clippers"}, {"GRIZZLIES","grizzlies"}, {"HAWKS","hawks"}, {"HEAT","heat"},
+    {"HORNETS","hornets"}, {"JAZZ","jazz"}, {"KINGS","kings"}, {"KNICKS","knicks"}, {"LAKERS","lakers"}, {"MAGIC","magic"},
+    {"MAVERICKS","mavericks"}, {"MAVS","mavericks"}, {"NETS","nets"}, {"NUGGETS","nuggets"}, {"PACERS","pacers"},
+    {"PELICANS","pelicans"}, {"PISTONS","pistons"}, {"RAPTORS","raptors"}, {"ROCKETS","rockets"}, {"SPURS","spurs"},
+    {"SUNS","suns"}, {"THUNDER","thunder"}, {"TIMBERWOLVES","timberwolves"}, {"WOLVES","timberwolves"},
+    {"TRAIL BLAZERS","blazers"}, {"BLAZERS","blazers"}, {"WARRIORS","warriors"}, {"WIZARDS","wizards"}
+};
+
+// Matches "WARRIORS" or "GOLDEN STATE WARRIORS"
+static const NbaNick* MatchNick(const char* s) {
+    const size_t n = std::strlen(s);
+    for (const auto& nick : kNicks) {
+        const size_t k = std::strlen(nick.text);
+        if (n >= k && std::strcmp(s + n - k, nick.text) == 0 && (n == k || s[n - k - 1] == ' ')) return &nick;
     }
-    return false;
+    return nullptr;
+}
+
+// Same logic as TeamData_GetShortTeamName / GetTeamName: a text ID at idOff, else a UTF-16 pointer at ptrOff
+static bool ReadTeamName(const uint8_t* tb, size_t idOff, size_t ptrOff, char* out, size_t cap) {
+    const uint32_t id = *reinterpret_cast<const uint32_t*>(tb + idOff);
+    if (id == 0) return SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(tb + ptrOff), out, cap);
+    if (!g_vcLocalize || !g_localizeGet) return false;
+    void* loc = g_vcLocalize();
+    return loc && SafeReadUtf16Upper(g_localizeGet(loc, id | 1u), out, cap);
 }
 
 static void FillTeamInfo(const void* pd, LiveScorerData& out) {
     std::strncpy(out.teamName, "NBA 2K27", sizeof(out.teamName) - 1);
     std::strncpy(out.logoKey,  "nba",      sizeof(out.logoKey)  - 1);
     out.primaryColor   = IM_COL32(29, 66, 138, 255);
-    out.secondaryColor = IM_COL32(255, 199, 44, 255);
+    out.secondaryColor = IM_COL32(255, 255, 255, 255);
 
     const void* team = FindTeamForPlayer(pd);
     if (!IsPlausiblePtr(team)) return;
-
     const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
-    char fullName[48]  = "";
-    char shortName[48] = "";
+    char shortName[48] = "", fullName[48] = "";
+    const bool hasShort = ReadTeamName(tb, 0xc4, 0xa8, shortName, sizeof(shortName));
+    const bool hasFull  = ReadTeamName(tb, 0xc0, 0xa0, fullName, sizeof(fullName));
+    LOGI("team names: short='%s' full='%s'", shortName, fullName);
 
-    const uint32_t flagFull  = *reinterpret_cast<const uint32_t*>(tb + 0xc0);
-    const uint32_t flagShort = *reinterpret_cast<const uint32_t*>(tb + 0xc4);
-
-    g_teamFlags[0] = flagFull;
-    g_teamFlags[1] = flagShort;
-
-    if (flagFull == 0) {
-        SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(tb + 0xa0), fullName, sizeof(fullName));
-    }
-    if (flagShort == 0) {
-        SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(tb + 0xa8), shortName, sizeof(shortName));
-    }
-
-    if (fullName[0] != '\0') {
-        std::strncpy(out.teamName, fullName, sizeof(out.teamName) - 1);
-        out.teamName[sizeof(out.teamName) - 1] = '\0';
-    } else if (shortName[0] != '\0') {
-        std::strncpy(out.teamName, shortName, sizeof(out.teamName) - 1);
-        out.teamName[sizeof(out.teamName) - 1] = '\0';
+    const NbaNick* nick = hasShort ? MatchNick(shortName) : nullptr;
+    if (!nick && hasFull) nick = MatchNick(fullName);
+    if (!nick) {
+        // Custom or non-NBA team: show the game's name, keep default colors
+        if (hasShort || hasFull) {
+            const char* name = hasShort ? shortName : fullName;
+            std::snprintf(out.teamName, sizeof(out.teamName), "%s", name);
+            MakeCleanKey(name, nullptr, out.logoKey, sizeof(out.logoKey));
+        }
+        return;
     }
 
-    // Logo key prefers short team name (e.g. kings.png, celtics.png, timberwolves.png)
-    const char* keySrc = (shortName[0] != '\0') ? shortName : out.teamName;
-    if (fullName[0] != '\0' || shortName[0] != '\0') {
-        MakeCleanKey(keySrc, nullptr, out.logoKey, sizeof(out.logoKey));
-    }
+    // "WOLVES"/"CAVS" style aliases display and load as the full nickname
+    size_t i = 0;
+    for (; nick->key[i] && i + 1 < sizeof(out.teamName); ++i)
+        out.teamName[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(nick->key[i])));
+    out.teamName[i] = '\0';
+    std::snprintf(out.logoKey, sizeof(out.logoKey), "%s", nick->key);
 
-    // Exact main team colors (primary + secondary) via 30-team table; fallback to game color
-    char lowerName[48] = "";
-    for (size_t i = 0; out.teamName[i] && i + 1 < sizeof(lowerName); ++i) {
-        lowerName[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(out.teamName[i])));
-    }
-    if (!LookupTeamColors(lowerName, out.logoKey, out.primaryColor, out.secondaryColor) && g_getTeamColor) {
-        uint32_t argb = g_getTeamColor(team);
-        uint8_t r = static_cast<uint8_t>((argb >> 16) & 0xFFu);
-        uint8_t g = static_cast<uint8_t>((argb >> 8)  & 0xFFu);
-        uint8_t b = static_cast<uint8_t>((argb)       & 0xFFu);
-        if (static_cast<int>(r) + static_cast<int>(g) + static_cast<int>(b) > 60) {
-            out.primaryColor   = IM_COL32(r, g, b, 255);
-            out.secondaryColor = IM_COL32(255, 255, 255, 255);
+    for (const auto& entry : kNbaColors) {
+        if (std::strcmp(out.logoKey, entry.key) == 0) {
+            out.primaryColor   = entry.primary;
+            out.secondaryColor = entry.secondary;
+            return;
         }
     }
 }
@@ -481,12 +487,16 @@ static void hooked_WipeDraw(void* wipe) {
 
     if (gap > 0.60) {
         const double sinceIntro = t - g_lastIntroStartSec;
-        if (sinceIntro > 1.8 && sinceIntro < 12.0) {
+        const LiveScorerData now = CaptureLastScorer();
+        const bool sameShot = std::strcmp(now.portraitKey, g_pendingData.portraitKey) == 0 &&
+                              now.pts == g_pendingData.pts && now.reb == g_pendingData.reb && now.ast == g_pendingData.ast;
+        if (sinceIntro > 1.8 && sinceIntro < 12.0 && sameShot) {
             g_pendingMode = WIPE_MODE_OUTRO_CREST;
+            g_lastIntroStartSec = -100.0;
         } else {
             g_pendingMode = WIPE_MODE_INTRO_AND_CARD;
             g_lastIntroStartSec = t;
-            g_pendingData = CaptureLastScorer();
+            g_pendingData = now;
         }
         g_pendingTrigger = true;
     }
@@ -505,7 +515,7 @@ static void DrawDebugBar() {
 
     char buf[288];
     char tm[48] = "MISS";
-    if (g_teamIdx >= 0) std::snprintf(tm, sizeof(tm), "OK idx=%d f=%x/%x", g_teamIdx, g_teamFlags[0], g_teamFlags[1]);
+    if (g_teamIdx >= 0) std::snprintf(tm, sizeof(tm), "OK idx=%d", g_teamIdx);
     std::snprintf(buf, sizeof(buf),
         "PWipe | Sc:%s Tm:%s | %s | %s",
         g_foundScorer ? "OK" : "NO",
@@ -565,7 +575,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
 
         if (doTrigger) {
             g_lastWipeAt = ImGui::GetTime();
-            const double dur = (mode == WIPE_MODE_OUTRO_CREST) ? 1.45 : 2.30;
+            const double dur = (mode == WIPE_MODE_OUTRO_CREST) ? 1.45 : 3.50;
             Wipe_Trigger(
                 static_cast<WipeMode>(mode),
                 snap.firstName,
@@ -619,10 +629,12 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_getAst         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z36BoxScoreMenu_InGame_GetPlayerAssistsPK10PLAYERDATA"));
             g_getJersey      = reinterpret_cast<GetJerseyNum_t>(dlsym(h, "_Z26PlayerData_GetJerseyNumberPK10PLAYERDATA"));
             g_getTeamByIndex = reinterpret_cast<GetTeamByIndex_t>(dlsym(h, "_Z27GameMode_GetTeamDataByIndexi"));
-            g_getTeamColor   = reinterpret_cast<GetTeamColor_t>(dlsym(h, "_Z24TeamData_GetPrimaryColorPK8TEAMDATA"));
+            g_vcLocalize     = reinterpret_cast<VCLocalize_t>(dlsym(h, "_Z10VCLocalizev"));
+            g_localizeGet    = reinterpret_cast<LocalizeGet_t>(dlsym(h, "_ZN10VCLOCALIZE9GetStringE10string_crc"));
+            LOGI("localize=%d", (g_vcLocalize && g_localizeGet) ? 1 : 0);
             g_foundScorer    = (g_getLastScorer != nullptr);
             g_foundStats     = (g_getPts && g_getReb && g_getAst);
-            g_foundTeam      = (g_getTeamByIndex && g_getTeamColor);
+            g_foundTeam      = (g_getTeamByIndex != nullptr);
             LOGI("resolved scorer=%d stats=%d team=%d", g_foundScorer ? 1 : 0, g_foundStats ? 1 : 0, g_foundTeam ? 1 : 0);
         }
     }

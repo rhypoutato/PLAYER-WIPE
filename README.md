@@ -10,10 +10,11 @@ Ultra-lightweight ARM64 (`arm64-v8a`) broadcast transition wipe replacing the he
 - Zero `glCopyTexImage2D`, zero extra framebuffers, zero mipmaps, zero blur/glow shaders.
 - Skips ImGui completely when idle (0% FPS overhead during normal play).
 - `HookThread()` exits right after hooks install; `PROT_READ` is restored after GOT patching.
-- Embedded `ChakraPetch-Bold` font (no external font file needed).
+- Embedded `ChakraPetch-Bold`, `LiberationSansNarrow-Bold` and `BarlowCondensed-BlackItalic` fonts (no external font files needed).
 
 ## Portrait & Logo Folders
 - Player portraits: `/sdcard/PatatasPortraits/<player>.png` (`default.png` fallback, max `1024x1024`)
+- NBA badge: `/sdcard/PatatasPortraits/logos/nba.png` (next to 2K27, and used when no team matches)
 - Team crests: `/sdcard/PatatasPortraits/logos/<team>.png` (`default.png` fallback, max `1024x1024`)
 
 ## Build (GitHub Actions — Public Repo)

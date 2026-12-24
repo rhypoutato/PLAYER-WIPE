@@ -317,14 +317,19 @@ inline void DrawNba2k27Lockup(
                 WithAlpha(IM_COL32(255, 255, 255, 255), alpha), rnd, 0, 2.5f * scale);
     }
 
-    // Massive bold italic "2K" (red) + "27" (white)
-    const float numSz = 88.0f * scale;
+    // Heavy italic "2K" (red) + "27" (white), widened like the cover art
+    ImFont* numFont = g_wipeNameFont ? g_wipeNameFont : font;
+    const float numSz = 130.0f * scale;
     const float tx = x + pillW + 14.0f * scale;
-    const float ty = y - 6.0f * scale;
-    ImFont* numFont = g_wipeNarrowFont ? g_wipeNarrowFont : font;
-    DrawTextItalic(dl, numFont, numSz, ImVec2(tx, ty), IM_COL32(232, 25, 44, 255), alpha, "2K", 0.25f, true);
-    ImVec2 kSz = numFont->CalcTextSizeA(numSz, FLT_MAX, 0.0f, "2K");
-    DrawTextItalic(dl, numFont, numSz, ImVec2(tx + kSz.x - 2.0f * scale, ty), IM_COL32(255, 255, 255, 255), alpha, "27", 0.25f, true);
+    const float ty = y - 32.0f * scale;
+    const int vtxStart = dl->VtxBuffer.Size;
+    DrawTextShadow(dl, numFont, numSz, ImVec2(tx, ty), IM_COL32(232, 25, 44, 255), alpha, "2K");
+    const float kW = numFont->CalcTextSizeA(numSz, FLT_MAX, 0.0f, "2K").x;
+    DrawTextShadow(dl, numFont, numSz, ImVec2(tx + kW, ty), IM_COL32(255, 255, 255, 255), alpha, "27");
+    for (int i = vtxStart; i < dl->VtxBuffer.Size; ++i) {
+        ImDrawVert& v = dl->VtxBuffer[i];
+        v.pos.x = tx + (v.pos.x - tx) * 1.3f;
+    }
 }
 
 
@@ -575,6 +580,11 @@ inline void DrawTeamCrestScene(
                        textCol, alpha * std::min(1.0f, (pop - 0.35f) / 0.35f), tName);
     }
 
+    // NBA badge under the title bar, next to the team crest (skipped when the crest already is the NBA logo)
+    if (std::strcmp(g_wipe.logoKey, "nba") != 0) {
+        DrawLogo(dl, Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo"), sw * 0.5f, sh * 0.928f, sh * 0.11f, alpha);
+    }
+
     // Crisp dual-tone tech corner brackets
     DrawTechCorners(dl, sw, sh, scale, stripeSec, alpha);
 }
@@ -641,8 +651,8 @@ inline void Wipe_Draw() {
     }
 
     // ---- INTRO PHASE 1: TEAM CREST (0.00..0.30) ----
-    if (t < 0.30f) {
-        float p = t / 0.30f;
+    if (t < 0.20f) {
+        float p = t / 0.20f;
         wipe_detail::DrawTeamCrestScene(dl, font, logo, sw, sh, scale, slope,
                                         g_wipe.primaryColor, g_wipe.secondaryColor,
                                         g_wipe.teamName, p, masterA);
@@ -650,7 +660,7 @@ inline void Wipe_Draw() {
     }
 
     // ---- INTRO PHASE 2: OPTION B — BOLD KINETIC SPLIT (0.30..1.00) ----
-    float p = (t - 0.30f) / 0.70f;
+    float p = (t - 0.20f) / 0.80f;
     float slideIn = wipe_detail::EaseOutCubic(std::clamp(p / 0.24f, 0.0f, 1.0f));
     float cardA   = masterA * std::clamp(p / 0.10f, 0.0f, 1.0f);
     float splitX  = sw * 0.42f;
@@ -700,16 +710,18 @@ inline void Wipe_Draw() {
     const CachedTexture nbaBadge = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba2k27", "logo");
     wipe_detail::DrawNba2k27Lockup(dl, font, nbaBadge, Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo"), leftX, 74.0f * scale, scale, cardA);
 
-    // Small team logo + tracked team name in secondary color
-    const float teamY = 178.0f * scale;
-    float teamTxtX = leftX;
-    if (logo.id != 0) {
-        const float ls = 50.0f * scale;
-        wipe_detail::DrawLogo(dl, logo, leftX + ls * 0.5f, teamY + ls * 0.42f, ls, cardA);
-        teamTxtX += ls + 14.0f * scale;
+    // Small team crest + bold team name (hidden if the team is unknown)
+    if (std::strcmp(g_wipe.logoKey, "nba") != 0) {
+        const float teamY = 168.0f * scale;
+        float teamTxtX = leftX;
+        if (logo.id != 0) {
+            const float ls = 50.0f * scale;
+            wipe_detail::DrawLogo(dl, logo, leftX + ls * 0.5f, teamY + 26.0f * scale, ls, cardA);
+            teamTxtX += ls + 14.0f * scale;
+        }
+        wipe_detail::DrawTextShadow(dl, g_wipeNameFont ? g_wipeNameFont : font, 48.0f * scale,
+                                    ImVec2(teamTxtX, teamY), g_wipe.secondaryColor, cardA, g_wipe.teamName);
     }
-    wipe_detail::DrawTextShadow(dl, font, 30.0f * scale, ImVec2(teamTxtX, teamY + 6.0f * scale),
-                                g_wipe.secondaryColor, cardA, g_wipe.teamName);
 
     // Style B: stacked condensed italic name (white FIRST / secondary LAST), shrunk to fit the left panel
     ImFont* nameFont = g_wipeNameFont ? g_wipeNameFont : font;
