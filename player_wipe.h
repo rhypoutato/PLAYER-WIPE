@@ -203,7 +203,7 @@ inline void DrawLogoWatermark(ImDrawList* dl, const CachedTexture& logo, float c
     float w = size * aspect;
     float h = size;
     dl->AddImage(
-        reinterpret_cast<ImTextureID>(static_cast<intptr_t>(logo.id)),
+        (ImTextureID)(uintptr_t)(logo.id),
         ImVec2(cx - w * 0.5f, cy - h * 0.5f),
         ImVec2(cx + w * 0.5f, cy + h * 0.5f),
         ImVec2(0, 0), ImVec2(1, 1),
@@ -381,7 +381,7 @@ inline void Wipe_Draw() {
 
         // Ghost echo behind main portrait
         dl->AddImage(
-            reinterpret_cast<ImTextureID>(static_cast<intptr_t>(portrait.id)),
+            (ImTextureID)(uintptr_t)(portrait.id),
             ImVec2(px - 105.0f * scale, py + 12.0f * scale),
             ImVec2(px - 105.0f * scale + pW * 0.92f, py + 12.0f * scale + pH * 0.92f),
             ImVec2(0, 0), ImVec2(1, 1),
@@ -390,7 +390,7 @@ inline void Wipe_Draw() {
 
         // Main sharp portrait
         dl->AddImage(
-            reinterpret_cast<ImTextureID>(static_cast<intptr_t>(portrait.id)),
+            (ImTextureID)(uintptr_t)(portrait.id),
             ImVec2(px, py),
             ImVec2(px + pW, py + pH),
             ImVec2(0, 0), ImVec2(1, 1),
