@@ -90,18 +90,19 @@ static volatile double g_lastWipeAt = -1.0;
 
 // Cached live player snapshot for the current wipe burst
 struct LiveScorerData {
-    char  firstName[32];
-    char  lastName[32];
-    char  teamName[48];
-    char  posNum[24];
-    char  portraitKey[64];
-    char  logoKey[48];
-    int   pts;
-    int   reb;
-    int   ast;
-    ImU32 primaryColor;
-    ImU32 secondaryColor;
-    bool  valid;
+    char     firstName[32];
+    char     lastName[32];
+    char     teamName[48];
+    char     posNum[24];
+    char     portraitKey[64];
+    uint16_t portraitId;
+    char     logoKey[48];
+    int      pts;
+    int      reb;
+    int      ast;
+    ImU32    primaryColor;
+    ImU32    secondaryColor;
+    bool     valid;
 };
 
 // Edge-detection state to split continuous per-frame Wipe_Draw calls into clean Intro & Outro bursts
@@ -412,6 +413,7 @@ static bool ReadPlayerDataSnapshot(const void* pd, LiveScorerData& out) {
     if (out.ast < 0 || out.ast > 100) out.ast = 0;
 
     MakeCleanKey(out.firstName, out.lastName, out.portraitKey, sizeof(out.portraitKey));
+    out.portraitId = *reinterpret_cast<const uint16_t*>(bytes + 0x2c);
     FillTeamInfo(pd, out);
     out.valid = true;
     return true;
@@ -457,6 +459,7 @@ static bool ReadLineupTeam(const void* team, LineupTeam& out) {
         std::snprintf(q.lastName,    sizeof(q.lastName),    "%s", p.lastName);
         std::snprintf(q.posNum,      sizeof(q.posNum),      "%s", p.posNum);
         std::snprintf(q.portraitKey, sizeof(q.portraitKey), "%s", p.portraitKey);
+        q.portraitId = p.portraitId;
         if (i == 0) {
             std::snprintf(out.teamName, sizeof(out.teamName), "%s", p.teamName);
             std::snprintf(out.logoKey,  sizeof(out.logoKey),  "%s", p.logoKey);

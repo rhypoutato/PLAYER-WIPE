@@ -4,14 +4,15 @@
 #include "player_wipe.h"
 
 static constexpr double kLineupTeamSec = 3.2;  // late (tip-off) trigger
-static constexpr double kLineupAwaySec = 5.5;  // early trigger: away, then home holds until tip-off
-static constexpr double kLineupMaxSec  = 45.0; // safety cap if tip-off never fires
+static constexpr double kLineupAwaySec = 4.0;  // early trigger: away duration
+static constexpr double kLineupMaxSec  = 8.0;  // away (4s) + home (4s), then auto-closes before ritual
 
 struct LineupPlayer {
-    char firstName[32];
-    char lastName[32];
-    char posNum[24];      // "PG | #30"
-    char portraitKey[64];
+    char     firstName[32];
+    char     lastName[32];
+    char     posNum[24];      // "PG | #30"
+    char     portraitKey[64];
+    uint16_t portraitId;
 };
 
 struct LineupTeam {
@@ -120,7 +121,12 @@ inline void Card(const Canvas& c, const Canvas& big, const LineupTeam& team,
     const float px = x + 6.0f, py = y + topBarH + 4.0f, pw = w - 12.0f, ph = 264.0f;
     c.dl->AddRectFilled(c.P(px, py), c.P(px + pw, py + ph), c.C(IM_COL32(38, 43, 53, 255)), 4.0f * c.s);
 
-    const CachedTexture pic = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, p.portraitKey, "port");
+    CachedTexture pic = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, p.portraitKey, "port");
+    if (pic.id == 0 && p.portraitId != 0) {
+        char idKey[16];
+        std::snprintf(idKey, sizeof(idKey), "%u", static_cast<unsigned>(p.portraitId));
+        pic = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, idKey, "port");
+    }
     if (pic.id != 0) {
         // Cover the box, keeping the top of the image (the head)
         const float boxAsp = pw / ph;
