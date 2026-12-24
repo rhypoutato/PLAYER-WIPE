@@ -20,7 +20,7 @@
 #include "narrow_font_data.h"
 #include "name_font_data.h"
 #include "player_wipe.h"
-#include "starting_lineup.h"
+#include "halftime_report.h"
 
 #define LOG_TAG "libpwipe"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -30,6 +30,12 @@ static constexpr bool kDebugMode = false;
 
 // Skip calling original Wipe_Draw so the game's default logo wipe is completely removed
 static constexpr bool kHideDefaultWipe = true;
+
+// Force PregameStartingLineups_GetMode() -> 0 so the game skips its default pregame lineup
+// and goes Titlecard -> custom Starting Five -> pregame ritual immediately
+static constexpr bool kHideDefaultLineup = true;
+// Skip default HalftimeShowState_Menu_Draw when custom Halftime Report is active
+static constexpr bool kHideDefaultHalftime = true;
 
 // Exact hook symbol observed in original libpwipe.so
 static const char* kWipeDrawSym = "_Z9Wipe_DrawP4WIPE";
@@ -52,6 +58,13 @@ static GetLastScorer_t  g_getLastScorer  = nullptr;
 static GetStatInt_t     g_getPts         = nullptr;
 static GetStatInt_t     g_getReb         = nullptr;
 static GetStatInt_t     g_getAst         = nullptr;
+static GetStatInt_t     g_getStl         = nullptr;
+static GetStatInt_t     g_getBlk         = nullptr;
+static GetStatInt_t     g_getTo          = nullptr;
+static GetStatInt_t     g_getFgm         = nullptr;
+static GetStatInt_t     g_get3pm         = nullptr;
+static GetStatInt_t     g_getFtm         = nullptr;
+static GetStatInt_t     g_getPm          = nullptr;
 static GetJerseyNum_t   g_getJersey      = nullptr;
 static GetPlayerName_t  g_getFirstName   = nullptr;
 static GetPlayerName_t  g_getLastName    = nullptr;
@@ -74,11 +87,17 @@ static GameEvent_t    g_origJumpBall     = nullptr;
 using LineupPlayerFn_t = uintptr_t (*)(int index);
 static GameEvent_t      g_origLineupInit   = nullptr;
 static LineupPlayerFn_t g_origLineupPlayer = nullptr;
-static QuarterStart_t g_origQuarterStart = nullptr;
+using HalftimeDraw_t = void (*)(void* proc);
+static QuarterStart_t g_origQuarterStart   = nullptr;
+static QuarterStart_t g_origQuarterEnded   = nullptr;
+static GameEvent_t    g_origHalfTimeStart  = nullptr;
+static HalftimeDraw_t g_origHalftimeDraw   = nullptr;
 static GetTeam_t      g_getHomeTeam      = nullptr;
 static GetTeam_t      g_getAwayTeam      = nullptr;
 static GetStarter_t   g_getStarter       = nullptr;
+static GetStarter_t   g_getTeamPlayer    = nullptr;
 static GetScore_t     g_getHomeScore     = nullptr;
+static GetScore_t     g_origPregameGetMode = nullptr;
 static GetScore_t     g_getAwayScore     = nullptr;
 
 static bool g_imguiInitialized = false;
@@ -113,6 +132,19 @@ static pthread_mutex_t g_wipeMutex = PTHREAD_MUTEX_INITIALIZER;
 static bool           g_pendingTrigger    = false;
 static int            g_pendingMode       = WIPE_MODE_INTRO_AND_CARD;
 static LiveScorerData g_pendingData       = {};
+static bool              g_eqPending      = false;
+static bool              g_eqDismiss      = false;
+static QuarterReportData g_eqPendingData  = {};
+static bool              g_htPending      = false;
+static bool              g_htDismiss      = false;
+static QuarterReportData g_htPendingData  = {};
+static double            g_lastHtAt       = -100.0;
+static double            g_lastEqAt       = -100.0;
+static int               g_qAway[4]       = {};
+static int               g_qHome[4]       = {};
+static bool              g_qFilled[4]     = {};
+static int               g_prevAwayScore  = 0;
+static int               g_prevHomeScore  = 0;
 static double         g_lastWipeCallSec   = -100.0;
 static double         g_lastIntroStartSec = -100.0;
 
@@ -519,6 +551,14 @@ static void TriggerLineup(const char* event, bool early) {
     pthread_mutex_unlock(&g_wipeMutex);
 }
 
+static int hooked_PregameGetMode() {
+    if (kHideDefaultLineup) {
+        TriggerLineup("PregameGetMode", true);
+        return 0;
+    }
+    return g_origPregameGetMode ? g_origPregameGetMode() : 0;
+}
+
 static uintptr_t hooked_LineupInit() {
     const uintptr_t r = g_origLineupInit ? g_origLineupInit() : 0;
     TriggerLineup("LineupInit", true);
@@ -540,12 +580,175 @@ static uintptr_t hooked_JumpBall() {
     return g_origJumpBall ? g_origJumpBall() : 0;
 }
 
+
+static bool ReadTeamBoxScore(const void* team, int score, ReportTeamStats& out) {
+    out = {};
+    out.score = score;
+    if (!IsPlausiblePtr(team) || !IsMapped(team, 0xe2)) return false;
+
+    const void* seen[16] = {};
+    int seenN = 0;
+    auto visitPlayer = [&](const void* pd) {
+        if (!IsPlausiblePtr(pd) || !IsMapped(pd, 0x194)) return;
+        for (int s = 0; s < seenN; ++s) {
+            if (seen[s] == pd) return;
+        }
+        if (seenN < 16) seen[seenN++] = pd;
+
+        LiveScorerData p{};
+        if (!ReadPlayerDataSnapshot(pd, p)) return;
+
+        if (!out.teamName[0]) {
+            std::snprintf(out.teamName, sizeof(out.teamName), "%s", p.teamName);
+            std::snprintf(out.logoKey,  sizeof(out.logoKey),  "%s", p.logoKey);
+            out.primary   = p.primaryColor;
+            out.secondary = p.secondaryColor;
+            report_detail::MakeAbbrev(out.teamName, out.logoKey, out.abbrev, sizeof(out.abbrev));
+        }
+
+        const int pts = g_getPts ? g_getPts(pd) : p.pts;
+        const int reb = g_getReb ? g_getReb(pd) : p.reb;
+        const int ast = g_getAst ? g_getAst(pd) : p.ast;
+        const int stl = g_getStl ? g_getStl(pd) : 0;
+        const int blk = g_getBlk ? g_getBlk(pd) : 0;
+        const int tov = g_getTo  ? g_getTo(pd)  : 0;
+        const int fgm = g_getFgm ? g_getFgm(pd) : 0;
+        const int tpm = g_get3pm ? g_get3pm(pd) : 0;
+        const int ftm = g_getFtm ? g_getFtm(pd) : 0;
+        const int pm  = g_getPm  ? g_getPm(pd)  : 0;
+
+        out.reb += reb; out.ast += ast; out.stl += stl; out.blk += blk;
+        out.tov += tov; out.fgm += fgm; out.tpm += tpm; out.ftm += ftm;
+
+        const bool better = !out.leader.valid ||
+                            pts > out.leader.pts ||
+                            (pts == out.leader.pts && ast > out.leader.ast);
+        if (better) {
+            std::snprintf(out.leader.firstName,   sizeof(out.leader.firstName),   "%s", p.firstName);
+            std::snprintf(out.leader.lastName,    sizeof(out.leader.lastName),    "%s", p.lastName);
+            std::snprintf(out.leader.posNum,      sizeof(out.leader.posNum),      "%s", p.posNum);
+            std::snprintf(out.leader.portraitKey, sizeof(out.leader.portraitKey), "%s", p.portraitKey);
+            out.leader.portraitId = p.portraitId;
+            out.leader.pts = pts; out.leader.reb = reb; out.leader.ast = ast;
+            out.leader.stl = stl; out.leader.blk = blk; out.leader.tov = tov;
+            out.leader.fgm = fgm; out.leader.tpm = tpm; out.leader.ftm = ftm;
+            out.leader.plusMinus = pm;
+            out.leader.valid = true;
+        }
+    };
+
+    if (g_getTeamPlayer) {
+        for (int i = 0; i < 15; ++i) visitPlayer(g_getTeamPlayer(team, i));
+    }
+    if (seenN == 0 && g_getStarter) {
+        for (int i = 0; i < 5; ++i) visitPlayer(g_getStarter(team, i));
+    }
+    return out.teamName[0] != '\0' || out.leader.valid;
+}
+
+static bool CaptureReportSnapshot(int quarter, QuarterReportData& out) {
+    out = {};
+    out.quarter = quarter;
+    if (!g_getHomeTeam || !g_getAwayTeam || !g_getHomeScore || !g_getAwayScore) return false;
+    const int awayScore = g_getAwayScore();
+    const int homeScore = g_getHomeScore();
+    const bool okA = ReadTeamBoxScore(g_getAwayTeam(), awayScore, out.away);
+    const bool okH = ReadTeamBoxScore(g_getHomeTeam(), homeScore, out.home);
+    for (int i = 0; i < 4; ++i) {
+        out.qAway[i]   = g_qAway[i];
+        out.qHome[i]   = g_qHome[i];
+        out.qFilled[i] = g_qFilled[i];
+    }
+    return okA && okH;
+}
+
+static void TriggerHalftimeReport(const char* src) {
+    const double t = MonotonicNowSec();
+    pthread_mutex_lock(&g_wipeMutex);
+    const bool recent = (t - g_lastHtAt) < 15.0;
+    pthread_mutex_unlock(&g_wipeMutex);
+    if (recent) return;
+
+    QuarterReportData data{};
+    if (!CaptureReportSnapshot(2, data)) return;
+    LOGI("halftime trigger: %s (%d-%d)", src, data.away.score, data.home.score);
+    pthread_mutex_lock(&g_wipeMutex);
+    g_htPendingData = data;
+    g_htPending     = true;
+    g_htDismiss     = false;
+    g_eqPending     = false;
+    g_eqDismiss     = true;
+    g_lastHtAt      = t;
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+
+static uintptr_t hooked_HalfTimeStart() {
+    const uintptr_t r = g_origHalfTimeStart ? g_origHalfTimeStart() : 0;
+    TriggerHalftimeReport("EVT_HalfTimeStart");
+    return r;
+}
+
+static void hooked_HalftimeMenuDraw(void* proc) {
+    if (kHideDefaultHalftime && g_ht.active) return;
+    if (g_origHalftimeDraw) g_origHalftimeDraw(proc);
+}
+
+static uintptr_t hooked_QuarterEnded(int quarter) {
+    const uintptr_t r = g_origQuarterEnded ? g_origQuarterEnded(quarter) : 0;
+    const int q = (quarter == 0) ? 1 : quarter; // guard if 0-based
+    if (g_getAwayScore && g_getHomeScore && q >= 1 && q <= 4) {
+        const int aNow = g_getAwayScore();
+        const int hNow = g_getHomeScore();
+        const int idx  = q - 1;
+        pthread_mutex_lock(&g_wipeMutex);
+        if (!g_qFilled[idx]) {
+            g_qAway[idx]    = std::max(0, aNow - g_prevAwayScore);
+            g_qHome[idx]    = std::max(0, hNow - g_prevHomeScore);
+            g_qFilled[idx]  = true;
+            g_prevAwayScore = aNow;
+            g_prevHomeScore = hNow;
+        }
+        pthread_mutex_unlock(&g_wipeMutex);
+    }
+
+    if (q == 2) {
+        TriggerHalftimeReport("EVT_QuarterEnded_Q2");
+    } else if (q == 1 || q == 3) {
+        const double t = MonotonicNowSec();
+        pthread_mutex_lock(&g_wipeMutex);
+        const bool recent = (t - g_lastEqAt) < 10.0;
+        pthread_mutex_unlock(&g_wipeMutex);
+        if (!recent) {
+            QuarterReportData data{};
+            if (CaptureReportSnapshot(q, data)) {
+                LOGI("end_quarter trigger: Q%d (%d-%d)", q, data.away.score, data.home.score);
+                pthread_mutex_lock(&g_wipeMutex);
+                g_eqPendingData = data;
+                g_eqPending     = true;
+                g_eqDismiss     = false;
+                g_lastEqAt      = t;
+                pthread_mutex_unlock(&g_wipeMutex);
+            }
+        }
+    }
+    return r;
+}
+
 static uintptr_t hooked_QuarterStart(int quarter) {
     LOGI("lineup event: QuarterStart %d", quarter);
     pthread_mutex_lock(&g_wipeMutex);
     g_lineupPending = false;
     g_lineupDismiss = true;
     g_lineupEarly   = false;
+    g_eqPending     = false;
+    g_eqDismiss     = true;
+    g_htPending     = false;
+    g_htDismiss     = true;
+    if (quarter == 1) {
+        for (int i = 0; i < 4; ++i) { g_qAway[i] = 0; g_qHome[i] = 0; g_qFilled[i] = false; }
+        g_prevAwayScore = 0;
+        g_prevHomeScore = 0;
+    }
     pthread_mutex_unlock(&g_wipeMutex);
     return g_origQuarterStart ? g_origQuarterStart(quarter) : 0;
 }
@@ -692,10 +895,21 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     if (g_lineupPending && g_imguiInitialized) Lineup_Trigger(g_lineupData, g_lineupEarly);
     if (g_imguiInitialized) g_lineupPending = false;
     g_lineupDismiss = false;
+    if (g_eqDismiss) EndQuarter_Dismiss();
+    if (g_eqPending && g_imguiInitialized) EndQuarter_Trigger(g_eqPendingData);
+    if (g_imguiInitialized) g_eqPending = false;
+    g_eqDismiss = false;
+    if (g_htDismiss) Halftime_Dismiss();
+    if (g_htPending && g_imguiInitialized) Halftime_Trigger(g_htPendingData);
+    if (g_imguiInitialized) g_htPending = false;
+    g_htDismiss = false;
     const bool lineupWaiting = g_lineupPending;
+    const bool eqWaiting     = g_eqPending;
+    const bool htWaiting     = g_htPending;
     pthread_mutex_unlock(&g_wipeMutex);
 
-    if (!kDebugMode && !doTrigger && !g_wipe.active && !g_lineup.active && !lineupWaiting) {
+    if (!kDebugMode && !doTrigger && !g_wipe.active && !g_lineup.active && !lineupWaiting &&
+        !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting) {
         EGLBoolean ok = CallNextSwap(dpy, surface);
         t_inSwap = false;
         return ok;
@@ -733,6 +947,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
 
         Lineup_Draw();
+        Halftime_Draw();
+        EndQuarter_Draw();
         Wipe_Draw(gameWipeActive);
         if (kDebugMode) DrawDebugBar();
 
@@ -768,6 +984,14 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_getPts         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z40BoxScoreMenu_InGame_GetPlayerTotalPointsPK10PLAYERDATA"));
             g_getReb         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z37BoxScoreMenu_InGame_GetPlayerReboundsPK10PLAYERDATA"));
             g_getAst         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z36BoxScoreMenu_InGame_GetPlayerAssistsPK10PLAYERDATA"));
+            g_getStl         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z35BoxScoreMenu_InGame_GetPlayerStealsPK10PLAYERDATA"));
+            g_getBlk         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z35BoxScoreMenu_InGame_GetPlayerBlocksPK10PLAYERDATA"));
+            g_getTo          = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z38BoxScoreMenu_InGame_GetPlayerTurnoversPK10PLAYERDATA"));
+            g_getFgm         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z43BoxScoreMenu_InGame_GetPlayerFieldGoalsMadePK10PLAYERDATA"));
+            g_get3pm         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z48BoxScoreMenu_InGame_GetPlayerThreePointShotsMadePK10PLAYERDATA"));
+            g_getFtm         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z43BoxScoreMenu_InGame_GetPlayerFreeThrowsMadePK10PLAYERDATA"));
+            g_getPm          = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z38BoxScoreMenu_InGame_GetPlayerPlusMinusPK10PLAYERDATA"));
+            g_getTeamPlayer  = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z18TeamData_GetPlayerPK8TEAMDATAi"));
             g_getJersey      = reinterpret_cast<GetJerseyNum_t>(dlsym(h, "_Z26PlayerData_GetJerseyNumberPK10PLAYERDATA"));
             g_getFirstName   = reinterpret_cast<GetPlayerName_t>(dlsym(h, "_Z23PlayerData_GetFirstNamePK10PLAYERDATA"));
             g_getLastName    = reinterpret_cast<GetPlayerName_t>(dlsym(h, "_Z22PlayerData_GetLastNamePK10PLAYERDATA"));
@@ -830,6 +1054,9 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origJumpBall && std::strcmp(name, "_Z17EVT_JumpBallStartv") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_JumpBall),
                              reinterpret_cast<void**>(&g_origJumpBall), page)) LOGI("hooked JumpBallStart");
+        } else if (!g_origPregameGetMode && std::strcmp(name, "_Z30PregameStartingLineups_GetModev") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_PregameGetMode),
+                             reinterpret_cast<void**>(&g_origPregameGetMode), page)) LOGI("hooked PregameGetMode");
         } else if (!g_origLineupInit && std::strcmp(name, "_Z46PresentationHelper_Game_InitStartingLineupDatav") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_LineupInit),
                              reinterpret_cast<void**>(&g_origLineupInit), page)) LOGI("hooked LineupInit");
@@ -839,6 +1066,15 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origQuarterStart && std::strcmp(name, "_Z16EVT_QuarterStarti") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_QuarterStart),
                              reinterpret_cast<void**>(&g_origQuarterStart), page)) LOGI("hooked QuarterStart");
+        } else if (!g_origQuarterEnded && std::strcmp(name, "_Z16EVT_QuarterEndedi") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_QuarterEnded),
+                             reinterpret_cast<void**>(&g_origQuarterEnded), page)) LOGI("hooked QuarterEnded");
+        } else if (!g_origHalfTimeStart && std::strcmp(name, "_Z17EVT_HalfTimeStartv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_HalfTimeStart),
+                             reinterpret_cast<void**>(&g_origHalfTimeStart), page)) LOGI("hooked HalfTimeStart");
+        } else if (!g_origHalftimeDraw && std::strcmp(name, "_Z27HalftimeShowState_Menu_DrawP16PROCESS_INSTANCE") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_HalftimeMenuDraw),
+                             reinterpret_cast<void**>(&g_origHalftimeDraw), page)) LOGI("hooked HalftimeMenuDraw");
         }
     }
     return 0;
