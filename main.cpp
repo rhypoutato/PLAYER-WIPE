@@ -68,6 +68,9 @@ using GetStarter_t   = const void* (*)(const void* teamData, int slot);
 using GetScore_t     = int (*)();
 static GameEvent_t    g_origHuddleBreak  = nullptr;
 static GameEvent_t    g_origJumpBall     = nullptr;
+using LineupPlayerFn_t = uintptr_t (*)(int index);
+static GameEvent_t      g_origLineupInit   = nullptr;
+static LineupPlayerFn_t g_origLineupPlayer = nullptr;
 static QuarterStart_t g_origQuarterStart = nullptr;
 static GetTeam_t      g_getHomeTeam      = nullptr;
 static GetTeam_t      g_getAwayTeam      = nullptr;
@@ -114,6 +117,8 @@ static bool       g_lineupPending = false;
 static bool       g_lineupDismiss = false;
 static LineupData g_lineupData    = {};
 static double     g_lineupAt      = -100.0;
+static bool       g_lineupEarly   = false; // started by the stock lineup scene, waiting for tip-off
+static const char* g_lineupSource = "-";   // shown in the debug bar
 
 static char g_dbgScorer[128] = "NONE";
 static int  g_teamIdx = -1; // matched team slot for the debug bar, -1 = miss
@@ -463,11 +468,17 @@ static bool ReadLineupTeam(const void* team, LineupTeam& out) {
 }
 
 // Both tip-off events land here. Once per tip-off: score must be 0-0 (skips overtime) and 60 s since the last one.
-static void TriggerLineup(const char* event) {
+static void TriggerLineup(const char* event, bool early) {
     const double t = MonotonicNowSec();
     LOGI("lineup event: %s", event);
     if (!g_getHomeTeam || !g_getAwayTeam || !g_getStarter || !g_getHomeScore || !g_getAwayScore) return;
     pthread_mutex_lock(&g_wipeMutex);
+    if (!early && g_lineupEarly && t - g_lineupAt < 120.0) { // tip-off: close the overlay
+        g_lineupEarly   = false;
+        g_lineupPending = false;
+        g_lineupDismiss = true;
+        g_lineupAt      = t;
+    }
     const bool recent = t - g_lineupAt < 60.0;
     pthread_mutex_unlock(&g_wipeMutex);
     if (recent || g_getHomeScore() != 0 || g_getAwayScore() != 0) return;
@@ -483,16 +494,29 @@ static void TriggerLineup(const char* event) {
     g_lineupPending = true;
     g_lineupDismiss = false;
     g_lineupAt      = t;
+    g_lineupEarly   = early;
+    g_lineupSource  = event;
     pthread_mutex_unlock(&g_wipeMutex);
 }
 
+static uintptr_t hooked_LineupInit() {
+    const uintptr_t r = g_origLineupInit ? g_origLineupInit() : 0;
+    TriggerLineup("LineupInit", true);
+    return r;
+}
+
+static uintptr_t hooked_LineupPlayer(int index) {
+    TriggerLineup("LineupPlayer", true);
+    return g_origLineupPlayer ? g_origLineupPlayer(index) : 0;
+}
+
 static uintptr_t hooked_HuddleBreak() {
-    TriggerLineup("HuddleBreakToTipoff");
+    TriggerLineup("HuddleBreakToTipoff", false);
     return g_origHuddleBreak ? g_origHuddleBreak() : 0;
 }
 
 static uintptr_t hooked_JumpBall() {
-    TriggerLineup("JumpBallStart");
+    TriggerLineup("JumpBallStart", false);
     return g_origJumpBall ? g_origJumpBall() : 0;
 }
 
@@ -501,6 +525,7 @@ static uintptr_t hooked_QuarterStart(int quarter) {
     pthread_mutex_lock(&g_wipeMutex);
     g_lineupPending = false;
     g_lineupDismiss = true;
+    g_lineupEarly   = false;
     pthread_mutex_unlock(&g_wipeMutex);
     return g_origQuarterStart ? g_origQuarterStart(quarter) : 0;
 }
@@ -551,10 +576,6 @@ static void InitImGui(int width, int height) {
 
     g_wipeNameFont = io.Fonts->AddFontFromMemoryTTF(
         const_cast<unsigned char*>(g_nameFontData), static_cast<int>(g_nameFontDataSize), 128.0f, &fontCfg);
-
-    // Wide sans for the Starting Five screen; narrow font is the fallback
-    if (access("/system/fonts/Roboto-Regular.ttf", R_OK) == 0)
-        g_lineupFont = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Regular.ttf", 90.0f);
 
     static const ImWchar kDigitRanges[] = { '0', '9', 0 }; // must outlive the atlas build
     g_wipeDigitFont = io.Fonts->AddFontFromMemoryTTF(
@@ -607,11 +628,12 @@ static void DrawDebugBar() {
     char tm[48] = "MISS";
     if (g_teamIdx >= 0) std::snprintf(tm, sizeof(tm), "OK idx=%d", g_teamIdx);
     std::snprintf(buf, sizeof(buf),
-        "PWipe | Sc:%s Tm:%s | %s | %s",
+        "PWipe | Sc:%s Tm:%s | %s | %s | L:%s",
         g_foundScorer ? "OK" : "NO",
         g_foundTeam ? tm : "NO",
         g_lastImgStatus,
-        g_dbgScorer
+        g_dbgScorer,
+        g_lineupSource
     );
 
     const float fs = 14.0f * scale;
@@ -647,7 +669,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     LiveScorerData snap           = g_pendingData;
     g_pendingTrigger = false;
     if (g_lineupDismiss) Lineup_Dismiss();
-    if (g_lineupPending && g_imguiInitialized) Lineup_Trigger(g_lineupData);
+    if (g_lineupPending && g_imguiInitialized) Lineup_Trigger(g_lineupData, g_lineupEarly);
     if (g_imguiInitialized) g_lineupPending = false;
     g_lineupDismiss = false;
     const bool lineupWaiting = g_lineupPending;
@@ -786,6 +808,12 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origJumpBall && std::strcmp(name, "_Z17EVT_JumpBallStartv") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_JumpBall),
                              reinterpret_cast<void**>(&g_origJumpBall), page)) LOGI("hooked JumpBallStart");
+        } else if (!g_origLineupInit && std::strcmp(name, "_Z46PresentationHelper_Game_InitStartingLineupDatav") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_LineupInit),
+                             reinterpret_cast<void**>(&g_origLineupInit), page)) LOGI("hooked LineupInit");
+        } else if (!g_origLineupPlayer && std::strcmp(name, "_Z47PresentationHelper_Game_GetStartingLineupPlayeri") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_LineupPlayer),
+                             reinterpret_cast<void**>(&g_origLineupPlayer), page)) LOGI("hooked LineupPlayer");
         } else if (!g_origQuarterStart && std::strcmp(name, "_Z16EVT_QuarterStarti") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_QuarterStart),
                              reinterpret_cast<void**>(&g_origQuarterStart), page)) LOGI("hooked QuarterStart");
