@@ -29,6 +29,9 @@ static const char* kWipeDrawSym = "_Z9Wipe_DrawP4WIPE";
 using WipeDraw_t = void (*)(void* wipe);
 static WipeDraw_t g_origWipeDraw = nullptr;
 
+using EglSwap_t = EGLBoolean (*)(EGLDisplay, EGLSurface);
+static EglSwap_t g_origEglSwap = nullptr;
+
 // Optional game lookup symbol observed in original libpwipe.so (resolved safely via dlsym)
 using GetLastScorer_t = void* (*)();
 static GetLastScorer_t g_getLastScorer = nullptr;
@@ -133,7 +136,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
 
     // Fast path when debug mode is off: skip ImGui completely when idle (0% FPS overhead)
     if (!kDebugMode && !doTrigger && !g_wipe.active) {
-        return eglSwapBuffers(dpy, surface);
+        return g_origEglSwap ? g_origEglSwap(dpy, surface) : eglSwapBuffers(dpy, surface);
     }
 
     EGLint w = 0, h = 0;
@@ -188,7 +191,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     }
 
-    return eglSwapBuffers(dpy, surface);
+    return g_origEglSwap ? g_origEglSwap(dpy, surface) : eglSwapBuffers(dpy, surface);
 }
 
 static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t page) {
@@ -241,7 +244,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         void** slot = reinterpret_cast<void**>(base + plt[i].r_offset);
 
         if (std::strcmp(name, "eglSwapBuffers") == 0) {
-            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_eglSwapBuffers), nullptr, page)) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_eglSwapBuffers), reinterpret_cast<void**>(&g_origEglSwap), page)) {
                 g_hookedEgl = true;
                 LOGI("hooked eglSwapBuffers in %s", info->dlpi_name);
             }
@@ -260,9 +263,11 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
 static void* HookThread(void*) {
     Dl_info me{};
     if (!dladdr(reinterpret_cast<void*>(&HookThread), &me)) return nullptr;
+    // Wait briefly so libshot.so hooks first, then chain cleanly on top of it
+    sleep(2);
     for (int i = 0; i < 120; ++i) {
         dl_iterate_phdr(PatchLibrary, me.dli_fbase);
-        if (g_hookedEgl && g_hookedWipe) break;
+        if (g_hookedEgl && g_hookedWipe && i >= 10) break;
         sleep(1);
     }
     return nullptr;
