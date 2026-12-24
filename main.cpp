@@ -20,6 +20,7 @@
 #include "narrow_font_data.h"
 #include "name_font_data.h"
 #include "player_wipe.h"
+#include "starting_lineup.h"
 
 #define LOG_TAG "libpwipe"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -59,6 +60,21 @@ using LocalizeGet_t   = const uint16_t* (*)(void* self, uint32_t crc);
 static VCLocalize_t  g_vcLocalize  = nullptr;
 static LocalizeGet_t g_localizeGet = nullptr;
 
+// Starting Five. Event hooks return uintptr_t so x0 passes through; real return types are unknown.
+using GameEvent_t    = uintptr_t (*)();
+using QuarterStart_t = uintptr_t (*)(int quarter);
+using GetTeam_t      = const void* (*)();
+using GetStarter_t   = const void* (*)(const void* teamData, int slot);
+using GetScore_t     = int (*)();
+static GameEvent_t    g_origHuddleBreak  = nullptr;
+static GameEvent_t    g_origJumpBall     = nullptr;
+static QuarterStart_t g_origQuarterStart = nullptr;
+static GetTeam_t      g_getHomeTeam      = nullptr;
+static GetTeam_t      g_getAwayTeam      = nullptr;
+static GetStarter_t   g_getStarter       = nullptr;
+static GetScore_t     g_getHomeScore     = nullptr;
+static GetScore_t     g_getAwayScore     = nullptr;
+
 static bool g_imguiInitialized = false;
 static volatile bool g_hookedEgl    = false;
 static volatile bool g_hookedWipe   = false;
@@ -92,6 +108,12 @@ static int            g_pendingMode       = WIPE_MODE_INTRO_AND_CARD;
 static LiveScorerData g_pendingData       = {};
 static double         g_lastWipeCallSec   = -100.0;
 static double         g_lastIntroStartSec = -100.0;
+
+// Guarded by g_wipeMutex
+static bool       g_lineupPending = false;
+static bool       g_lineupDismiss = false;
+static LineupData g_lineupData    = {};
+static double     g_lineupAt      = -100.0;
 
 static char g_dbgScorer[128] = "NONE";
 static int  g_teamIdx = -1; // matched team slot for the debug bar, -1 = miss
@@ -419,6 +441,70 @@ static LiveScorerData CaptureLastScorer() {
     return data;
 }
 
+static bool ReadLineupTeam(const void* team, LineupTeam& out) {
+    if (!IsPlausiblePtr(team) || !IsMapped(team, 0xe2)) return false;
+    for (int i = 0; i < 5; ++i) {
+        const void* pd = g_getStarter(team, i);
+        LiveScorerData p{};
+        if (!IsPlausiblePtr(pd) || !IsMapped(pd, 0x194) || !ReadPlayerDataSnapshot(pd, p)) return false;
+        LineupPlayer& q = out.players[i];
+        std::snprintf(q.firstName,   sizeof(q.firstName),   "%s", p.firstName);
+        std::snprintf(q.lastName,    sizeof(q.lastName),    "%s", p.lastName);
+        std::snprintf(q.posNum,      sizeof(q.posNum),      "%s", p.posNum);
+        std::snprintf(q.portraitKey, sizeof(q.portraitKey), "%s", p.portraitKey);
+        if (i == 0) {
+            std::snprintf(out.teamName, sizeof(out.teamName), "%s", p.teamName);
+            std::snprintf(out.logoKey,  sizeof(out.logoKey),  "%s", p.logoKey);
+            out.primary   = p.primaryColor;
+            out.secondary = p.secondaryColor;
+        }
+    }
+    return true;
+}
+
+// Both tip-off events land here. Once per tip-off: score must be 0-0 (skips overtime) and 60 s since the last one.
+static void TriggerLineup(const char* event) {
+    const double t = MonotonicNowSec();
+    LOGI("lineup event: %s", event);
+    if (!g_getHomeTeam || !g_getAwayTeam || !g_getStarter || !g_getHomeScore || !g_getAwayScore) return;
+    pthread_mutex_lock(&g_wipeMutex);
+    const bool recent = t - g_lineupAt < 60.0;
+    pthread_mutex_unlock(&g_wipeMutex);
+    if (recent || g_getHomeScore() != 0 || g_getAwayScore() != 0) return;
+
+    LineupData data{};
+    const bool away = ReadLineupTeam(g_getAwayTeam(), data.away);
+    const bool home = ReadLineupTeam(g_getHomeTeam(), data.home);
+    LOGI("lineup read: away=%d '%s' home=%d '%s'", away ? 1 : 0, data.away.teamName, home ? 1 : 0, data.home.teamName);
+    if (!away || !home) return;
+
+    pthread_mutex_lock(&g_wipeMutex);
+    g_lineupData    = data;
+    g_lineupPending = true;
+    g_lineupDismiss = false;
+    g_lineupAt      = t;
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+
+static uintptr_t hooked_HuddleBreak() {
+    TriggerLineup("HuddleBreakToTipoff");
+    return g_origHuddleBreak ? g_origHuddleBreak() : 0;
+}
+
+static uintptr_t hooked_JumpBall() {
+    TriggerLineup("JumpBallStart");
+    return g_origJumpBall ? g_origJumpBall() : 0;
+}
+
+static uintptr_t hooked_QuarterStart(int quarter) {
+    LOGI("lineup event: QuarterStart %d", quarter);
+    pthread_mutex_lock(&g_wipeMutex);
+    g_lineupPending = false;
+    g_lineupDismiss = true;
+    pthread_mutex_unlock(&g_wipeMutex);
+    return g_origQuarterStart ? g_origQuarterStart(quarter) : 0;
+}
+
 static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface);
 
 static EGLBoolean CallNextSwap(EGLDisplay dpy, EGLSurface surface) {
@@ -465,6 +551,10 @@ static void InitImGui(int width, int height) {
 
     g_wipeNameFont = io.Fonts->AddFontFromMemoryTTF(
         const_cast<unsigned char*>(g_nameFontData), static_cast<int>(g_nameFontDataSize), 128.0f, &fontCfg);
+
+    // Wide sans for the Starting Five screen; narrow font is the fallback
+    if (access("/system/fonts/Roboto-Regular.ttf", R_OK) == 0)
+        g_lineupFont = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Regular.ttf", 90.0f);
 
     static const ImWchar kDigitRanges[] = { '0', '9', 0 }; // must outlive the atlas build
     g_wipeDigitFont = io.Fonts->AddFontFromMemoryTTF(
@@ -556,9 +646,14 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     int            mode           = g_pendingMode;
     LiveScorerData snap           = g_pendingData;
     g_pendingTrigger = false;
+    if (g_lineupDismiss) Lineup_Dismiss();
+    if (g_lineupPending && g_imguiInitialized) Lineup_Trigger(g_lineupData);
+    if (g_imguiInitialized) g_lineupPending = false;
+    g_lineupDismiss = false;
+    const bool lineupWaiting = g_lineupPending;
     pthread_mutex_unlock(&g_wipeMutex);
 
-    if (!kDebugMode && !doTrigger && !g_wipe.active) {
+    if (!kDebugMode && !doTrigger && !g_wipe.active && !g_lineup.active && !lineupWaiting) {
         EGLBoolean ok = CallNextSwap(dpy, surface);
         t_inSwap = false;
         return ok;
@@ -595,6 +690,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             );
         }
 
+        Lineup_Draw();
         Wipe_Draw(gameWipeActive);
         if (kDebugMode) DrawDebugBar();
 
@@ -634,6 +730,12 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_getTeamByIndex = reinterpret_cast<GetTeamByIndex_t>(dlsym(h, "_Z27GameMode_GetTeamDataByIndexi"));
             g_vcLocalize     = reinterpret_cast<VCLocalize_t>(dlsym(h, "_Z10VCLocalizev"));
             g_localizeGet    = reinterpret_cast<LocalizeGet_t>(dlsym(h, "_ZN10VCLOCALIZE9GetStringE10string_crc"));
+            g_getHomeTeam    = reinterpret_cast<GetTeam_t>(dlsym(h, "_Z20GameData_GetHomeTeamv"));
+            g_getAwayTeam    = reinterpret_cast<GetTeam_t>(dlsym(h, "_Z20GameData_GetAwayTeamv"));
+            g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
+            g_getHomeScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetHomeTeamScorev"));
+            g_getAwayScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetAwayTeamScorev"));
+            LOGI("lineup symbols=%d", (g_getHomeTeam && g_getAwayTeam && g_getStarter && g_getHomeScore && g_getAwayScore) ? 1 : 0);
             LOGI("localize=%d", (g_vcLocalize && g_localizeGet) ? 1 : 0);
             g_foundScorer    = (g_getLastScorer != nullptr);
             g_foundStats     = (g_getPts && g_getReb && g_getAst);
@@ -676,6 +778,15 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                 g_hookedWipe = true;
                 LOGI("hooked Wipe_Draw in %s", info->dlpi_name);
             }
+        } else if (!g_origHuddleBreak && std::strcmp(name, "_Z23EVT_HuddleBreakToTipoffv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_HuddleBreak),
+                             reinterpret_cast<void**>(&g_origHuddleBreak), page)) LOGI("hooked HuddleBreakToTipoff");
+        } else if (!g_origJumpBall && std::strcmp(name, "_Z17EVT_JumpBallStartv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_JumpBall),
+                             reinterpret_cast<void**>(&g_origJumpBall), page)) LOGI("hooked JumpBallStart");
+        } else if (!g_origQuarterStart && std::strcmp(name, "_Z16EVT_QuarterStarti") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_QuarterStart),
+                             reinterpret_cast<void**>(&g_origQuarterStart), page)) LOGI("hooked QuarterStart");
         }
     }
     return 0;
@@ -684,20 +795,10 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
 static void* HookThread(void*) {
     Dl_info me{};
     if (!dladdr(reinterpret_cast<void*>(&HookThread), &me)) return nullptr;
-    // Let libshot finish its initial GOT hook loop first so we wrap cleanly on top
-    // (Game -> libpwipe -> libshot -> libEGL) instead of getting overwritten after frame 1.
-    sleep(4);
-    int stableFramesCheck = 0;
+    sleep(2);
     for (int i = 0; i < 120; ++i) {
         dl_iterate_phdr(PatchLibrary, me.dli_fbase);
-        if (g_hookedEgl && g_hookedWipe) {
-            if (g_eglFrames >= 5) break;
-            ++stableFramesCheck;
-            // After ~15s of live loop with libpwipe stuck <5 frames, keep retrying GOT slot
-            if (stableFramesCheck > 15) {
-                stableFramesCheck = 0;
-            }
-        }
+        if (g_hookedEgl && g_hookedWipe && g_origHuddleBreak && g_origJumpBall && g_origQuarterStart) break;
         sleep(1);
     }
     return nullptr;
