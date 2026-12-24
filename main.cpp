@@ -145,18 +145,24 @@ static const char* PositionLabel(uint64_t posCode) {
     }
 }
 
-// Matches scorer PLAYERDATA* against the 2 live teams (0 & 1) using TeamData's player array [0x00..0x98]
+// Matches scorer PLAYERDATA* across all GameMode teams (0..63) by pointer OR uniqueId [pd + 0x192]
 static const void* FindTeamForPlayer(const void* pd) {
     if (!g_getTeamByIndex || !IsPlausiblePtr(pd)) return nullptr;
-    for (int tIdx = 0; tIdx < 2; ++tIdx) {
+    const uint16_t scorerUid = *reinterpret_cast<const uint16_t*>(reinterpret_cast<const uint8_t*>(pd) + 0x192);
+    for (int tIdx = 0; tIdx < 64; ++tIdx) {
         const void* team = g_getTeamByIndex(tIdx);
         if (!IsPlausiblePtr(team)) continue;
         const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
         const uint8_t count = tb[0xe1];
-        const int maxP = (count > 0 && count <= 20) ? static_cast<int>(count) : 20;
+        if (count == 0 || count > 20) continue;
         const void* const* roster = reinterpret_cast<const void* const*>(tb);
-        for (int i = 0; i < maxP; ++i) {
-            if (roster[i] == pd) return team;
+        for (int i = 0; i < static_cast<int>(count); ++i) {
+            const void* rp = roster[i];
+            if (rp == pd) return team;
+            if (IsPlausiblePtr(rp)) {
+                const uint16_t rUid = *reinterpret_cast<const uint16_t*>(reinterpret_cast<const uint8_t*>(rp) + 0x192);
+                if (scorerUid != 0 && rUid == scorerUid) return team;
+            }
         }
     }
     return nullptr;
@@ -357,12 +363,10 @@ static void DrawDebugBar() {
 
     char buf[288];
     std::snprintf(buf, sizeof(buf),
-        "PWipe | EGL:%s Wipe:%s Sc:%s Tm:%s | Calls:%d | %s",
-        g_hookedEgl ? "OK" : "NO",
-        g_hookedWipe ? "OK" : "NO",
+        "PWipe | Sc:%s Tm:%s | %s | %s",
         g_foundScorer ? "OK" : "NO",
         g_foundTeam ? "OK" : "NO",
-        static_cast<int>(g_wipeCalls),
+        g_lastImgStatus,
         g_dbgScorer
     );
 

@@ -15,8 +15,11 @@
 #include "stb_image.h"
 
 // Custom portrait & team crest folders (no 13-char limit!)
-static constexpr const char* kPortraitDir = "/sdcard/PatatasPortraits/";
-static constexpr const char* kLogoDir     = "/sdcard/PatatasPortraits/logos/";
+static constexpr const char* kPortraitDir    = "/sdcard/PatatasPortraits/";
+static constexpr const char* kPortraitDirAlt = "/storage/emulated/0/PatatasPortraits/";
+static constexpr const char* kLogoDir        = "/sdcard/PatatasPortraits/logos/";
+static constexpr const char* kLogoDirAlt     = "/storage/emulated/0/PatatasPortraits/logos/";
+inline char g_lastImgStatus[96] = "Img:IDLE";
 
 enum WipeMode {
     WIPE_MODE_INTRO_AND_CARD = 0, // Team Crest -> Player Info card -> clear for Replay
@@ -91,7 +94,23 @@ inline CachedTexture Wipe_GetTexture(const char* dir, const char* key, const cha
 
     int w = 0, h = 0, ch = 0;
     unsigned char* pixels = stbi_load(path, &w, &h, &ch, 4);
-    if (pixels && w > 0 && h > 0 && w <= 1024 && h <= 1024) {
+    if (!pixels && std::strcmp(tag, "port") == 0) {
+        std::snprintf(path, sizeof(path), "%s%s.png", kPortraitDirAlt, safe.c_str());
+        pixels = stbi_load(path, &w, &h, &ch, 4);
+    } else if (!pixels && std::strcmp(tag, "logo") == 0) {
+        std::snprintf(path, sizeof(path), "%s%s.png", kLogoDirAlt, safe.c_str());
+        pixels = stbi_load(path, &w, &h, &ch, 4);
+    }
+    if (std::strcmp(tag, "port") == 0) {
+        if (!pixels) {
+            std::snprintf(g_lastImgStatus, sizeof(g_lastImgStatus), "Img:MISS %s.png", safe.c_str());
+        } else if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+            std::snprintf(g_lastImgStatus, sizeof(g_lastImgStatus), "Img:BIG %dx%d", w, h);
+        } else {
+            std::snprintf(g_lastImgStatus, sizeof(g_lastImgStatus), "Img:OK %dx%d", w, h);
+        }
+    }
+    if (pixels && w > 0 && h > 0 && w <= 4096 && h <= 4096) {
         GLuint id = 0;
         glGenTextures(1, &id);
         glBindTexture(GL_TEXTURE_2D, id);
