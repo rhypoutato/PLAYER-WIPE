@@ -684,10 +684,20 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
 static void* HookThread(void*) {
     Dl_info me{};
     if (!dladdr(reinterpret_cast<void*>(&HookThread), &me)) return nullptr;
-    sleep(2);
+    // Let libshot finish its initial GOT hook loop first so we wrap cleanly on top
+    // (Game -> libpwipe -> libshot -> libEGL) instead of getting overwritten after frame 1.
+    sleep(4);
+    int stableFramesCheck = 0;
     for (int i = 0; i < 120; ++i) {
         dl_iterate_phdr(PatchLibrary, me.dli_fbase);
-        if (g_hookedEgl && g_hookedWipe) break;
+        if (g_hookedEgl && g_hookedWipe) {
+            if (g_eglFrames >= 5) break;
+            ++stableFramesCheck;
+            // After ~15s of live loop with libpwipe stuck <5 frames, keep retrying GOT slot
+            if (stableFramesCheck > 15) {
+                stableFramesCheck = 0;
+            }
+        }
         sleep(1);
     }
     return nullptr;
