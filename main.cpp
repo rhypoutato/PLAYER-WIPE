@@ -38,11 +38,12 @@ using EglSwap_t = EGLBoolean (*)(EGLDisplay, EGLSurface);
 static EglSwap_t g_origEglSwap = nullptr;
 static EglSwap_t g_realEglSwap = nullptr;
 
-// Verified live game lookup symbols from pwipe_syms.txt & pwipe_check2.txt
-using GetLastScorer_t   = void* (*)();
-using GetStatInt_t      = int (*)(const void* playerData);
-using GetJerseyNum_t    = int (*)(const void* playerData);
-using GetTeamByIndex_t  = const void* (*)(int index);
+// Verified live game lookup symbols from pwipe_syms.txt, pwipe_check2.txt & pwipe_team2.txt
+using GetLastScorer_t  = void* (*)();
+using GetStatInt_t     = int (*)(const void* playerData);
+using GetJerseyNum_t   = int (*)(const void* playerData);
+using GetTeamByIndex_t = const void* (*)(int index);
+using GetTeamColor_t   = uint32_t (*)(const void* teamData);
 
 static GetLastScorer_t  g_getLastScorer  = nullptr;
 static GetStatInt_t     g_getPts         = nullptr;
@@ -50,41 +51,42 @@ static GetStatInt_t     g_getReb         = nullptr;
 static GetStatInt_t     g_getAst         = nullptr;
 static GetJerseyNum_t   g_getJersey      = nullptr;
 static GetTeamByIndex_t g_getTeamByIndex = nullptr;
+static GetTeamColor_t   g_getTeamColor   = nullptr;
 
 static bool g_imguiInitialized = false;
 static volatile bool g_hookedEgl    = false;
 static volatile bool g_hookedWipe   = false;
 static volatile bool g_foundScorer  = false;
 static volatile bool g_foundStats   = false;
+static volatile bool g_foundTeam    = false;
 static volatile int  g_wipeCalls    = 0;
 static volatile int  g_eglFrames    = 0;
-static volatile bool g_didTestWipe  = false;
 static volatile double g_lastWipeAt = -1.0;
 
 // Cached live player snapshot for the current wipe burst
 struct LiveScorerData {
-    char firstName[32];
-    char lastName[32];
-    char teamName[48];
-    char posNum[24];
-    char portraitKey[64];
-    char logoKey[32];
-    int  pts;
-    int  reb;
-    int  ast;
+    char  firstName[32];
+    char  lastName[32];
+    char  teamName[48];
+    char  posNum[24];
+    char  portraitKey[64];
+    char  logoKey[48];
+    int   pts;
+    int   reb;
+    int   ast;
     ImU32 accentColor;
-    bool valid;
+    bool  valid;
 };
 
 // Edge-detection state to split continuous per-frame Wipe_Draw calls into clean Intro & Outro bursts
 static pthread_mutex_t g_wipeMutex = PTHREAD_MUTEX_INITIALIZER;
-static bool           g_pendingTrigger   = false;
-static int            g_pendingMode      = WIPE_MODE_INTRO_AND_CARD;
-static LiveScorerData g_pendingData      = {};
-static double         g_lastWipeCallSec  = -100.0;
+static bool           g_pendingTrigger    = false;
+static int            g_pendingMode       = WIPE_MODE_INTRO_AND_CARD;
+static LiveScorerData g_pendingData       = {};
+static double         g_lastWipeCallSec   = -100.0;
 static double         g_lastIntroStartSec = -100.0;
 
-static char g_dbgScorer[96] = "NONE";
+static char g_dbgScorer[128] = "NONE";
 
 static double MonotonicNowSec() {
     struct timespec ts{};
@@ -97,7 +99,7 @@ static bool IsPlausiblePtr(const void* p) {
     return a >= 0x10000000ULL && a < 0x0000800000000000ULL && (a & 0x1) == 0;
 }
 
-// Safely reads a UTF-16LE or ASCII string pointer into uppercase ASCII buffer
+// Safely reads a UTF-16LE string pointer into uppercase ASCII buffer
 static bool SafeReadUtf16Upper(const void* rawPtr, char* out, size_t outCap) {
     if (!IsPlausiblePtr(rawPtr) || outCap < 2) return false;
     const uint16_t* u16 = reinterpret_cast<const uint16_t*>(rawPtr);
@@ -105,7 +107,7 @@ static bool SafeReadUtf16Upper(const void* rawPtr, char* out, size_t outCap) {
     for (size_t i = 0; i < outCap - 1; ++i) {
         uint16_t ch = u16[i];
         if (ch == 0) break;
-        if (ch < 32 || ch > 126) return false; // reject non-string garbage safely
+        if (ch < 32 || ch > 126) return false;
         out[n++] = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
     }
     if (n < 2) return false;
@@ -113,18 +115,22 @@ static bool SafeReadUtf16Upper(const void* rawPtr, char* out, size_t outCap) {
     return true;
 }
 
-// Builds lowercase filename key: e.g. "Jayson" + "Tatum" -> "jayson_tatum"
-static void MakePortraitKey(const char* first, const char* last, char* out, size_t outCap) {
+// Builds lowercase filename key with underscores: e.g. "DARIUS" + "ACUFF JR." -> "darius_acuff_jr"
+static void MakeCleanKey(const char* a, const char* b, char* out, size_t outCap) {
     size_t n = 0;
+    auto pushSep = [&]() {
+        if (n > 0 && out[n - 1] != '_' && n + 1 < outCap) out[n++] = '_';
+    };
     auto pushClean = [&](const char* s) {
         for (; s && *s && n + 1 < outCap; ++s) {
             unsigned char c = static_cast<unsigned char>(*s);
             if (std::isalnum(c)) out[n++] = static_cast<char>(std::tolower(c));
+            else if (c == ' ' || c == '-' || c == '_') pushSep();
         }
     };
-    pushClean(first);
-    if (n > 0 && last && last[0] && n + 1 < outCap) out[n++] = '_';
-    pushClean(last);
+    pushClean(a);
+    if (b && b[0]) { pushSep(); pushClean(b); }
+    while (n > 0 && out[n - 1] == '_') --n;
     out[n] = '\0';
 }
 
@@ -136,6 +142,70 @@ static const char* PositionLabel(uint64_t posCode) {
         case 3: return "PF";
         case 4: return "C";
         default: return "G";
+    }
+}
+
+// Matches scorer PLAYERDATA* against the 2 live teams (0 & 1) using TeamData's player array [0x00..0x98]
+static const void* FindTeamForPlayer(const void* pd) {
+    if (!g_getTeamByIndex || !IsPlausiblePtr(pd)) return nullptr;
+    for (int tIdx = 0; tIdx < 2; ++tIdx) {
+        const void* team = g_getTeamByIndex(tIdx);
+        if (!IsPlausiblePtr(team)) continue;
+        const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
+        const uint8_t count = tb[0xe1];
+        const int maxP = (count > 0 && count <= 20) ? static_cast<int>(count) : 20;
+        const void* const* roster = reinterpret_cast<const void* const*>(tb);
+        for (int i = 0; i < maxP; ++i) {
+            if (roster[i] == pd) return team;
+        }
+    }
+    return nullptr;
+}
+
+static void FillTeamInfo(const void* pd, LiveScorerData& out) {
+    std::strncpy(out.teamName, "PLAYER HIGHLIGHT", sizeof(out.teamName) - 1);
+    std::strncpy(out.logoKey,  "default",          sizeof(out.logoKey)  - 1);
+    out.accentColor = IM_COL32(0, 230, 118, 255);
+
+    const void* team = FindTeamForPlayer(pd);
+    if (!IsPlausiblePtr(team)) return;
+
+    const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
+    char fullName[48]  = "";
+    char shortName[48] = "";
+
+    const uint32_t flagFull  = *reinterpret_cast<const uint32_t*>(tb + 0xc0);
+    const uint32_t flagShort = *reinterpret_cast<const uint32_t*>(tb + 0xc4);
+
+    if (flagFull == 0) {
+        SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(tb + 0xa0), fullName, sizeof(fullName));
+    }
+    if (flagShort == 0) {
+        SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(tb + 0xa8), shortName, sizeof(shortName));
+    }
+
+    if (fullName[0] != '\0') {
+        std::strncpy(out.teamName, fullName, sizeof(out.teamName) - 1);
+        out.teamName[sizeof(out.teamName) - 1] = '\0';
+    } else if (shortName[0] != '\0') {
+        std::strncpy(out.teamName, shortName, sizeof(out.teamName) - 1);
+        out.teamName[sizeof(out.teamName) - 1] = '\0';
+    }
+
+    // Logo key prefers short team name (e.g. kings.png, celtics.png, timberwolves.png)
+    const char* keySrc = (shortName[0] != '\0') ? shortName : out.teamName;
+    MakeCleanKey(keySrc, nullptr, out.logoKey, sizeof(out.logoKey));
+
+    // Real team primary color (0xAARRGGBB -> ImGui IM_COL32(r, g, b, 255))
+    if (g_getTeamColor) {
+        uint32_t argb = g_getTeamColor(team);
+        uint8_t r = static_cast<uint8_t>((argb >> 16) & 0xFFu);
+        uint8_t g = static_cast<uint8_t>((argb >> 8)  & 0xFFu);
+        uint8_t b = static_cast<uint8_t>((argb)       & 0xFFu);
+        // Avoid near-black accent colors that vanish on dark backgrounds
+        if (static_cast<int>(r) + static_cast<int>(g) + static_cast<int>(b) > 60) {
+            out.accentColor = IM_COL32(r, g, b, 255);
+        }
     }
 }
 
@@ -176,10 +246,8 @@ static bool ReadPlayerDataSnapshot(const void* pd, LiveScorerData& out) {
     if (out.reb < 0 || out.reb > 100) out.reb = 0;
     if (out.ast < 0 || out.ast > 100) out.ast = 0;
 
-    MakePortraitKey(out.firstName, out.lastName, out.portraitKey, sizeof(out.portraitKey));
-    std::strncpy(out.teamName, "HIGHLIGHT REPLAY", sizeof(out.teamName) - 1);
-    std::strncpy(out.logoKey,  "default",          sizeof(out.logoKey)  - 1);
-    out.accentColor = IM_COL32(0, 230, 118, 255);
+    MakeCleanKey(out.firstName, out.lastName, out.portraitKey, sizeof(out.portraitKey));
+    FillTeamInfo(pd, out);
     out.valid = true;
     return true;
 }
@@ -188,7 +256,7 @@ static LiveScorerData CaptureLastScorer() {
     LiveScorerData data{};
     std::strncpy(data.firstName,   "PLAYER",           sizeof(data.firstName)   - 1);
     std::strncpy(data.lastName,    "HIGHLIGHT",        sizeof(data.lastName)    - 1);
-    std::strncpy(data.teamName,    "HIGHLIGHT REPLAY", sizeof(data.teamName)    - 1);
+    std::strncpy(data.teamName,    "PLAYER HIGHLIGHT", sizeof(data.teamName)    - 1);
     std::strncpy(data.posNum,      "POS | #0",         sizeof(data.posNum)      - 1);
     std::strncpy(data.portraitKey, "default",          sizeof(data.portraitKey) - 1);
     std::strncpy(data.logoKey,     "default",          sizeof(data.logoKey)     - 1);
@@ -201,23 +269,11 @@ static LiveScorerData CaptureLastScorer() {
         return data;
     }
 
-    // 1) Try scorer directly as PLAYERDATA*
     if (ReadPlayerDataSnapshot(scorer, data)) {
-        std::snprintf(g_dbgScorer, sizeof(g_dbgScorer), "DIRECT %s %s %d/%d/%d",
-                      data.firstName, data.lastName, data.pts, data.reb, data.ast);
+        std::snprintf(g_dbgScorer, sizeof(g_dbgScorer), "%s %s | %s (%s) %d/%d/%d",
+                      data.firstName, data.lastName, data.teamName, data.logoKey,
+                      data.pts, data.reb, data.ast);
         return data;
-    }
-
-    // 2) If EVT_GetLastScorer returns AI_NBA_ACTOR*/AI_PLAYER*, check common pointer fields safely
-    const uintptr_t base = reinterpret_cast<uintptr_t>(scorer);
-    const size_t offsets[] = { 0x0, 0x8, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x40, 0x48, 0x50 };
-    for (size_t off : offsets) {
-        const void* cand = *reinterpret_cast<const void* const*>(base + off);
-        if (ReadPlayerDataSnapshot(cand, data)) {
-            std::snprintf(g_dbgScorer, sizeof(g_dbgScorer), "OFF+0x%zx %s %s %d/%d/%d",
-                          off, data.firstName, data.lastName, data.pts, data.reb, data.ast);
-            return data;
-        }
     }
 
     std::snprintf(g_dbgScorer, sizeof(g_dbgScorer), "RAW=%p (no match)", scorer);
@@ -275,14 +331,11 @@ static void hooked_WipeDraw(void* wipe) {
     const double gap = t - g_lastWipeCallSec;
     g_lastWipeCallSec = t;
 
-    // Trigger ONLY on the leading edge of a wipe burst (gap > 0.60s)
     if (gap > 0.60) {
         const double sinceIntro = t - g_lastIntroStartSec;
         if (sinceIntro > 1.8 && sinceIntro < 12.0) {
-            // Second wipe within the replay window -> OUTRO Team Crest (keeps same player/team)
             g_pendingMode = WIPE_MODE_OUTRO_CREST;
         } else {
-            // Fresh highlight replay -> INTRO Team Crest -> Player Info card
             g_pendingMode = WIPE_MODE_INTRO_AND_CARD;
             g_lastIntroStartSec = t;
             g_pendingData = CaptureLastScorer();
@@ -291,30 +344,29 @@ static void hooked_WipeDraw(void* wipe) {
     }
     pthread_mutex_unlock(&g_wipeMutex);
 
-    // Completely suppress the default 2K / team logo wipe underneath
     if (!kHideDefaultWipe && g_origWipeDraw) {
         g_origWipeDraw(wipe);
     }
 }
 
-static void DrawDebugBar(double now) {
+static void DrawDebugBar() {
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     ImFont* font   = ImGui::GetFont();
     const float sh = ImGui::GetIO().DisplaySize.y;
     const float scale = std::clamp(sh / 720.0f, 0.70f, 2.0f);
 
-    char buf[256];
+    char buf[288];
     std::snprintf(buf, sizeof(buf),
-        "PWipe | EGL:%s Wipe:%s Sc:%s St:%s | Calls:%d | %s",
+        "PWipe | EGL:%s Wipe:%s Sc:%s Tm:%s | Calls:%d | %s",
         g_hookedEgl ? "OK" : "NO",
         g_hookedWipe ? "OK" : "NO",
         g_foundScorer ? "OK" : "NO",
-        g_foundStats ? "OK" : "NO",
+        g_foundTeam ? "OK" : "NO",
         static_cast<int>(g_wipeCalls),
         g_dbgScorer
     );
 
-    const float fs = 15.0f * scale;
+    const float fs = 14.0f * scale;
     ImVec2 sz = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, buf);
     const float x = 14.0f * scale;
     const float y = sh - sz.y - 14.0f * scale;
@@ -346,7 +398,6 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     g_pendingTrigger = false;
     pthread_mutex_unlock(&g_wipeMutex);
 
-    // Fast path when debug mode is off: skip ImGui completely when idle (0% FPS overhead)
     if (!kDebugMode && !doTrigger && !g_wipe.active) {
         EGLBoolean ok = CallNextSwap(dpy, surface);
         t_inSwap = false;
@@ -364,10 +415,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ImGui_ImplOpenGL3_NewFrame();
         ImGui::NewFrame();
 
-        const double now = ImGui::GetTime();
-
         if (doTrigger) {
-            g_lastWipeAt = now;
+            g_lastWipeAt = ImGui::GetTime();
             const double dur = (mode == WIPE_MODE_OUTRO_CREST) ? 0.95 : 2.20;
             Wipe_Trigger(
                 static_cast<WipeMode>(mode),
@@ -386,7 +435,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
 
         Wipe_Draw();
-        if (kDebugMode) DrawDebugBar(now);
+        if (kDebugMode) DrawDebugBar();
 
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -421,9 +470,11 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_getAst         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z36BoxScoreMenu_InGame_GetPlayerAssistsPK10PLAYERDATA"));
             g_getJersey      = reinterpret_cast<GetJerseyNum_t>(dlsym(h, "_Z26PlayerData_GetJerseyNumberPK10PLAYERDATA"));
             g_getTeamByIndex = reinterpret_cast<GetTeamByIndex_t>(dlsym(h, "_Z27GameMode_GetTeamDataByIndexi"));
+            g_getTeamColor   = reinterpret_cast<GetTeamColor_t>(dlsym(h, "_Z24TeamData_GetPrimaryColorPK8TEAMDATA"));
             g_foundScorer    = (g_getLastScorer != nullptr);
             g_foundStats     = (g_getPts && g_getReb && g_getAst);
-            LOGI("resolved scorer=%d stats=%d jersey=%d", g_foundScorer ? 1 : 0, g_foundStats ? 1 : 0, g_getJersey ? 1 : 0);
+            g_foundTeam      = (g_getTeamByIndex && g_getTeamColor);
+            LOGI("resolved scorer=%d stats=%d team=%d", g_foundScorer ? 1 : 0, g_foundStats ? 1 : 0, g_foundTeam ? 1 : 0);
         }
     }
 

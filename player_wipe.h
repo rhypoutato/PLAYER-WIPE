@@ -399,6 +399,26 @@ inline void Wipe_Draw() {
                                     IM_COL32(255, 255, 255, 255), cardA, valBuf);
     }
 
+    // Right-side fallback: giant stylized jersey number when no portrait PNG exists
+    // (automatically covered/replaced as soon as /sdcard/PatatasPortraits/<first>_<last>.png is present)
+    if (portrait.id == 0) {
+        // Extract jersey digits from posNum (e.g. "PG | #5" -> "5")
+        const char* hash = std::strchr(g_wipe.posNum, '#');
+        const char* numStr = (hash && hash[1] != '\0') ? (hash + 1) : "0";
+        const float bigSz = sh * 0.62f;
+        ImVec2 nSz = font->CalcTextSizeA(bigSz, FLT_MAX, 0.0f, numStr);
+        const float slideR = (1.0f - slideIn) * 80.0f * scale;
+        const float nx = sw * 0.72f - nSz.x * 0.5f + slideR;
+        const float ny = sh * 0.50f - nSz.y * 0.52f;
+
+        // Subtle shifted echo behind jersey number
+        dl->AddText(font, bigSz, ImVec2(nx - 16.0f * scale, ny + 8.0f * scale),
+                    wipe_detail::WithAlpha(g_wipe.accentColor, cardA * 0.14f), numStr);
+        // Main crisp oversized jersey number
+        dl->AddText(font, bigSz, ImVec2(nx, ny),
+                    wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), cardA * 0.22f), numStr);
+    }
+
     // Right-side player portrait cutout + 1 shifted ghost echo quad (zero shader cost)
     if (portrait.id != 0) {
         const float pH = sh * 0.90f;
