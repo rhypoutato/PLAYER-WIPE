@@ -27,7 +27,8 @@ inline ImFont* g_wipeDigitFont  = nullptr; // 0-9 only, 192px, for the giant jer
 
 enum WipeMode {
     WIPE_MODE_INTRO_AND_CARD = 0, // Team Crest -> Bold Kinetic Split card -> clear for Replay
-    WIPE_MODE_OUTRO_CREST    = 1  // Team Crest outro (covers ending replay wipe cleanly)
+    WIPE_MODE_OUTRO_CREST    = 1, // Team Crest outro (covers ending replay wipe cleanly)
+    WIPE_MODE_CARD_ONLY      = 2  // Player card over live play (highlight shot with no replay)
 };
 
 struct WipeState {
@@ -651,7 +652,8 @@ inline void Wipe_Draw() {
     }
 
     // ---- INTRO PHASE 1: TEAM CREST (0.00..0.30) ----
-    if (t < 0.20f) {
+    const float crestEnd = (g_wipe.mode == WIPE_MODE_CARD_ONLY) ? 0.0f : 0.20f;
+    if (t < crestEnd) {
         float p = t / 0.20f;
         wipe_detail::DrawTeamCrestScene(dl, font, logo, sw, sh, scale, slope,
                                         g_wipe.primaryColor, g_wipe.secondaryColor,
@@ -660,7 +662,7 @@ inline void Wipe_Draw() {
     }
 
     // ---- INTRO PHASE 2: OPTION B — BOLD KINETIC SPLIT (0.30..1.00) ----
-    float p = (t - 0.20f) / 0.80f;
+    float p = (t - crestEnd) / (1.0f - crestEnd);
     float slideIn = wipe_detail::EaseOutCubic(std::clamp(p / 0.24f, 0.0f, 1.0f));
     float cardA   = masterA * std::clamp(p / 0.10f, 0.0f, 1.0f);
     float splitX  = sw * 0.42f;
