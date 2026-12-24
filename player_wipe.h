@@ -21,6 +21,7 @@ static constexpr const char* kLogoDir        = "/sdcard/PatatasPortraits/logos/"
 static constexpr const char* kLogoDirAlt     = "/storage/emulated/0/PatatasPortraits/logos/";
 
 inline char g_lastImgStatus[96] = "Img:IDLE";
+inline ImFont* g_wipeNarrowFont = nullptr;
 
 enum WipeMode {
     WIPE_MODE_INTRO_AND_CARD = 0, // Team Crest -> Bold Kinetic Split card -> clear for Replay
@@ -175,6 +176,29 @@ inline bool Wipe_IsActive(double now) {
     return true;
 }
 
+inline CachedTexture Wipe_LoadTeamLogo(const char* logoKey, const char* teamName) {
+    // 1. Try exact short code / logoKey (e.g. "gs.png")
+    CachedTexture tex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, logoKey, "logo");
+    if (tex.id != 0) return tex;
+
+    // 2. Try last word of teamName lowercased (e.g. "WARRIORS" -> "warriors.png", "PHILADELPHIA 76ERS" -> "76ers.png")
+    if (teamName && teamName[0] != '\0') {
+        const char* lastWord = teamName;
+        for (const char* p = teamName; *p; ++p) {
+            if (*p == ' ' && p[1] != '\0' && p[1] != ' ') {
+                lastWord = p + 1;
+            }
+        }
+        tex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, lastWord, "logo");
+        if (tex.id != 0) return tex;
+
+        // 3. Try full teamName stripped (e.g. "goldenstatewarriors.png")
+        tex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, teamName, "logo");
+        if (tex.id != 0) return tex;
+    }
+    return {};
+}
+
 namespace wipe_detail {
 
 inline ImU32 WithAlpha(ImU32 rgb, float alpha) {
@@ -217,6 +241,84 @@ inline void DrawTextShadow(ImDrawList* dl, ImFont* font, float size, ImVec2 pos,
     dl->AddText(font, size, ImVec2(pos.x + 2.5f, pos.y + 2.5f), WithAlpha(IM_COL32(0, 0, 0, 255), alpha * 0.65f), text);
     dl->AddText(font, size, pos, WithAlpha(col, alpha), text);
 }
+
+// True geometric italic shear on any ImGui font (zero shader cost, razor-sharp)
+inline void DrawTextItalic(
+    ImDrawList* dl, ImFont* font, float size, ImVec2 pos,
+    ImU32 col, float alpha, const char* text, float shear = 0.22f, bool shadow = true
+) {
+    if (!text || text[0] == '\0') return;
+    ImVec2 sz = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+    const float baseY = pos.y + sz.y * 0.85f;
+    auto drawSheared = [&](ImVec2 p, ImU32 c) {
+        int vtxStart = dl->VtxBuffer.Size;
+        dl->AddText(font, size, p, c, text);
+        int vtxEnd = dl->VtxBuffer.Size;
+        for (int i = vtxStart; i < vtxEnd; ++i) {
+            ImDrawVert& v = dl->VtxBuffer[i];
+            v.pos.x += (baseY - v.pos.y) * shear;
+        }
+    };
+    if (shadow) {
+        drawSheared(ImVec2(pos.x + 3.0f, pos.y + 3.0f), WithAlpha(IM_COL32(0, 0, 0, 255), alpha * 0.62f));
+    }
+    drawSheared(pos, WithAlpha(col, alpha));
+}
+
+// Top-left NBA 2K27 lockup: uses /sdcard/PatatasPortraits/logos/nba2k27.png if present, else crisp code fallback
+inline void DrawNba2k27Lockup(
+    ImDrawList* dl, ImFont* font, const CachedTexture& badgePng,
+    float x, float y, float scale, float alpha
+) {
+    if (badgePng.id != 0) {
+        const float h = 76.0f * scale;
+        const float w = h * (static_cast<float>(badgePng.w) / static_cast<float>(badgePng.h));
+        dl->AddImage(
+            (ImTextureID)(uintptr_t)(badgePng.id),
+            ImVec2(x, y), ImVec2(x + w, y + h),
+            ImVec2(0, 0), ImVec2(1, 1),
+            WithAlpha(IM_COL32(255, 255, 255, 255), alpha)
+        );
+        return;
+    }
+
+    // Crisp vertical NBA pill badge (blue left / red right / white border)
+    const float pillW = 38.0f * scale;
+    const float pillH = 78.0f * scale;
+    const float rnd = 7.0f * scale;
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + pillW * 0.52f, y + pillH),
+                      WithAlpha(IM_COL32(23, 64, 139, 255), alpha), rnd, ImDrawFlags_RoundCornersLeft);
+    dl->AddRectFilled(ImVec2(x + pillW * 0.48f, y), ImVec2(x + pillW, y + pillH),
+                      WithAlpha(IM_COL32(201, 8, 42, 255), alpha), rnd, ImDrawFlags_RoundCornersRight);
+    // Clean stylized white silhouette + "NBA" label inside pill
+    dl->AddCircleFilled(ImVec2(x + pillW * 0.50f, y + pillH * 0.22f), 5.5f * scale,
+                        WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+    ImVec2 bodyPts[4] = {
+        ImVec2(x + pillW * 0.34f, y + pillH * 0.30f),
+        ImVec2(x + pillW * 0.68f, y + pillH * 0.30f),
+        ImVec2(x + pillW * 0.60f, y + pillH * 0.66f),
+        ImVec2(x + pillW * 0.38f, y + pillH * 0.66f)
+    };
+    dl->AddConvexPolyFilled(bodyPts, 4, WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+    dl->AddCircleFilled(ImVec2(x + pillW * 0.72f, y + pillH * 0.46f), 4.2f * scale,
+                        WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+    const float nbaSz = 11.5f * scale;
+    ImVec2 nSz = font->CalcTextSizeA(nbaSz, FLT_MAX, 0.0f, "NBA");
+    dl->AddText(font, nbaSz, ImVec2(x + (pillW - nSz.x) * 0.5f, y + pillH - nSz.y - 5.0f * scale),
+                WithAlpha(IM_COL32(255, 255, 255, 255), alpha), "NBA");
+    dl->AddRect(ImVec2(x, y), ImVec2(x + pillW, y + pillH),
+                WithAlpha(IM_COL32(255, 255, 255, 255), alpha), rnd, 0, 2.5f * scale);
+
+    // Massive bold italic "2K" (red) + "27" (white)
+    const float numSz = 88.0f * scale;
+    const float tx = x + pillW + 14.0f * scale;
+    const float ty = y - 6.0f * scale;
+    ImFont* numFont = g_wipeNarrowFont ? g_wipeNarrowFont : font;
+    DrawTextItalic(dl, numFont, numSz, ImVec2(tx, ty), IM_COL32(232, 25, 44, 255), alpha, "2K", 0.25f, true);
+    ImVec2 kSz = numFont->CalcTextSizeA(numSz, FLT_MAX, 0.0f, "2K");
+    DrawTextItalic(dl, numFont, numSz, ImVec2(tx + kSz.x + 2.0f * scale, ty), IM_COL32(255, 255, 255, 255), alpha, "27", 0.25f, true);
+}
+
 
 inline void DrawLogo(ImDrawList* dl, const CachedTexture& logo, float cx, float cy, float size, float alpha) {
     if (logo.id == 0) return;
@@ -385,7 +487,7 @@ inline void DrawTeamCrestScene(
     // Center logo framing ring + diamond chevron ticks (pure 2D primitives)
     const float cx = sw * 0.5f;
     const float cy = sh * 0.44f;
-    const float crestSz = sh * (0.37f + 0.04f * pop);
+    const float crestSz = sh * (0.43f + 0.04f * pop);
     const float ringR = crestSz * 0.59f;
 
     // Subtle dark backing circle behind crest so logo always reads clean
@@ -423,10 +525,10 @@ inline void DrawTeamCrestScene(
 
     // Slanted title bar bordered with offset secondary accent bars (matches 2B)
     const char* tName = (teamName && teamName[0]) ? teamName : "TEAM NAME";
-    const float nameSize = 36.0f * scale;
+    const float nameSize = 52.0f * scale;
     ImVec2 tSz = font->CalcTextSizeA(nameSize, FLT_MAX, 0.0f, tName);
-    const float barW = std::max(tSz.x + 96.0f * scale, 420.0f * scale) * pop;
-    const float barH = 56.0f * scale;
+    const float barW = std::max(tSz.x + 120.0f * scale, 480.0f * scale) * pop;
+    const float barH = 74.0f * scale;
     const float barSlant = 34.0f * scale;
     const float barX = (sw - barW) * 0.5f - barSlant * 0.5f;
     const float barY = sh * 0.755f;
@@ -484,15 +586,16 @@ inline void DrawSlantedStatBox(
 
     char numBuf[16];
     std::snprintf(numBuf, sizeof(numBuf), "%d", val);
-    const float numSz = 46.0f * scale;
-    const float lblSz = 17.0f * scale;
-    ImVec2 nSz = font->CalcTextSizeA(numSz, FLT_MAX, 0.0f, numBuf);
+    ImFont* numFont = g_wipeNarrowFont ? g_wipeNarrowFont : font;
+    const float numSz = 66.0f * scale;
+    const float lblSz = 20.0f * scale;
+    ImVec2 nSz = numFont->CalcTextSizeA(numSz, FLT_MAX, 0.0f, numBuf);
     ImVec2 lSz = font->CalcTextSizeA(lblSz, FLT_MAX, 0.0f, label);
 
     const float cx = x + (w + slant) * 0.5f;
-    DrawTextShadow(dl, font, numSz, ImVec2(cx - nSz.x * 0.5f, y + 12.0f * scale), secondary, alpha, numBuf);
-    DrawTextShadow(dl, font, lblSz, ImVec2(cx - lSz.x * 0.5f - slant * 0.25f, y + h - lSz.y - 11.0f * scale),
-                   IM_COL32(235, 240, 245, 255), alpha, label);
+    DrawTextShadow(dl, numFont, numSz, ImVec2(cx - nSz.x * 0.5f + slant * 0.08f, y + 10.0f * scale), secondary, alpha, numBuf);
+    DrawTextShadow(dl, font, lblSz, ImVec2(cx - lSz.x * 0.5f - slant * 0.22f, y + h - lSz.y - 12.0f * scale),
+                   IM_COL32(240, 244, 248, 255), alpha, label);
 }
 
 } // namespace wipe_detail
@@ -518,7 +621,7 @@ inline void Wipe_Draw() {
     else if (t > 0.88f) masterA = 1.0f - wipe_detail::EaseInCubic((t - 0.88f) / 0.12f);
     masterA = std::clamp(masterA, 0.0f, 1.0f);
 
-    const CachedTexture logo     = Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_wipe.logoKey, "logo");
+    const CachedTexture logo     = Wipe_LoadTeamLogo(g_wipe.logoKey, g_wipe.teamName);
     const CachedTexture portrait = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, g_wipe.portraitKey, "port");
 
     // ---- OUTRO MODE: TEAM CREST (extended duration covers ending replay wipe) ----
@@ -552,7 +655,10 @@ inline void Wipe_Draw() {
     );
     // Right vibrant team primary half
     const ImU32 pDark = wipe_detail::Darken(g_wipe.primaryColor, 0.78f, masterA);
-    const ImU32 pFull = wipe_detail::WithAlpha(g_wipe.primaryColor, masterA);
+    const ImU32 cardPri = wipe_detail::IsNearMonochrome(g_wipe.primaryColor)
+        ? IM_COL32(62, 70, 82, 255)
+        : g_wipe.primaryColor;
+    const ImU32 pFull = wipe_detail::WithAlpha(cardPri, masterA);
     dl->AddQuadFilled(
         ImVec2(splitX, 0), ImVec2(sw, 0),
         ImVec2(sw, sh), ImVec2(splitX + slope, sh),
@@ -582,57 +688,48 @@ inline void Wipe_Draw() {
     // ---- LEFT SIDE CONTENT ----
     const float leftX = 76.0f * scale - (1.0f - slideIn) * 60.0f * scale;
 
-    // Top badge: [ logo | HIGHLIGHTS ]
-    const float badgeY = 82.0f * scale;
-    const float badgeH = 44.0f * scale;
-    float bx = leftX;
-    if (logo.id != 0) {
-        dl->AddRectFilled(ImVec2(bx, badgeY), ImVec2(bx + badgeH, badgeY + badgeH),
-                          wipe_detail::WithAlpha(IM_COL32(34, 38, 44, 255), cardA));
-        dl->AddRect(ImVec2(bx, badgeY), ImVec2(bx + badgeH, badgeY + badgeH),
-                    wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), cardA * 0.35f), 0.0f, 0, 1.5f * scale);
-        wipe_detail::DrawLogo(dl, logo, bx + badgeH * 0.5f, badgeY + badgeH * 0.5f, badgeH * 0.78f, cardA);
-        bx += badgeH;
-    }
-    const char* badgeTxt = "HIGHLIGHTS";
-    const float bTxtSz = 22.0f * scale;
-    ImVec2 bSz = font->CalcTextSizeA(bTxtSz, FLT_MAX, 0.0f, badgeTxt);
-    const float bW = bSz.x + 28.0f * scale;
-    dl->AddRectFilled(ImVec2(bx, badgeY), ImVec2(bx + bW, badgeY + badgeH),
-                      wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), cardA));
-    dl->AddText(font, bTxtSz, ImVec2(bx + 14.0f * scale, badgeY + (badgeH - bSz.y) * 0.5f),
-                wipe_detail::WithAlpha(IM_COL32(18, 22, 28, 255), cardA), badgeTxt);
+    // Top-left NBA 2K27 lockup (loads /sdcard/PatatasPortraits/logos/nba2k27.png if present, else crisp fallback)
+    const CachedTexture nbaBadge = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba2k27", "logo");
+    wipe_detail::DrawNba2k27Lockup(dl, font, nbaBadge, leftX, 74.0f * scale, scale, cardA);
 
-    // Team name in secondary accent
-    wipe_detail::DrawTextShadow(dl, font, 28.0f * scale, ImVec2(leftX, 166.0f * scale),
+    // Small team logo + tracked team name in secondary color
+    const float teamY = 178.0f * scale;
+    float teamTxtX = leftX;
+    if (logo.id != 0) {
+        const float ls = 50.0f * scale;
+        wipe_detail::DrawLogo(dl, logo, leftX + ls * 0.5f, teamY + ls * 0.42f, ls, cardA);
+        teamTxtX += ls + 14.0f * scale;
+    }
+    wipe_detail::DrawTextShadow(dl, font, 30.0f * scale, ImVec2(teamTxtX, teamY + 6.0f * scale),
                                 g_wipe.secondaryColor, cardA, g_wipe.teamName);
 
-    // Stacked huge player name
-    wipe_detail::DrawTextShadow(dl, font, 68.0f * scale, ImVec2(leftX, 206.0f * scale),
-                                IM_COL32(255, 255, 255, 255), cardA, g_wipe.firstName);
-    wipe_detail::DrawTextShadow(dl, font, 82.0f * scale, ImVec2(leftX, 276.0f * scale),
-                                IM_COL32(255, 255, 255, 255), cardA, g_wipe.lastName);
+    // Style B: Aggressive italic stacked player name (white FIRST / secondary LAST)
+    wipe_detail::DrawTextItalic(dl, font, 76.0f * scale, ImVec2(leftX, 232.0f * scale),
+                                IM_COL32(255, 255, 255, 255), cardA, g_wipe.firstName, 0.22f, true);
+    wipe_detail::DrawTextItalic(dl, font, 102.0f * scale, ImVec2(leftX - 2.0f * scale, 306.0f * scale),
+                                g_wipe.secondaryColor, cardA, g_wipe.lastName, 0.22f, true);
 
-    // Dark pill tag for POS | #NUM
+    // Clean rounded dark pill for POS | #NUM
     if (g_wipe.posNum[0] != '\0') {
-        const float pTagY = 382.0f * scale;
-        const float pTagSz = 23.0f * scale;
+        const float pTagY = 418.0f * scale;
+        const float pTagSz = 24.0f * scale;
         ImVec2 ptSz = font->CalcTextSizeA(pTagSz, FLT_MAX, 0.0f, g_wipe.posNum);
         dl->AddRectFilled(
             ImVec2(leftX, pTagY),
-            ImVec2(leftX + ptSz.x + 28.0f * scale, pTagY + 38.0f * scale),
-            wipe_detail::WithAlpha(IM_COL32(38, 42, 48, 255), cardA)
+            ImVec2(leftX + ptSz.x + 30.0f * scale, pTagY + 40.0f * scale),
+            wipe_detail::WithAlpha(IM_COL32(36, 40, 48, 255), cardA),
+            6.0f * scale
         );
-        dl->AddText(font, pTagSz, ImVec2(leftX + 14.0f * scale, pTagY + (38.0f * scale - ptSz.y) * 0.5f),
+        dl->AddText(font, pTagSz, ImVec2(leftX + 15.0f * scale, pTagY + (40.0f * scale - ptSz.y) * 0.5f),
                     wipe_detail::WithAlpha(IM_COL32(245, 248, 250, 255), cardA), g_wipe.posNum);
     }
 
-    // Three separate slanted secondary-bordered stat boxes
-    const float boxY = 468.0f * scale;
-    const float boxW = 132.0f * scale;
-    const float boxH = 104.0f * scale;
-    const float boxGap = 20.0f * scale;
-    const float boxSlant = 16.0f * scale;
+    // Three separate slanted secondary-bordered stat boxes with condensed bold numerals
+    const float boxY = 486.0f * scale;
+    const float boxW = 136.0f * scale;
+    const float boxH = 112.0f * scale;
+    const float boxGap = 18.0f * scale;
+    const float boxSlant = 18.0f * scale;
     wipe_detail::DrawSlantedStatBox(dl, font, leftX,                        boxY, boxW, boxH, boxSlant, g_wipe.secondaryColor, cardA, g_wipe.pts, "PTS", scale);
     wipe_detail::DrawSlantedStatBox(dl, font, leftX + (boxW + boxGap),      boxY, boxW, boxH, boxSlant, g_wipe.secondaryColor, cardA, g_wipe.reb, "REB", scale);
     wipe_detail::DrawSlantedStatBox(dl, font, leftX + (boxW + boxGap) * 2,  boxY, boxW, boxH, boxSlant, g_wipe.secondaryColor, cardA, g_wipe.ast, "AST", scale);
@@ -645,11 +742,11 @@ inline void Wipe_Draw() {
     {
         const char* hash = std::strchr(g_wipe.posNum, '#');
         const char* numStr = (hash && hash[1] != '\0') ? (hash + 1) : "0";
-        const float bigSz = sh * 0.66f;
+        const float bigSz = sh * 0.72f;
         ImVec2 nSz = font->CalcTextSizeA(bigSz, FLT_MAX, 0.0f, numStr);
         const float nx = rightCenterX - nSz.x * 0.5f;
-        const float ny = sh * 0.44f - nSz.y * 0.50f;
-        const float numAlpha = (portrait.id == 0) ? 0.30f : 0.16f;
+        const float ny = sh * 0.34f - nSz.y * 0.50f;
+        const float numAlpha = (portrait.id == 0) ? 0.38f : 0.26f;
         dl->AddText(font, bigSz, ImVec2(nx, ny),
                     wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), cardA * numAlpha), numStr);
     }

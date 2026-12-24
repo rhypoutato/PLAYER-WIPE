@@ -17,6 +17,7 @@
 #include "imgui.h"
 #include "backends/imgui_impl_opengl3.h"
 #include "hud_font_data.h"
+#include "narrow_font_data.h"
 #include "player_wipe.h"
 
 #define LOG_TAG "libpwipe"
@@ -399,17 +400,25 @@ static void InitImGui(int width, int height) {
 
     ImFontConfig fontCfg;
     fontCfg.FontDataOwnedByAtlas = false;
-    fontCfg.OversampleH = 2;
-    fontCfg.OversampleV = 2;
+    fontCfg.OversampleH = 1;
+    fontCfg.OversampleV = 1;
 
     ImFont* hudFont = io.Fonts->AddFontFromMemoryTTF(
         const_cast<unsigned char*>(g_hudFontData),
         static_cast<int>(g_hudFontDataSize),
-        32.0f,
+        64.0f,
         &fontCfg
     );
     if (hudFont) io.FontDefault = hudFont;
     else io.Fonts->AddFontDefault();
+
+    ImFont* narrowFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_narrowFontData),
+        static_cast<int>(g_narrowFontDataSize),
+        64.0f,
+        &fontCfg
+    );
+    g_wipeNarrowFont = narrowFont ? narrowFont : hudFont;
 
     ImGui::StyleColorsDark();
     ImGui_ImplOpenGL3_Init("#version 300 es");
