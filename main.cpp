@@ -47,6 +47,9 @@ static WipeDraw_t g_origWipeDraw = nullptr;
 using EglSwap_t = EGLBoolean (*)(EGLDisplay, EGLSurface);
 static std::atomic<bool>      g_swap_hooked{false};
 static std::atomic<EglSwap_t> g_orig_swap{nullptr};
+static std::atomic<EglSwap_t> g_court_swap{nullptr};
+static std::atomic<uintptr_t> g_court_base{0};
+static std::atomic<uintptr_t> g_court_rx{0};
 
 // Verified live game lookup symbols from pwipe_syms.txt, pwipe_check2.txt & pwipe_team2.txt
 using GetLastScorer_t  = void* (*)();
@@ -980,18 +983,50 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     return ok;
 }
 
+static bool is_court_orig_safe(uintptr_t courtBase, void* myFn) {
+    if (!courtBase) return true;
+    void** origSlot = reinterpret_cast<void**>(courtBase + 0x4ae48);
+    if (!IsMapped(origSlot, sizeof(void*))) return false;
+    void* cOrig = __atomic_load_n(origSlot, __ATOMIC_ACQUIRE);
+    return cOrig && cOrig != myFn;
+}
+
 static bool install_swap_got_hook(void** got_slot, EglSwap_t replacement, uintptr_t page) {
     if (!got_slot || !replacement) return false;
-    if (g_swap_hooked.load(std::memory_order_acquire)) return true;
+    void* prev = __atomic_load_n(got_slot, __ATOMIC_ACQUIRE);
+    if (!prev || prev == reinterpret_cast<void*>(replacement)) {
+        g_swap_hooked.store(true, std::memory_order_release);
+        return false;
+    }
+
+    Dl_info di{};
+    const bool hasInfo = dladdr(prev, &di) && di.dli_fname;
+    const bool prevIsCourt = hasInfo && std::strstr(di.dli_fname, "libcourtstyle") != nullptr;
+    const bool prevIsShot  = hasInfo && std::strstr(di.dli_fname, "libshot") != nullptr;
+
+    if (prevIsCourt) {
+        g_court_swap.store(reinterpret_cast<EglSwap_t>(prev), std::memory_order_release);
+        // Leave libcourtstyle intact if it is already chaining safely to us or libshot
+        if (g_swap_hooked.load(std::memory_order_acquire)) return false;
+    }
+
+    // Only write if first time OR libshot.so clobbered both libpwipe and libcourtstyle
+    if (g_swap_hooked.load(std::memory_order_acquire) && !prevIsShot) {
+        return false;
+    }
+
     void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(got_slot) & ~(page - 1));
     if (mprotect(start, page, PROT_READ | PROT_WRITE) != 0) return false;
-    void* prev = __atomic_load_n(got_slot, __ATOMIC_ACQUIRE);
-    if (prev == reinterpret_cast<void*>(replacement)) {
-        g_swap_hooked.store(true, std::memory_order_release);
-        return true;
+
+    // Prefer chaining pwipe -> courtstyle -> shot when courtstyle is loaded and won't cycle back to us
+    EglSwap_t next = reinterpret_cast<EglSwap_t>(prev);
+    EglSwap_t courtFn = g_court_swap.load(std::memory_order_acquire);
+    const uintptr_t cBase = g_court_base.load(std::memory_order_acquire);
+    if (prevIsShot && courtFn && is_court_orig_safe(cBase, reinterpret_cast<void*>(replacement))) {
+        next = courtFn;
     }
-    if (!prev) return false;
-    g_orig_swap.store(reinterpret_cast<EglSwap_t>(prev), std::memory_order_release);
+
+    g_orig_swap.store(next, std::memory_order_release);
     __atomic_store_n(got_slot, reinterpret_cast<void*>(replacement), __ATOMIC_RELEASE);
     g_swap_hooked.store(true, std::memory_order_release);
     return true;
@@ -1012,6 +1047,22 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
     const ElfW(Addr) base = info->dlpi_addr;
     if (reinterpret_cast<void*>(base) == self || !info->dlpi_name ||
         std::strncmp(info->dlpi_name, "/data/", 6) != 0) return 0;
+
+    if (std::strstr(info->dlpi_name, "libcourtstyle")) {
+        g_court_base.store(static_cast<uintptr_t>(base), std::memory_order_release);
+        if (!g_court_swap.load(std::memory_order_acquire)) {
+            for (int i = 0; i < info->dlpi_phnum; ++i) {
+                if (info->dlpi_phdr[i].p_type == PT_LOAD && (info->dlpi_phdr[i].p_flags & PF_X)) {
+                    const uintptr_t rx = static_cast<uintptr_t>(base) + info->dlpi_phdr[i].p_vaddr;
+                    g_court_rx.store(rx, std::memory_order_release);
+                    // Verified live in Pwipe Courtstyle Patch.md: court_rx + 0x170c
+                    g_court_swap.store(reinterpret_cast<EglSwap_t>(rx + 0x170c), std::memory_order_release);
+                    break;
+                }
+            }
+        }
+        return 0;
+    }
 
     if (!g_foundScorer && std::strstr(info->dlpi_name, "libnba2k20")) {
         void* h = dlopen(info->dlpi_name, RTLD_NOLOAD);
@@ -1072,11 +1123,9 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         void** slot = reinterpret_cast<void**>(base + plt[i].r_offset);
 
         if (std::strcmp(name, "eglSwapBuffers") == 0 && std::strstr(info->dlpi_name, "libnba2k20")) {
-            // One-shot chain hook: save current slot (e.g. libcourtstyle.so / libshot.so) and never clobber it
-            if (!g_swap_hooked.load(std::memory_order_acquire) &&
-                install_swap_got_hook(slot, &hooked_eglSwapBuffers, page)) {
+            if (install_swap_got_hook(slot, &hooked_eglSwapBuffers, page)) {
                 g_hookedEgl = true;
-                LOGI("hooked eglSwapBuffers (one-shot chain) in %s", info->dlpi_name);
+                LOGI("hooked eglSwapBuffers (3-way chain) in %s", info->dlpi_name);
             }
         } else if (std::strcmp(name, kWipeDrawSym) == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_WipeDraw),
@@ -1120,13 +1169,9 @@ static void* HookThread(void*) {
     Dl_info me{};
     if (!dladdr(reinterpret_cast<void*>(&HookThread), &me)) return nullptr;
     sleep(2);
-    // Poll until libnba2k20 & eglSwapBuffers/Wipe_Draw/events are hooked once, then exit cleanly
-    for (int i = 0; i < 60; ++i) {
+    // Outlast libshot.so re-patching (~2 min) while preserving libcourtstyle.so in the chain
+    for (int i = 0; i < 180; ++i) {
         dl_iterate_phdr(PatchLibrary, me.dli_fbase);
-        if (g_swap_hooked.load(std::memory_order_acquire) && g_hookedWipe && g_foundScorer &&
-            g_origQuarterStart && g_origQuarterEnded && g_origHalfTimeStart) {
-            break;
-        }
         sleep(1);
     }
     return nullptr;
