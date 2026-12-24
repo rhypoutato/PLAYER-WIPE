@@ -1044,19 +1044,24 @@ static bool install_swap_got_hook(void** got_slot, EglSwap_t replacement, uintpt
         if (g_swap_hooked.load(std::memory_order_acquire)) return false;
     }
 
-    // Only write if first time OR libshot.so clobbered both libpwipe and libcourtstyle
+    // Re-evaluate chaining whenever libshot.so clobbered the GOT OR libcourtstyle.so appeared after our first hook
+    EglSwap_t courtFn = g_court_swap.load(std::memory_order_acquire);
+    const uintptr_t cBase = g_court_base.load(std::memory_order_acquire);
+    const bool courtReady = (courtFn != nullptr) && is_court_orig_safe(cBase, reinterpret_cast<void*>(replacement));
     if (g_swap_hooked.load(std::memory_order_acquire) && !prevIsShot) {
+        // Already hooked: still splice libcourtstyle into g_orig_swap if it just became safe
+        if (courtReady && g_orig_swap.load(std::memory_order_acquire) != courtFn) {
+            g_orig_swap.store(courtFn, std::memory_order_release);
+        }
         return false;
     }
 
     void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(got_slot) & ~(page - 1));
     if (mprotect(start, page, PROT_READ | PROT_WRITE) != 0) return false;
 
-    // Prefer chaining pwipe -> courtstyle -> shot when courtstyle is loaded and won't cycle back to us
+    // Prefer chaining pwipe -> courtstyle -> shot/egl whenever courtstyle is loaded and won't cycle back to us
     EglSwap_t next = reinterpret_cast<EglSwap_t>(prev);
-    EglSwap_t courtFn = g_court_swap.load(std::memory_order_acquire);
-    const uintptr_t cBase = g_court_base.load(std::memory_order_acquire);
-    if (prevIsShot && courtFn && is_court_orig_safe(cBase, reinterpret_cast<void*>(replacement))) {
+    if (courtReady) {
         next = courtFn;
     }
 

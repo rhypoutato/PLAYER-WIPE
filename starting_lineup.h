@@ -3,9 +3,9 @@
 // Include after player_wipe.h.
 #include "player_wipe.h"
 
-static constexpr double kLineupTeamSec = 3.8;   // late (tip-off) trigger
-static constexpr double kLineupAwaySec = 4.8;   // early trigger: away team duration
-static constexpr double kLineupMaxSec  = 10.2;  // covers the 5th player reveal of the default lineup
+static constexpr double kLineupTeamSec = 2.6;   // late (tip-off) trigger
+static constexpr double kLineupAwaySec = 2.6;   // away team duration (fits cleanly after 2.2s Titlecard)
+static constexpr double kLineupMaxSec  = 5.2;   // total: 2.6s away + 2.6s home = 7.4s with Titlecard
 
 struct LineupPlayer {
     char firstName[32];
@@ -160,7 +160,9 @@ inline void Card(const Canvas& c, const Canvas& big, const LineupTeam& team,
     const ImVec2 pLo = c.P(mid - pillW * 0.5f, y + 6.0f);
     const ImVec2 pHi = c.P(mid + pillW * 0.5f, y + 6.0f + pillH);
     c.dl->AddRectFilled(pLo, pHi, c.C(kWhite), 13.0f * c.s);
-    c.Text(kSlot[slot], mid, y + 7.5f, 22.0f, 0.5f, kInkDark, 0.5f, pillW - 10.0f, true);
+    Canvas hudPill = c;
+    if (ImGui::GetIO().FontDefault) hudPill.font = ImGui::GetIO().FontDefault;
+    hudPill.Text(kSlot[slot], mid, y + 8.5f, 20.0f, 0.6f, kInkDark, 0.5f, pillW - 10.0f, true);
 
     // Subtle divider between portrait and footer name block
     c.dl->AddLine(c.P(px, py + ph + 1.0f), c.P(px + pw, py + ph + 1.0f), c.C(kWhite, 0.20f), 1.0f);
@@ -176,7 +178,7 @@ inline void Card(const Canvas& c, const Canvas& big, const LineupTeam& team,
         const ImVec2 lo = c.P(mid - nW * 0.5f, nY);
         const ImVec2 hi = c.P(mid + nW * 0.5f, nY + nH);
         c.dl->AddRectFilled(lo, hi, c.C(accent), 17.0f * c.s);
-        c.Text(hash, mid, nY + 3.0f, 28.0f, 0.5f, accentText, 0.5f, nW - 12.0f, true);
+        hudPill.Text(hash, mid, nY + 5.0f, 24.0f, 0.4f, accentText, 0.5f, nW - 12.0f, true);
     }
 
     // Crisp outer card border

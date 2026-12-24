@@ -207,14 +207,27 @@ inline void PickTeamColors(const ReportTeamStats& away, const ReportTeamStats& h
 
 } // namespace report_detail
 
+inline ImU32 LiftTextColor(ImU32 col) {
+    const float r = static_cast<float>((col >> IM_COL32_R_SHIFT) & 0xFF);
+    const float g = static_cast<float>((col >> IM_COL32_G_SHIFT) & 0xFF);
+    const float b = static_cast<float>((col >> IM_COL32_B_SHIFT) & 0xFF);
+    const float lum = 0.299f * r + 0.587f * g + 0.114f * b;
+    if (lum >= 98.0f) return col;
+    const float mix = std::clamp((115.0f - lum) / 115.0f, 0.25f, 0.62f);
+    const int nr = std::clamp(static_cast<int>(r + (255.0f - r) * mix), 0, 255);
+    const int ng = std::clamp(static_cast<int>(g + (255.0f - g) * mix * 0.65f), 0, 255);
+    const int nb = std::clamp(static_cast<int>(b + (255.0f - b) * mix * 0.65f), 0, 255);
+    return IM_COL32(nr, ng, nb, 255);
+}
+
 inline void EndQuarter_Draw() {
     if (!g_eq.active) return;
     const double elapsed = ImGui::GetTime() - g_eq.start;
     const double maxDur  = g_eq.data.isStart ? 5.2 : kEqMaxSec;
     if (elapsed < 0.0 || elapsed >= maxDur) { g_eq.active = false; return; }
 
-    const float inT   = std::min(static_cast<float>(elapsed / 0.32), 1.0f);
-    const float outT  = std::min(static_cast<float>((maxDur - elapsed) / 0.24), 1.0f);
+    const float inT   = std::min(static_cast<float>(elapsed / 0.30), 1.0f);
+    const float outT  = std::min(static_cast<float>((maxDur - elapsed) / 0.22), 1.0f);
     const float eIn   = wipe_detail::EaseOutCubic(inT);
     const float eOut  = (outT < 1.0f) ? (1.0f - wipe_detail::EaseInCubic(1.0f - outT)) : 1.0f;
     const float alpha = std::max(0.0f, std::min(eIn, eOut));
@@ -238,17 +251,23 @@ inline void EndQuarter_Draw() {
 
     lineup_detail::Canvas big = c;
     if (g_wipeNameFont) big.font = g_wipeNameFont;
+    lineup_detail::Canvas hud = c;
+    hud.font = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : c.font;
+    lineup_detail::Canvas dig = c;
+    dig.font = g_wipeDigitFont ? g_wipeDigitFont : hud.font;
 
     const QuarterReportData& d = g_eq.data;
     ImU32 awayCol = 0, homeCol = 0;
     report_detail::PickTeamColors(d.away, d.home, awayCol, homeCol);
-    const ImU32 aBase   = d.away.primary ? d.away.primary : awayCol;
-    const ImU32 hBase   = d.home.primary ? d.home.primary : homeCol;
-    const ImU32 kWhite  = IM_COL32(255, 255, 255, 255);
-    const ImU32 kInk    = IM_COL32(16, 18, 24, 255);
-    const ImU32 kMuted  = IM_COL32(182, 190, 204, 255);
+    const ImU32 aBase    = d.away.primary ? d.away.primary : awayCol;
+    const ImU32 hBase    = d.home.primary ? d.home.primary : homeCol;
+    const ImU32 awayText = LiftTextColor(awayCol);
+    const ImU32 homeText = LiftTextColor(homeCol);
+    const ImU32 kWhite   = IM_COL32(255, 255, 255, 255);
+    const ImU32 kInk     = IM_COL32(16, 18, 24, 255);
+    const ImU32 kMuted   = IM_COL32(158, 168, 184, 255);
 
-    const float barTop  = 598.0f + slide;
+    const float barTop  = 596.0f + slide;
     const float subTop  = 704.0f + slide;
     const float barBot  = 756.0f + slide;
     const float fullL   = -c.ox / c.s;
@@ -256,38 +275,28 @@ inline void EndQuarter_Draw() {
 
     // Auto solid dark/black backing strip across bottom so scoreboard pops on bright floors
     c.dl->AddRectFilled(c.P(fullL, barTop - 10.0f), c.P(fullR, barBot),
-                        c.C(IM_COL32(8, 9, 12, 238)));
+                        c.C(IM_COL32(8, 9, 12, 244)));
 
-    // Main matte bar shell (left/right indented slightly inside full-width backing)
     const float mL = 44.0f, mR = 1300.0f;
     c.dl->AddRectFilled(c.P(mL, barTop), c.P(mR, subTop), c.C(IM_COL32(18, 20, 26, 252)));
     c.dl->AddRectFilled(c.P(fullL, subTop), c.P(fullR, barBot), c.C(IM_COL32(10, 12, 16, 255)));
 
-    // Left (away) slanted angular team wing + accent stripe
-    const ImVec2 lWing[4] = {
-        c.P(mL, barTop), c.P(214.0f, barTop),
-        c.P(182.0f, subTop), c.P(mL + 36.0f, subTop)
-    };
+    // Left (away) slanted angular team wing + bolder 18px outer accent slash
+    const ImVec2 lWing[4] = { c.P(mL, barTop), c.P(214.0f, barTop),
+                              c.P(182.0f, subTop), c.P(mL + 36.0f, subTop) };
     c.dl->AddConvexPolyFilled(lWing, 4, c.C(aBase));
-    const ImVec2 lStrip[4] = {
-        c.P(mL - 12.0f, barTop), c.P(mL, barTop),
-        c.P(mL + 36.0f, subTop), c.P(mL + 22.0f, subTop)
-    };
+    const ImVec2 lStrip[4] = { c.P(mL - 18.0f, barTop), c.P(mL, barTop),
+                               c.P(mL + 36.0f, subTop), c.P(mL + 16.0f, subTop) };
     c.dl->AddConvexPolyFilled(lStrip, 4, c.C(awayCol));
 
-    // Right (home) slanted angular team wing + accent stripe
-    const ImVec2 rWing[4] = {
-        c.P(1130.0f, barTop), c.P(mR, barTop),
-        c.P(mR - 36.0f, subTop), c.P(1162.0f, subTop)
-    };
+    // Right (home) slanted angular team wing + bolder 18px outer accent slash
+    const ImVec2 rWing[4] = { c.P(1130.0f, barTop), c.P(mR, barTop),
+                              c.P(mR - 36.0f, subTop), c.P(1162.0f, subTop) };
     c.dl->AddConvexPolyFilled(rWing, 4, c.C(hBase));
-    const ImVec2 rStrip[4] = {
-        c.P(mR, barTop), c.P(mR + 12.0f, barTop),
-        c.P(mR - 22.0f, subTop), c.P(mR - 36.0f, subTop)
-    };
+    const ImVec2 rStrip[4] = { c.P(mR, barTop), c.P(mR + 18.0f, barTop),
+                               c.P(mR - 16.0f, subTop), c.P(mR - 36.0f, subTop) };
     c.dl->AddConvexPolyFilled(rStrip, 4, c.C(homeCol));
 
-    // Subtle hairline dividers
     c.dl->AddLine(c.P(mL, barTop), c.P(mR, barTop), c.C(kWhite, 0.16f), 1.0f * c.s);
     c.dl->AddLine(c.P(fullL, subTop), c.P(fullR, subTop), c.C(kWhite, 0.12f), 1.0f * c.s);
 
@@ -300,64 +309,75 @@ inline void EndQuarter_Draw() {
         wipe_detail::DrawLogo(c.dl, g_eqTex.homeLogo, c.P(1210.0f, midY).x,
                               c.P(1210.0f, midY).y, 88.0f * c.s, alpha);
 
-    // Elevated center slate block: NBA 2K27 + crisp solid white pill (FINAL / END OF 1ST / START OF 2ND)
-    const float tabW = 248.0f, tabTop = barTop - 18.0f, tabBot = subTop;
+    // Wider & taller elevated center slate block (generous breathing room)
+    const float tabW = 274.0f, tabTop = barTop - 22.0f, tabBot = subTop;
     const float tabL = 672.0f - tabW * 0.5f, tabR = 672.0f + tabW * 0.5f;
-    c.dl->AddRectFilled(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(IM_COL32(26, 30, 38, 255)), 5.0f * c.s,
+    c.dl->AddRectFilled(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(IM_COL32(25, 29, 37, 255)), 5.0f * c.s,
                         ImDrawFlags_RoundCornersTop);
-    c.dl->AddRect(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(kWhite, 0.18f), 5.0f * c.s,
+    c.dl->AddRect(c.P(tabL, tabTop), c.P(tabR, tabBot), c.C(kWhite, 0.20f), 5.0f * c.s,
                   ImDrawFlags_RoundCornersTop, 1.0f * c.s);
     c.dl->AddLine(c.P(tabL + 1.0f, tabTop + 1.0f), c.P(672.0f, tabTop + 1.0f), c.C(awayCol), 3.0f * c.s);
     c.dl->AddLine(c.P(672.0f, tabTop + 1.0f), c.P(tabR - 1.0f, tabTop + 1.0f), c.C(homeCol), 3.0f * c.s);
 
-    report_detail::DrawLogoLockup(c, big, g_eqTex.nba, 672.0f, tabTop + 34.0f, 38.0f, alpha);
+    report_detail::DrawLogoLockup(c, big, g_eqTex.nba, 672.0f, tabTop + 36.0f, 38.0f, alpha);
 
     const bool tied = (d.away.score == d.home.score);
     const char* pillTxt = report_detail::QuarterLabel(d.quarter, d.isStart, tied);
-    const float pillW = 204.0f, pillH = 38.0f, pillY = tabTop + 64.0f;
+    const float pillW = 220.0f, pillH = 38.0f, pillY = tabTop + 68.0f;
     c.dl->AddRectFilled(c.P(672.0f - pillW * 0.5f, pillY), c.P(672.0f + pillW * 0.5f, pillY + pillH),
                         c.C(kWhite), 19.0f * c.s);
-    big.Text(pillTxt, 672.0f, pillY + 4.0f, 29.0f, 0.8f, kInk, 0.5f, pillW - 18.0f, true);
+    hud.Text(pillTxt, 672.0f, pillY + 7.5f, 23.0f, 0.8f, kInk, 0.5f, pillW - 18.0f, true);
 
-    // Scores + Mascot Names
+    // Upright bold tabular scores (g_wipeDigitFont) + lifted readable mascot names (hudFont)
     char awayScoreStr[12], homeScoreStr[12], awayMascot[32], homeMascot[32];
     std::snprintf(awayScoreStr, sizeof(awayScoreStr), "%d", d.away.score);
     std::snprintf(homeScoreStr, sizeof(homeScoreStr), "%d", d.home.score);
     report_detail::MakeMascot(d.away.teamName, d.away.logoKey, awayMascot, sizeof(awayMascot));
     report_detail::MakeMascot(d.home.teamName, d.home.logoKey, homeMascot, sizeof(homeMascot));
 
-    big.Text(awayMascot, 368.0f, midY - 24.0f, 40.0f, 1.0f, awayCol, 1.0f, 180.0f, true);
-    big.Text(awayScoreStr, 520.0f, midY - 40.0f, 80.0f, 0.0f, kWhite, 1.0f, 136.0f, true);
+    hud.Text(awayMascot, 378.0f, midY - 19.0f, 34.0f, 1.0f, awayText, 1.0f, 175.0f, true);
+    dig.Text(awayScoreStr, 514.0f, midY - 38.0f, 76.0f, 0.0f, kWhite, 1.0f, 128.0f, true);
 
-    big.Text(homeScoreStr, 824.0f, midY - 40.0f, 80.0f, 0.0f, kWhite, 0.0f, 136.0f, true);
-    big.Text(homeMascot, 976.0f, midY - 24.0f, 40.0f, 1.0f, homeCol, 0.0f, 180.0f, true);
+    dig.Text(homeScoreStr, 830.0f, midY - 38.0f, 76.0f, 0.0f, kWhite, 0.0f, 128.0f, true);
+    hud.Text(homeMascot, 966.0f, midY - 19.0f, 34.0f, 1.0f, homeText, 0.0f, 175.0f, true);
 
-    // Slim bottom ticker sub-strip (leaders left/right + Q1-Q4 line score centered)
+    // Slim bottom ticker sub-strip: diagonal team slashes + leaders + split Q1-Q4 line score
     const float subMidY = (subTop + barBot) * 0.5f;
-    const float subTxtY = subMidY - 11.0f;
+    const float subTxtY = subMidY - 10.5f;
 
     if (d.away.leader.valid) {
         char buf[80];
         report_detail::FormatLeaderLine(d.away.leader, buf, sizeof(buf));
-        c.dl->AddCircleFilled(c.P(58.0f, subMidY), 4.5f * c.s, c.C(awayCol));
-        c.Text(buf, 74.0f, subTxtY, 21.0f, 0.3f, kWhite, 0.0f, 360.0f, false);
+        const ImVec2 sl[4] = { c.P(58.0f, subMidY - 7.0f), c.P(63.0f, subMidY - 7.0f),
+                               c.P(58.0f, subMidY + 7.0f), c.P(53.0f, subMidY + 7.0f) };
+        c.dl->AddConvexPolyFilled(sl, 4, c.C(awayText));
+        hud.Text(buf, 74.0f, subTxtY, 18.0f, 0.3f, kWhite, 0.0f, 360.0f, false);
     }
 
     if (d.home.leader.valid) {
         char buf[80];
         report_detail::FormatLeaderLine(d.home.leader, buf, sizeof(buf));
-        c.dl->AddCircleFilled(c.P(1286.0f, subMidY), 4.5f * c.s, c.C(homeCol));
-        c.Text(buf, 1270.0f, subTxtY, 21.0f, 0.3f, kWhite, 1.0f, 360.0f, false);
+        const ImVec2 sr[4] = { c.P(1286.0f, subMidY - 7.0f), c.P(1291.0f, subMidY - 7.0f),
+                               c.P(1286.0f, subMidY + 7.0f), c.P(1281.0f, subMidY + 7.0f) };
+        c.dl->AddConvexPolyFilled(sr, 4, c.C(homeText));
+        hud.Text(buf, 1270.0f, subTxtY, 18.0f, 0.3f, kWhite, 1.0f, 360.0f, false);
     }
 
-    char qLine[128] = {};
-    size_t pos = 0;
+    // Center Q1-Q4 line score: muted Q labels + crisp white played scores
+    float qx = 456.0f;
     for (int i = 0; i < 4; ++i) {
-        if (i > 0 && pos < sizeof(qLine)) pos += std::snprintf(qLine + pos, sizeof(qLine) - pos, "  |  ");
-        if (d.qFilled[i])
-            pos += std::snprintf(qLine + pos, sizeof(qLine) - pos, "Q%d %d-%d", i + 1, d.qAway[i], d.qHome[i]);
-        else
-            pos += std::snprintf(qLine + pos, sizeof(qLine) - pos, "Q%d -", i + 1);
+        char lbl[8], val[16];
+        std::snprintf(lbl, sizeof(lbl), "Q%d ", i + 1);
+        if (d.qFilled[i]) std::snprintf(val, sizeof(val), "%d-%d", d.qAway[i], d.qHome[i]);
+        else              std::snprintf(val, sizeof(val), "-");
+        const float lw = hud.Width(lbl, 17.0f, 0.2f);
+        const float vw = hud.Width(val, 17.0f, 0.2f);
+        hud.Text(lbl, qx, subTxtY + 0.5f, 17.0f, 0.2f, kMuted, 0.0f, 0.0f, false);
+        hud.Text(val, qx + lw, subTxtY + 0.5f, 17.0f, 0.2f, d.qFilled[i] ? kWhite : kMuted, 0.0f, 0.0f, d.qFilled[i]);
+        qx += lw + vw;
+        if (i < 3) {
+            hud.Text(" | ", qx, subTxtY + 0.5f, 17.0f, 0.1f, IM_COL32(82, 90, 106, 255), 0.0f, 0.0f, false);
+            qx += hud.Width(" | ", 17.0f, 0.1f) + 8.0f;
+        }
     }
-    c.Text(qLine, 672.0f, subTxtY, 21.0f, 0.4f, kMuted, 0.5f, 460.0f, false);
 }
