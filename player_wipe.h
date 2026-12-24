@@ -620,8 +620,16 @@ inline void DrawSlantedStatBox(
 } // namespace wipe_detail
 
 // Option B: Bold Kinetic Split (zero blur, zero FBOs, zero idle cost)
-inline void Wipe_Draw() {
+inline void Wipe_Draw(bool gameWipeActive = false) {
     const double now = ImGui::GetTime();
+    if (!g_wipe.active) return;
+
+    // Keep our overlay 100% opaque while the game's default wipe is still firing
+    // so NBA SPORTS 2K27 can never peek out before or after the replay.
+    if (gameWipeActive) {
+        const double minKeep = (now - g_wipe.start) + 0.18;
+        if (minKeep > g_wipe.duration) g_wipe.duration = minKeep;
+    }
     if (!Wipe_IsActive(now)) return;
 
     const float t  = static_cast<float>((now - g_wipe.start) / g_wipe.duration);
@@ -636,8 +644,12 @@ inline void Wipe_Draw() {
 
     // Smooth fast-in / fast-out master fade (fully opaque during hold to hide default wipe)
     float masterA = 1.0f;
-    if (t < 0.07f) masterA = wipe_detail::EaseOutCubic(t / 0.07f);
-    else if (t > 0.88f) masterA = 1.0f - wipe_detail::EaseInCubic((t - 0.88f) / 0.12f);
+    if (t < 0.06f) {
+        masterA = wipe_detail::EaseOutCubic(t / 0.06f);
+    } else if (!gameWipeActive && (g_wipe.duration - (now - g_wipe.start)) < 0.18) {
+        const float outT = static_cast<float>((now - g_wipe.start - (g_wipe.duration - 0.18)) / 0.18);
+        masterA = 1.0f - wipe_detail::EaseInCubic(outT);
+    }
     masterA = std::clamp(masterA, 0.0f, 1.0f);
 
     const CachedTexture logo     = Wipe_LoadTeamLogo(g_wipe.logoKey, g_wipe.teamName);
@@ -652,7 +664,7 @@ inline void Wipe_Draw() {
     }
 
     // ---- INTRO PHASE 1: TEAM CREST (0.00..0.30) ----
-    const float crestEnd = (g_wipe.mode == WIPE_MODE_CARD_ONLY) ? 0.0f : 0.20f;
+    const float crestEnd = 0.24f;
     if (t < crestEnd) {
         float p = t / 0.20f;
         wipe_detail::DrawTeamCrestScene(dl, font, logo, sw, sh, scale, slope,

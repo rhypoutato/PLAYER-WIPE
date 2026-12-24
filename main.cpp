@@ -59,26 +59,6 @@ using LocalizeGet_t   = const uint16_t* (*)(void* self, uint32_t crc);
 static VCLocalize_t  g_vcLocalize  = nullptr;
 static LocalizeGet_t g_localizeGet = nullptr;
 
-// Highlight shots: same game calls libshot uses
-using ShotReleased_t       = void (*)(const void* actor, float shotPct, float distCm, int timing, uint32_t crc);
-using ContestingDefender_t = const void* (*)(const void* actor, float maxDistCm, int halfAngle);
-static const char* kShotReleasedSym =
-    "_Z29JumpshotFeedback_ShotReleasedPK8AI_ACTORff23MVS_SHOT_RELEASE_TIMING10string_crc";
-static ShotReleased_t       g_origShotReleased = nullptr;
-// uintptr_t return passes x0 through; the real return type is unknown
-using ShotMade_t = uintptr_t (*)(void* player, void* ball);
-static const char* kTwoMadeSym   = "_Z20EVT_TwoPointShotMadeP9AI_PLAYERP7AI_BALL";
-static const char* kThreeMadeSym = "_Z22EVT_ThreePointShotMadeP9AI_PLAYERP7AI_BALL";
-static ShotMade_t  g_origTwoMade   = nullptr;
-static ShotMade_t  g_origThreeMade = nullptr;
-static ContestingDefender_t g_contestDefender  = nullptr;
-
-static constexpr float  kFarShotCm      = 853.0f; // 28 ft
-static constexpr float  kHeavyContestCm = 100.0f;
-static constexpr double kMakeWindowSec  = 4.0;    // release to score
-static constexpr double kReplayWaitSec  = 2.5;    // give the game's replay wipe a chance first
-static constexpr double kLateReplaySec  = 8.0;    // replay this soon after a live card: crest only
-
 static bool g_imguiInitialized = false;
 static volatile bool g_hookedEgl    = false;
 static volatile bool g_hookedWipe   = false;
@@ -112,10 +92,6 @@ static int            g_pendingMode       = WIPE_MODE_INTRO_AND_CARD;
 static LiveScorerData g_pendingData       = {};
 static double         g_lastWipeCallSec   = -100.0;
 static double         g_lastIntroStartSec = -100.0;
-// Highlight shot waiting to go in (guarded by g_wipeMutex)
-static double         g_shotAt        = -1.0;
-static double         g_madeAt        = -1.0;
-static double         g_liveCardAt    = -100.0;
 
 static char g_dbgScorer[128] = "NONE";
 static int  g_teamIdx = -1; // matched team slot for the debug bar, -1 = miss
@@ -443,54 +419,6 @@ static LiveScorerData CaptureLastScorer() {
     return data;
 }
 
-static void hooked_ShotReleased(const void* actor, float shotPct, float distCm, int timing, uint32_t crc) {
-    const bool heavy = actor && g_contestDefender && g_contestDefender(actor, kHeavyContestCm, 0x4000);
-    const bool highlight = heavy || distCm >= kFarShotCm;
-    LOGI("shot: actor=%p dist=%.0fcm heavy=%d highlight=%d", actor, distCm, heavy ? 1 : 0, highlight ? 1 : 0);
-
-    pthread_mutex_lock(&g_wipeMutex);
-    g_shotAt = highlight ? MonotonicNowSec() : -1.0; // any new shot drops the old one
-    g_madeAt = -1.0;
-    pthread_mutex_unlock(&g_wipeMutex);
-
-    if (g_origShotReleased) g_origShotReleased(actor, shotPct, distCm, timing, crc);
-}
-
-static void OnShotMade(const void* player) {
-    pthread_mutex_lock(&g_wipeMutex);
-    const double t = MonotonicNowSec();
-    if (g_shotAt >= 0.0 && g_madeAt < 0.0 && t - g_shotAt <= kMakeWindowSec) {
-        g_madeAt = t;
-        LOGI("made: player=%p", player);
-    }
-    pthread_mutex_unlock(&g_wipeMutex);
-}
-
-static uintptr_t hooked_TwoMade(void* player, void* ball) {
-    OnShotMade(player);
-    return g_origTwoMade ? g_origTwoMade(player, ball) : 0;
-}
-
-static uintptr_t hooked_ThreeMade(void* player, void* ball) {
-    OnShotMade(player);
-    return g_origThreeMade ? g_origThreeMade(player, ball) : 0;
-}
-
-// Caller holds g_wipeMutex. Queues the card once a highlight shot scored and no replay wipe came.
-static void PollHighlightShot(double t) {
-    if (g_shotAt < 0.0) return;
-    if (g_madeAt < 0.0) {
-        if (t - g_shotAt > kMakeWindowSec) g_shotAt = -1.0; // missed
-    } else if (t - g_madeAt >= kReplayWaitSec) {
-        g_shotAt = -1.0;
-        g_liveCardAt = t;
-        g_pendingData = CaptureLastScorer();
-        g_pendingMode = WIPE_MODE_CARD_ONLY;
-        g_pendingTrigger = true;
-        LOGI("highlight card: %s %s", g_pendingData.firstName, g_pendingData.lastName);
-    }
-}
-
 static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface);
 
 static EGLBoolean CallNextSwap(EGLDisplay dpy, EGLSurface surface) {
@@ -556,21 +484,15 @@ static void hooked_WipeDraw(void* wipe) {
     pthread_mutex_lock(&g_wipeMutex);
     const double gap = t - g_lastWipeCallSec;
     g_lastWipeCallSec = t;
-    g_shotAt = -1.0; // a replay wipe shows the card itself
 
-    if (gap > 0.60) {
+    if (gap > 0.55) {
         const double sinceIntro = t - g_lastIntroStartSec;
         const LiveScorerData now = CaptureLastScorer();
         const bool sameShot = std::strcmp(now.portraitKey, g_pendingData.portraitKey) == 0 &&
                               now.pts == g_pendingData.pts && now.reb == g_pendingData.reb && now.ast == g_pendingData.ast;
-        if (sinceIntro > 1.8 && sinceIntro < 12.0 && sameShot) {
+        if (sinceIntro > 1.2 && sinceIntro < 12.0 && sameShot) {
             g_pendingMode = WIPE_MODE_OUTRO_CREST;
             g_lastIntroStartSec = -100.0;
-        } else if (t - g_liveCardAt < kLateReplaySec && sameShot) {
-            // late replay of a shot whose card already showed: crest only
-            g_pendingMode = WIPE_MODE_OUTRO_CREST;
-            g_lastIntroStartSec = t;
-            g_liveCardAt = -100.0;
         } else {
             g_pendingMode = WIPE_MODE_INTRO_AND_CARD;
             g_lastIntroStartSec = t;
@@ -628,10 +550,11 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     g_eglFrames = g_eglFrames + 1;
 
     pthread_mutex_lock(&g_wipeMutex);
-    PollHighlightShot(MonotonicNowSec());
-    bool           doTrigger = g_pendingTrigger;
-    int            mode      = g_pendingMode;
-    LiveScorerData snap      = g_pendingData;
+    const double   monoNow        = MonotonicNowSec();
+    const bool     gameWipeActive = (monoNow - g_lastWipeCallSec) < 0.22;
+    bool           doTrigger      = g_pendingTrigger;
+    int            mode           = g_pendingMode;
+    LiveScorerData snap           = g_pendingData;
     g_pendingTrigger = false;
     pthread_mutex_unlock(&g_wipeMutex);
 
@@ -654,7 +577,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
 
         if (doTrigger) {
             g_lastWipeAt = ImGui::GetTime();
-            const double dur = (mode == WIPE_MODE_OUTRO_CREST) ? 1.00 : (mode == WIPE_MODE_CARD_ONLY) ? 1.60 : 2.00;
+            const double dur = (mode == WIPE_MODE_OUTRO_CREST) ? 0.90 : 1.45;
             Wipe_Trigger(
                 static_cast<WipeMode>(mode),
                 snap.firstName,
@@ -672,7 +595,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             );
         }
 
-        Wipe_Draw();
+        Wipe_Draw(gameWipeActive);
         if (kDebugMode) DrawDebugBar();
 
         ImGui::Render();
@@ -694,7 +617,6 @@ static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t pag
     return true;
 }
 
-static bool g_hookShot = false;
 
 static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
     const ElfW(Addr) base = info->dlpi_addr;
@@ -712,7 +634,6 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_getTeamByIndex = reinterpret_cast<GetTeamByIndex_t>(dlsym(h, "_Z27GameMode_GetTeamDataByIndexi"));
             g_vcLocalize     = reinterpret_cast<VCLocalize_t>(dlsym(h, "_Z10VCLocalizev"));
             g_localizeGet    = reinterpret_cast<LocalizeGet_t>(dlsym(h, "_ZN10VCLOCALIZE9GetStringE10string_crc"));
-            g_contestDefender = reinterpret_cast<ContestingDefender_t>(dlsym(h, "_Z25MVS_GetContestingDefenderPK12AI_NBA_ACTORf5angle"));
             LOGI("localize=%d", (g_vcLocalize && g_localizeGet) ? 1 : 0);
             g_foundScorer    = (g_getLastScorer != nullptr);
             g_foundStats     = (g_getPts && g_getReb && g_getAst);
@@ -755,21 +676,6 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                 g_hookedWipe = true;
                 LOGI("hooked Wipe_Draw in %s", info->dlpi_name);
             }
-        } else if (!g_origTwoMade && std::strcmp(name, kTwoMadeSym) == 0) {
-            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_TwoMade),
-                             reinterpret_cast<void**>(&g_origTwoMade), page)) {
-                LOGI("hooked TwoPointShotMade in %s", info->dlpi_name);
-            }
-        } else if (!g_origThreeMade && std::strcmp(name, kThreeMadeSym) == 0) {
-            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ThreeMade),
-                             reinterpret_cast<void**>(&g_origThreeMade), page)) {
-                LOGI("hooked ThreePointShotMade in %s", info->dlpi_name);
-            }
-        } else if (g_hookShot && !g_origShotReleased && std::strcmp(name, kShotReleasedSym) == 0) {
-            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ShotReleased),
-                             reinterpret_cast<void**>(&g_origShotReleased), page)) {
-                LOGI("hooked ShotReleased in %s", info->dlpi_name);
-            }
         }
     }
     return 0;
@@ -780,9 +686,8 @@ static void* HookThread(void*) {
     if (!dladdr(reinterpret_cast<void*>(&HookThread), &me)) return nullptr;
     sleep(2);
     for (int i = 0; i < 120; ++i) {
-        g_hookShot = i >= 30; // after libshot has finished patching
         dl_iterate_phdr(PatchLibrary, me.dli_fbase);
-        if (g_hookedEgl && g_hookedWipe && g_origShotReleased && g_origTwoMade && g_origThreeMade) break;
+        if (g_hookedEgl && g_hookedWipe) break;
         sleep(1);
     }
     return nullptr;
