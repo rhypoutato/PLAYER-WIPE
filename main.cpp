@@ -18,6 +18,7 @@
 #include "backends/imgui_impl_opengl3.h"
 #include "hud_font_data.h"
 #include "narrow_font_data.h"
+#include "name_font_data.h"
 #include "player_wipe.h"
 
 #define LOG_TAG "libpwipe"
@@ -89,6 +90,8 @@ static double         g_lastWipeCallSec   = -100.0;
 static double         g_lastIntroStartSec = -100.0;
 
 static char g_dbgScorer[128] = "NONE";
+static unsigned g_teamFlags[2] = {0, 0}; // name flags at team+0xc0 / +0xc4, shown in debug bar
+static int  g_teamIdx = -1; // matched team slot for the debug bar, -1 = miss
 
 static double MonotonicNowSec() {
     struct timespec ts{};
@@ -101,9 +104,11 @@ static bool IsPlausiblePtr(const void* p) {
     return a >= 0x10000000ULL && a < 0x0000800000000000ULL && (a & 0x1) == 0;
 }
 
+static bool IsMapped(const void* p, size_t n);
+
 // Safely reads a UTF-16LE string pointer into uppercase ASCII buffer
 static bool SafeReadUtf16Upper(const void* rawPtr, char* out, size_t outCap) {
-    if (!IsPlausiblePtr(rawPtr) || outCap < 2) return false;
+    if (!IsPlausiblePtr(rawPtr) || outCap < 2 || !IsMapped(rawPtr, 4)) return false;
     const uint16_t* u16 = reinterpret_cast<const uint16_t*>(rawPtr);
     size_t n = 0;
     for (size_t i = 0; i < outCap - 1; ++i) {
@@ -147,27 +152,54 @@ static const char* PositionLabel(uint64_t posCode) {
     }
 }
 
-// Matches scorer PLAYERDATA* across all GameMode teams (0..63) by pointer OR uniqueId [pd + 0x192]
+// True if the pages holding [p, p+n) are mapped (guards out-of-range team slots)
+static bool IsMapped(const void* p, size_t n) {
+    const uintptr_t page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
+    const uintptr_t start = reinterpret_cast<uintptr_t>(p) & ~(page - 1);
+    return msync(reinterpret_cast<void*>(start), reinterpret_cast<uintptr_t>(p) + n - start, MS_ASYNC) == 0;
+}
+
+// Matches scorer PLAYERDATA* across teams 0..127: pointer first, then uniqueId [pd + 0x192], then first+last name
 static const void* FindTeamForPlayer(const void* pd) {
+    g_teamIdx = -1;
     if (!g_getTeamByIndex || !IsPlausiblePtr(pd)) return nullptr;
-    const uint16_t scorerUid = *reinterpret_cast<const uint16_t*>(reinterpret_cast<const uint8_t*>(pd) + 0x192);
-    for (int tIdx = 0; tIdx < 64; ++tIdx) {
+    const uint8_t* pb = reinterpret_cast<const uint8_t*>(pd);
+    const uint16_t scorerUid = *reinterpret_cast<const uint16_t*>(pb + 0x192);
+    char fn[32] = "", ln[32] = "";
+    const bool hasName = SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(pb + 0x08), fn, sizeof(fn)) &&
+                         SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(pb + 0x00), ln, sizeof(ln));
+
+    const void* uidTeam  = nullptr;
+    const void* nameTeam = nullptr;
+    int uidIdx = -1, nameIdx = -1;
+    for (int tIdx = 0; tIdx < 128; ++tIdx) {
         const void* team = g_getTeamByIndex(tIdx);
-        if (!IsPlausiblePtr(team)) continue;
+        if (!IsPlausiblePtr(team) || !IsMapped(team, 0xe2)) continue;
         const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
         const uint8_t count = tb[0xe1];
         if (count == 0 || count > 20) continue;
         const void* const* roster = reinterpret_cast<const void* const*>(tb);
         for (int i = 0; i < static_cast<int>(count); ++i) {
             const void* rp = roster[i];
-            if (rp == pd) return team;
-            if (IsPlausiblePtr(rp)) {
-                const uint16_t rUid = *reinterpret_cast<const uint16_t*>(reinterpret_cast<const uint8_t*>(rp) + 0x192);
-                if (scorerUid != 0 && rUid == scorerUid) return team;
+            if (rp == pd) { g_teamIdx = tIdx; return team; }
+            if (!IsPlausiblePtr(rp) || !IsMapped(rp, 0x194)) continue;
+            const uint8_t* rb = reinterpret_cast<const uint8_t*>(rp);
+            if (!uidTeam && scorerUid != 0 && *reinterpret_cast<const uint16_t*>(rb + 0x192) == scorerUid) {
+                uidTeam = team;
+                uidIdx  = tIdx;
+            }
+            char rfn[32] = "", rln[32] = "";
+            if (!nameTeam && hasName &&
+                SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(rb + 0x08), rfn, sizeof(rfn)) &&
+                SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(rb + 0x00), rln, sizeof(rln)) &&
+                std::strcmp(fn, rfn) == 0 && std::strcmp(ln, rln) == 0) {
+                nameTeam = team;
+                nameIdx  = tIdx;
             }
         }
     }
-    return nullptr;
+    g_teamIdx = uidTeam ? uidIdx : nameIdx;
+    return uidTeam ? uidTeam : nameTeam;
 }
 
 struct NbaTeamColors {
@@ -253,8 +285,8 @@ static bool LookupTeamColors(const char* teamNameLower, const char* logoKey, ImU
 }
 
 static void FillTeamInfo(const void* pd, LiveScorerData& out) {
-    std::strncpy(out.teamName, "PLAYER HIGHLIGHT", sizeof(out.teamName) - 1);
-    std::strncpy(out.logoKey,  "default",          sizeof(out.logoKey)  - 1);
+    std::strncpy(out.teamName, "NBA 2K27", sizeof(out.teamName) - 1);
+    std::strncpy(out.logoKey,  "nba",      sizeof(out.logoKey)  - 1);
     out.primaryColor   = IM_COL32(29, 66, 138, 255);
     out.secondaryColor = IM_COL32(255, 199, 44, 255);
 
@@ -267,6 +299,9 @@ static void FillTeamInfo(const void* pd, LiveScorerData& out) {
 
     const uint32_t flagFull  = *reinterpret_cast<const uint32_t*>(tb + 0xc0);
     const uint32_t flagShort = *reinterpret_cast<const uint32_t*>(tb + 0xc4);
+
+    g_teamFlags[0] = flagFull;
+    g_teamFlags[1] = flagShort;
 
     if (flagFull == 0) {
         SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(tb + 0xa0), fullName, sizeof(fullName));
@@ -285,7 +320,9 @@ static void FillTeamInfo(const void* pd, LiveScorerData& out) {
 
     // Logo key prefers short team name (e.g. kings.png, celtics.png, timberwolves.png)
     const char* keySrc = (shortName[0] != '\0') ? shortName : out.teamName;
-    MakeCleanKey(keySrc, nullptr, out.logoKey, sizeof(out.logoKey));
+    if (fullName[0] != '\0' || shortName[0] != '\0') {
+        MakeCleanKey(keySrc, nullptr, out.logoKey, sizeof(out.logoKey));
+    }
 
     // Exact main team colors (primary + secondary) via 30-team table; fallback to game color
     char lowerName[48] = "";
@@ -351,10 +388,10 @@ static LiveScorerData CaptureLastScorer() {
     LiveScorerData data{};
     std::strncpy(data.firstName,   "PLAYER",           sizeof(data.firstName)   - 1);
     std::strncpy(data.lastName,    "HIGHLIGHT",        sizeof(data.lastName)    - 1);
-    std::strncpy(data.teamName,    "PLAYER HIGHLIGHT", sizeof(data.teamName)    - 1);
+    std::strncpy(data.teamName,    "NBA 2K27",         sizeof(data.teamName)    - 1);
     std::strncpy(data.posNum,      "POS | #0",         sizeof(data.posNum)      - 1);
     std::strncpy(data.portraitKey, "default",          sizeof(data.portraitKey) - 1);
-    std::strncpy(data.logoKey,     "default",          sizeof(data.logoKey)     - 1);
+    std::strncpy(data.logoKey,     "nba",              sizeof(data.logoKey)     - 1);
     data.primaryColor   = IM_COL32(29, 66, 138, 255);
     data.secondaryColor = IM_COL32(255, 199, 44, 255);
 
@@ -420,6 +457,13 @@ static void InitImGui(int width, int height) {
     );
     g_wipeNarrowFont = narrowFont ? narrowFont : hudFont;
 
+    g_wipeNameFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_nameFontData), static_cast<int>(g_nameFontDataSize), 128.0f, &fontCfg);
+
+    static const ImWchar kDigitRanges[] = { '0', '9', 0 }; // must outlive the atlas build
+    g_wipeDigitFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_hudFontData), static_cast<int>(g_hudFontDataSize), 192.0f, &fontCfg, kDigitRanges);
+
     ImGui::StyleColorsDark();
     ImGui_ImplOpenGL3_Init("#version 300 es");
 
@@ -460,10 +504,12 @@ static void DrawDebugBar() {
     const float scale = std::clamp(sh / 720.0f, 0.70f, 2.0f);
 
     char buf[288];
+    char tm[48] = "MISS";
+    if (g_teamIdx >= 0) std::snprintf(tm, sizeof(tm), "OK idx=%d f=%x/%x", g_teamIdx, g_teamFlags[0], g_teamFlags[1]);
     std::snprintf(buf, sizeof(buf),
         "PWipe | Sc:%s Tm:%s | %s | %s",
         g_foundScorer ? "OK" : "NO",
-        g_foundTeam ? "OK" : "NO",
+        g_foundTeam ? tm : "NO",
         g_lastImgStatus,
         g_dbgScorer
     );

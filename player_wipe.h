@@ -22,6 +22,8 @@ static constexpr const char* kLogoDirAlt     = "/storage/emulated/0/PatatasPortr
 
 inline char g_lastImgStatus[96] = "Img:IDLE";
 inline ImFont* g_wipeNarrowFont = nullptr;
+inline ImFont* g_wipeNameFont   = nullptr; // BarlowCondensed Black Italic
+inline ImFont* g_wipeDigitFont  = nullptr; // 0-9 only, 192px, for the giant jersey number
 
 enum WipeMode {
     WIPE_MODE_INTRO_AND_CARD = 0, // Team Crest -> Bold Kinetic Split card -> clear for Replay
@@ -267,10 +269,10 @@ inline void DrawTextItalic(
 
 // Top-left NBA 2K27 lockup: uses /sdcard/PatatasPortraits/logos/nba2k27.png if present, else crisp code fallback
 inline void DrawNba2k27Lockup(
-    ImDrawList* dl, ImFont* font, const CachedTexture& badgePng,
+    ImDrawList* dl, ImFont* font, const CachedTexture& badgePng, const CachedTexture& nbaPng,
     float x, float y, float scale, float alpha
 ) {
-    if (badgePng.id != 0) {
+    if (nbaPng.id == 0 && badgePng.id != 0) {
         const float h = 76.0f * scale;
         const float w = h * (static_cast<float>(badgePng.w) / static_cast<float>(badgePng.h));
         dl->AddImage(
@@ -282,9 +284,14 @@ inline void DrawNba2k27Lockup(
         return;
     }
 
-    // Crisp vertical NBA pill badge (blue left / red right / white border)
-    const float pillW = 38.0f * scale;
+    float pillW = 38.0f * scale;
     const float pillH = 78.0f * scale;
+    if (nbaPng.id != 0) {
+        pillW = pillH * (static_cast<float>(nbaPng.w) / static_cast<float>(nbaPng.h));
+        dl->AddImage((ImTextureID)(uintptr_t)(nbaPng.id), ImVec2(x, y), ImVec2(x + pillW, y + pillH),
+                     ImVec2(0, 0), ImVec2(1, 1), WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+    } else {
+    // Crisp vertical NBA pill badge (blue left / red right / white border)
     const float rnd = 7.0f * scale;
     dl->AddRectFilled(ImVec2(x, y), ImVec2(x + pillW * 0.52f, y + pillH),
                       WithAlpha(IM_COL32(23, 64, 139, 255), alpha), rnd, ImDrawFlags_RoundCornersLeft);
@@ -308,6 +315,7 @@ inline void DrawNba2k27Lockup(
                 WithAlpha(IM_COL32(255, 255, 255, 255), alpha), "NBA");
     dl->AddRect(ImVec2(x, y), ImVec2(x + pillW, y + pillH),
                 WithAlpha(IM_COL32(255, 255, 255, 255), alpha), rnd, 0, 2.5f * scale);
+    }
 
     // Massive bold italic "2K" (red) + "27" (white)
     const float numSz = 88.0f * scale;
@@ -316,7 +324,7 @@ inline void DrawNba2k27Lockup(
     ImFont* numFont = g_wipeNarrowFont ? g_wipeNarrowFont : font;
     DrawTextItalic(dl, numFont, numSz, ImVec2(tx, ty), IM_COL32(232, 25, 44, 255), alpha, "2K", 0.25f, true);
     ImVec2 kSz = numFont->CalcTextSizeA(numSz, FLT_MAX, 0.0f, "2K");
-    DrawTextItalic(dl, numFont, numSz, ImVec2(tx + kSz.x + 2.0f * scale, ty), IM_COL32(255, 255, 255, 255), alpha, "27", 0.25f, true);
+    DrawTextItalic(dl, numFont, numSz, ImVec2(tx + kSz.x - 2.0f * scale, ty), IM_COL32(255, 255, 255, 255), alpha, "27", 0.25f, true);
 }
 
 
@@ -690,7 +698,7 @@ inline void Wipe_Draw() {
 
     // Top-left NBA 2K27 lockup (loads /sdcard/PatatasPortraits/logos/nba2k27.png if present, else crisp fallback)
     const CachedTexture nbaBadge = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba2k27", "logo");
-    wipe_detail::DrawNba2k27Lockup(dl, font, nbaBadge, leftX, 74.0f * scale, scale, cardA);
+    wipe_detail::DrawNba2k27Lockup(dl, font, nbaBadge, Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo"), leftX, 74.0f * scale, scale, cardA);
 
     // Small team logo + tracked team name in secondary color
     const float teamY = 178.0f * scale;
@@ -703,11 +711,16 @@ inline void Wipe_Draw() {
     wipe_detail::DrawTextShadow(dl, font, 30.0f * scale, ImVec2(teamTxtX, teamY + 6.0f * scale),
                                 g_wipe.secondaryColor, cardA, g_wipe.teamName);
 
-    // Style B: Aggressive italic stacked player name (white FIRST / secondary LAST)
-    wipe_detail::DrawTextItalic(dl, font, 76.0f * scale, ImVec2(leftX, 232.0f * scale),
-                                IM_COL32(255, 255, 255, 255), cardA, g_wipe.firstName, 0.22f, true);
-    wipe_detail::DrawTextItalic(dl, font, 102.0f * scale, ImVec2(leftX - 2.0f * scale, 306.0f * scale),
-                                g_wipe.secondaryColor, cardA, g_wipe.lastName, 0.22f, true);
+    // Style B: stacked condensed italic name (white FIRST / secondary LAST), shrunk to fit the left panel
+    ImFont* nameFont = g_wipeNameFont ? g_wipeNameFont : font;
+    auto drawName = [&](float size, float y, ImU32 col, const char* text) {
+        const float maxW = splitX - leftX;
+        const float w = nameFont->CalcTextSizeA(size, FLT_MAX, 0.0f, text).x;
+        if (w > maxW) size *= maxW / w;
+        wipe_detail::DrawTextShadow(dl, nameFont, size, ImVec2(leftX, y), col, cardA, text);
+    };
+    drawName(84.0f * scale, 216.0f * scale, IM_COL32(255, 255, 255, 255), g_wipe.firstName);
+    drawName(120.0f * scale, 276.0f * scale, g_wipe.secondaryColor, g_wipe.lastName);
 
     // Clean rounded dark pill for POS | #NUM
     if (g_wipe.posNum[0] != '\0') {
@@ -743,11 +756,12 @@ inline void Wipe_Draw() {
         const char* hash = std::strchr(g_wipe.posNum, '#');
         const char* numStr = (hash && hash[1] != '\0') ? (hash + 1) : "0";
         const float bigSz = sh * 0.72f;
-        ImVec2 nSz = font->CalcTextSizeA(bigSz, FLT_MAX, 0.0f, numStr);
+        ImFont* digitFont = g_wipeDigitFont ? g_wipeDigitFont : font;
+        ImVec2 nSz = digitFont->CalcTextSizeA(bigSz, FLT_MAX, 0.0f, numStr);
         const float nx = rightCenterX - nSz.x * 0.5f;
         const float ny = sh * 0.34f - nSz.y * 0.50f;
         const float numAlpha = (portrait.id == 0) ? 0.38f : 0.26f;
-        dl->AddText(font, bigSz, ImVec2(nx, ny),
+        dl->AddText(digitFont, bigSz, ImVec2(nx, ny),
                     wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), cardA * numAlpha), numStr);
     }
 
