@@ -18,24 +18,30 @@
 static constexpr const char* kPortraitDir = "/sdcard/PatatasPortraits/";
 static constexpr const char* kLogoDir     = "/sdcard/PatatasPortraits/logos/";
 
+enum WipeMode {
+    WIPE_MODE_INTRO_AND_CARD = 0, // Team Crest -> Player Info card -> clear for Replay
+    WIPE_MODE_OUTRO_CREST    = 1  // Team Crest outro -> clear for live game
+};
+
 struct WipeState {
-    bool   active;
-    double start;
-    double duration;        // ~2.20s total: Team Wipe intro -> Player Highlights -> exit
-    char   firstName[32];   // e.g. "JAYSON"
-    char   lastName[32];    // e.g. "TATUM"
-    char   teamName[48];    // e.g. "BOSTON CELTICS"
-    char   posNum[24];      // e.g. "SF | #0"
-    int    pts;
-    int    reb;
-    int    ast;
-    char   portraitKey[64]; // /sdcard/PatatasPortraits/<key>.png
-    char   logoKey[32];     // /sdcard/PatatasPortraits/logos/<key>.png
-    ImU32  accentColor;     // Team RGB accent color (alpha applied dynamically)
+    bool     active;
+    WipeMode mode;
+    double   start;
+    double   duration;        // ~2.20s for Intro+Card, ~0.95s for Outro Crest
+    char     firstName[32];   // e.g. "JAYSON"
+    char     lastName[32];    // e.g. "TATUM"
+    char     teamName[48];    // e.g. "BOSTON CELTICS"
+    char     posNum[24];      // e.g. "SF | #0"
+    int      pts;
+    int      reb;
+    int      ast;
+    char     portraitKey[64]; // /sdcard/PatatasPortraits/<key>.png
+    char     logoKey[32];     // /sdcard/PatatasPortraits/logos/<key>.png
+    ImU32    accentColor;     // Team RGB accent color (alpha applied dynamically)
 };
 
 inline WipeState g_wipe = {
-    false, 0.0, 2.20, "", "", "", "", 0, 0, 0, "", "", IM_COL32(0, 230, 118, 255)
+    false, WIPE_MODE_INTRO_AND_CARD, 0.0, 2.20, "", "", "", "", 0, 0, 0, "", "", IM_COL32(0, 230, 118, 255)
 };
 
 struct CachedTexture {
@@ -107,6 +113,7 @@ inline CachedTexture Wipe_GetTexture(const char* dir, const char* key, const cha
 }
 
 inline void Wipe_Trigger(
+    WipeMode mode,
     const char* firstName,
     const char* lastName,
     const char* teamName,
@@ -130,11 +137,12 @@ inline void Wipe_Trigger(
     copyStr(g_wipe.portraitKey, sizeof(g_wipe.portraitKey), portraitKey);
     copyStr(g_wipe.logoKey,     sizeof(g_wipe.logoKey),     logoKey);
 
+    g_wipe.mode        = mode;
     g_wipe.pts         = pts;
     g_wipe.reb         = reb;
     g_wipe.ast         = ast;
     g_wipe.accentColor = accentRgb;
-    g_wipe.duration    = std::max(1.20, duration);
+    g_wipe.duration    = std::max(0.60, duration);
     g_wipe.start       = ImGui::GetTime();
     g_wipe.active      = true;
 }
@@ -191,9 +199,10 @@ inline void DrawTextShadow(ImDrawList* dl, ImFont* font, float size, ImVec2 pos,
     dl->AddText(font, size, pos, WithAlpha(col, alpha), text);
 }
 
+// Fully opaque (1.0 alpha during hold) so nothing from the default wipe bleeds through
 inline void DrawGradientBg(ImDrawList* dl, float sw, float sh, ImU32 accent, float alpha) {
-    const ImU32 leftCol  = Darken(IM_COL32(10, 14, 18, 255), 1.0f, alpha * 0.96f);
-    const ImU32 rightCol = Darken(accent, 0.42f, alpha * 0.96f);
+    const ImU32 leftCol  = Darken(IM_COL32(10, 14, 18, 255), 1.0f, alpha);
+    const ImU32 rightCol = Darken(accent, 0.44f, alpha);
     dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(sw, sh), leftCol, rightCol, rightCol, leftCol);
 }
 
@@ -211,12 +220,47 @@ inline void DrawLogoWatermark(ImDrawList* dl, const CachedTexture& logo, float c
     );
 }
 
+inline void DrawTeamCrestScene(
+    ImDrawList* dl, ImFont* font, const CachedTexture& logo,
+    float sw, float sh, float scale, float slant,
+    ImU32 accent, const char* teamName, float p, float alpha
+) {
+    const float pop = EaseOutCubic(std::clamp(p / 0.45f, 0.0f, 1.0f));
+    const float stripeX = sw * 0.50f + (p - 0.5f) * 44.0f * scale;
+
+    DrawSlantedBar(dl, stripeX - slant * 0.5f, 38.0f * scale, sh, slant,
+                   WithAlpha(IM_COL32(255, 255, 255, 255), alpha * 0.14f));
+    DrawSlantedBar(dl, stripeX - slant * 0.5f - 6.0f * scale, 5.0f * scale, sh, slant,
+                   WithAlpha(accent, alpha * 0.85f));
+
+    // Faint background crest watermark
+    DrawLogoWatermark(dl, logo, sw * 0.5f, sh * 0.5f, sh * 0.88f, alpha * 0.12f);
+
+    // Crisp centered crest
+    const float crestSz = sh * (0.34f + 0.04f * pop);
+    DrawLogoWatermark(dl, logo, sw * 0.5f, sh * 0.43f, crestSz, alpha);
+
+    // Team name + thin accent underline
+    const char* tName = (teamName && teamName[0]) ? teamName : "TEAM NAME";
+    const float nameSize = 40.0f * scale;
+    ImVec2 sz = font->CalcTextSizeA(nameSize, FLT_MAX, 0.0f, tName);
+    const float tx = (sw - sz.x) * 0.5f;
+    const float ty = sh * 0.70f;
+    DrawTextShadow(dl, font, nameSize, ImVec2(tx, ty), IM_COL32(255, 255, 255, 255), alpha, tName);
+
+    const float lineW = std::max(sz.x, 220.0f * scale) * pop;
+    dl->AddRectFilled(
+        ImVec2((sw - lineW) * 0.5f, ty + sz.y + 8.0f * scale),
+        ImVec2((sw + lineW) * 0.5f, ty + sz.y + 13.0f * scale),
+        WithAlpha(accent, alpha)
+    );
+}
+
 } // namespace wipe_detail
 
-// Ultra-lightweight 2-step broadcast wipe:
-//   Phase 1 (0.00..0.32): Team Wipe intro (crest + watermark + team name)
-//   Phase 2 (0.32..1.00): Player Highlights card (name, team, pos/#, PTS/REB/AST, portrait + ghost echo)
-// Zero glCopyTexImage2D, zero FBOs, zero blur/glow shaders, zero idle cost.
+// Exact 4-step broadcast flow:
+//   Intro trigger: Team Crest -> Player Info card -> cleanly fades out for Replay Highlight
+//   Outro trigger: Team Crest outro -> cleanly fades out for live game
 inline void Wipe_Draw() {
     const double now = ImGui::GetTime();
     if (!Wipe_IsActive(now)) return;
@@ -231,63 +275,47 @@ inline void Wipe_Draw() {
     const float scale = std::clamp(sh / 720.0f, 0.70f, 2.0f);
     const float slant = 120.0f * scale;
 
-    // Master fade in (0..0.10) and fade out (0.86..1.00)
+    // Fast fade in (0..0.08) and smooth fade out (0.85..1.00)
     float masterA = 1.0f;
-    if (t < 0.10f) masterA = wipe_detail::EaseOutCubic(t / 0.10f);
-    else if (t > 0.86f) masterA = 1.0f - wipe_detail::EaseInCubic((t - 0.86f) / 0.14f);
+    if (t < 0.08f) masterA = wipe_detail::EaseOutCubic(t / 0.08f);
+    else if (t > 0.85f) masterA = 1.0f - wipe_detail::EaseInCubic((t - 0.85f) / 0.15f);
     masterA = std::clamp(masterA, 0.0f, 1.0f);
 
-    // 1. Background gradient (1 vertex-colored quad)
+    // Fully opaque background during hold so default wipe never shows through
     wipe_detail::DrawGradientBg(dl, sw, sh, g_wipe.accentColor, masterA);
 
-    // Lazy-loaded PNG assets (cached; safe no-op if missing)
     const CachedTexture logo     = Wipe_GetTexture(kLogoDir, g_wipe.logoKey, "logo");
     const CachedTexture portrait = Wipe_GetTexture(kPortraitDir, g_wipe.portraitKey, "port");
 
-    // 2. Single crisp translucent slanted divider stripe
-    const float stripeX = sw * (t < 0.32f ? 0.50f : 0.44f) + (t - 0.32f) * 32.0f * scale;
+    // ---- OUTRO MODE: TEAM CREST ONLY ----
+    if (g_wipe.mode == WIPE_MODE_OUTRO_CREST) {
+        wipe_detail::DrawTeamCrestScene(dl, font, logo, sw, sh, scale, slant,
+                                        g_wipe.accentColor, g_wipe.teamName, t, masterA);
+        return;
+    }
+
+    // ---- INTRO MODE: PHASE 1 = TEAM CREST (0.00..0.32) ----
+    if (t < 0.32f) {
+        float p = t / 0.32f;
+        wipe_detail::DrawTeamCrestScene(dl, font, logo, sw, sh, scale, slant,
+                                        g_wipe.accentColor, g_wipe.teamName, p, masterA);
+        return;
+    }
+
+    // ---- INTRO MODE: PHASE 2 = PLAYER INFO CARD (0.32..1.00) ----
+    float p = (t - 0.32f) / 0.68f;
+    float slideIn = wipe_detail::EaseOutCubic(std::clamp(p / 0.24f, 0.0f, 1.0f));
+    float cardA   = masterA * std::clamp(p / 0.10f, 0.0f, 1.0f);
+    float leftX   = 68.0f * scale - (1.0f - slideIn) * 60.0f * scale;
+
+    // Divider stripe
+    const float stripeX = sw * 0.44f + (t - 0.32f) * 32.0f * scale;
     wipe_detail::DrawSlantedBar(dl, stripeX - slant * 0.5f, 38.0f * scale, sh, slant,
                                 wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), masterA * 0.14f));
     wipe_detail::DrawSlantedBar(dl, stripeX - slant * 0.5f - 6.0f * scale, 5.0f * scale, sh, slant,
                                 wipe_detail::WithAlpha(g_wipe.accentColor, masterA * 0.80f));
 
-    if (t < 0.32f) {
-        // ---- PHASE 1: TEAM WIPE INTRO ----
-        float p = t / 0.32f;
-        float pop = wipe_detail::EaseOutCubic(std::clamp(p / 0.45f, 0.0f, 1.0f));
-        float phaseA = masterA * (p > 0.78f ? (1.0f - (p - 0.78f) / 0.22f) : 1.0f);
-
-        // Large faint watermark crest behind center
-        wipe_detail::DrawLogoWatermark(dl, logo, sw * 0.5f, sh * 0.5f, sh * 0.88f, phaseA * 0.10f);
-
-        // Crisp centered crest
-        const float crestSz = sh * (0.34f + 0.04f * pop);
-        wipe_detail::DrawLogoWatermark(dl, logo, sw * 0.5f, sh * 0.43f, crestSz, phaseA);
-
-        // Team name + thin accent underline
-        const char* tName = g_wipe.teamName[0] ? g_wipe.teamName : "PLAYER HIGHLIGHT";
-        const float nameSize = 40.0f * scale;
-        ImVec2 sz = font->CalcTextSizeA(nameSize, FLT_MAX, 0.0f, tName);
-        const float tx = (sw - sz.x) * 0.5f;
-        const float ty = sh * 0.70f;
-        wipe_detail::DrawTextShadow(dl, font, nameSize, ImVec2(tx, ty), IM_COL32(255, 255, 255, 255), phaseA, tName);
-
-        const float lineW = std::max(sz.x, 220.0f * scale) * pop;
-        dl->AddRectFilled(
-            ImVec2((sw - lineW) * 0.5f, ty + sz.y + 8.0f * scale),
-            ImVec2((sw + lineW) * 0.5f, ty + sz.y + 13.0f * scale),
-            wipe_detail::WithAlpha(g_wipe.accentColor, phaseA)
-        );
-        return;
-    }
-
-    // ---- PHASE 2: PLAYER HIGHLIGHTS CARD ----
-    float p = (t - 0.32f) / 0.68f;
-    float slideIn = wipe_detail::EaseOutCubic(std::clamp(p / 0.26f, 0.0f, 1.0f));
-    float cardA   = masterA * std::clamp(p / 0.14f, 0.0f, 1.0f);
-    float leftX   = 68.0f * scale - (1.0f - slideIn) * 60.0f * scale;
-
-    // Background watermark crest on left side
+    // Faint watermark crest on left side
     wipe_detail::DrawLogoWatermark(dl, logo, sw * 0.28f, sh * 0.52f, sh * 0.90f, cardA * 0.10f);
 
     // Top-left header: PLAYER HIGHLIGHTS /
@@ -346,7 +374,7 @@ inline void Wipe_Draw() {
         ImVec2(leftX + stripW + stripSlant, stripY),
         ImVec2(leftX + stripW, stripY + stripH),
         ImVec2(leftX - 18.0f * scale, stripY + stripH),
-        wipe_detail::WithAlpha(IM_COL32(10, 14, 18, 255), cardA * 0.86f)
+        wipe_detail::WithAlpha(IM_COL32(10, 14, 18, 255), cardA * 0.90f)
     );
 
     const char* labels[3] = { "PTS", "REB", "AST" };
@@ -379,7 +407,6 @@ inline void Wipe_Draw() {
         const float px = sw * 0.74f - pW * 0.5f + slideR;
         const float py = sh - pH;
 
-        // Ghost echo behind main portrait
         dl->AddImage(
             (ImTextureID)(uintptr_t)(portrait.id),
             ImVec2(px - 105.0f * scale, py + 12.0f * scale),
@@ -388,7 +415,6 @@ inline void Wipe_Draw() {
             wipe_detail::WithAlpha(g_wipe.accentColor, cardA * 0.22f)
         );
 
-        // Main sharp portrait
         dl->AddImage(
             (ImTextureID)(uintptr_t)(portrait.id),
             ImVec2(px, py),
