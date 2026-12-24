@@ -1,0 +1,203 @@
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#include <android/log.h>
+#include <cstdint>
+#include <cstring>
+#include <dlfcn.h>
+#include <link.h>
+#include <pthread.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#include "imgui.h"
+#include "backends/imgui_impl_opengl3.h"
+#include "hud_font_data.h"
+#include "player_wipe.h"
+
+#define LOG_TAG "libpwipe"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+
+// Exact hook symbol observed in original libpwipe.so
+static const char* kWipeDrawSym = "_Z9Wipe_DrawP4WIPE";
+
+using WipeDraw_t = void (*)(void* wipe);
+static WipeDraw_t g_origWipeDraw = nullptr;
+
+// Optional game lookup symbol observed in original libpwipe.so (resolved safely via dlsym)
+using GetLastScorer_t = void* (*)();
+static GetLastScorer_t g_getLastScorer = nullptr;
+
+static bool g_imguiInitialized = false;
+static volatile bool g_hookedEgl  = false;
+static volatile bool g_hookedWipe = false;
+
+static pthread_mutex_t g_wipeMutex = PTHREAD_MUTEX_INITIALIZER;
+static bool g_pendingTrigger = false;
+
+static void InitImGui(int width, int height) {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
+    io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
+
+    ImFontConfig fontCfg;
+    fontCfg.FontDataOwnedByAtlas = false;
+    fontCfg.OversampleH = 2;
+    fontCfg.OversampleV = 2;
+
+    ImFont* hudFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_hudFontData),
+        static_cast<int>(g_hudFontDataSize),
+        32.0f,
+        &fontCfg
+    );
+    if (hudFont) io.FontDefault = hudFont;
+    else io.Fonts->AddFontDefault();
+
+    ImGui::StyleColorsDark();
+    ImGui_ImplOpenGL3_Init("#version 300 es");
+
+    g_imguiInitialized = true;
+    LOGI("lightweight libpwipe initialized (%dx%d)", width, height);
+}
+
+static void hooked_WipeDraw(void* wipe) {
+    pthread_mutex_lock(&g_wipeMutex);
+    g_pendingTrigger = true;
+    pthread_mutex_unlock(&g_wipeMutex);
+
+    if (g_origWipeDraw) g_origWipeDraw(wipe);
+}
+
+// Skips ImGui completely when idle -> virtually 0% FPS overhead during normal play
+static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
+    pthread_mutex_lock(&g_wipeMutex);
+    bool doTrigger = g_pendingTrigger;
+    g_pendingTrigger = false;
+    pthread_mutex_unlock(&g_wipeMutex);
+
+    // Fast path: nothing pending and no active wipe animation -> skip ImGui entirely
+    if (!doTrigger && !g_wipe.active) {
+        return eglSwapBuffers(dpy, surface);
+    }
+
+    EGLint w = 0, h = 0;
+    eglQuerySurface(dpy, surface, EGL_WIDTH, &w);
+    eglQuerySurface(dpy, surface, EGL_HEIGHT, &h);
+
+    if (w > 0 && h > 0) {
+        if (!g_imguiInitialized) InitImGui(w, h);
+
+        ImGui::GetIO().DisplaySize = ImVec2(static_cast<float>(w), static_cast<float>(h));
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui::NewFrame();
+
+        if (doTrigger) {
+            // Starter preview data until we wire your exact player/team/stat symbols from readelf:
+            // Loads /sdcard/PatatasPortraits/default.png and /sdcard/PatatasPortraits/logos/default.png if present.
+            Wipe_Trigger(
+                "PLAYER",
+                "HIGHLIGHT",
+                "TEAM NAME",
+                "POS | #0",
+                0, 0, 0,
+                "default",
+                "default",
+                IM_COL32(0, 230, 118, 255),
+                2.20
+            );
+        }
+
+        Wipe_Draw();
+        ImGui::Render();
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    }
+
+    return eglSwapBuffers(dpy, surface);
+}
+
+static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t page) {
+    if (*slot == newFn) return false;
+    void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(page - 1));
+    if (mprotect(start, page, PROT_READ | PROT_WRITE) != 0) return false;
+    if (origOut && *origOut == nullptr) *origOut = *slot;
+    __atomic_store_n(slot, newFn, __ATOMIC_SEQ_CST);
+    mprotect(start, page, PROT_READ); // restore read-only protection cleanly
+    return true;
+}
+
+static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
+    const ElfW(Addr) base = info->dlpi_addr;
+    if (reinterpret_cast<void*>(base) == self || !info->dlpi_name ||
+        std::strncmp(info->dlpi_name, "/data/", 6) != 0) return 0;
+
+    if (!g_getLastScorer && std::strstr(info->dlpi_name, "libnba2k20")) {
+        void* h = dlopen(info->dlpi_name, RTLD_NOLOAD);
+        if (h) {
+            g_getLastScorer = reinterpret_cast<GetLastScorer_t>(dlsym(h, "_Z17EVT_GetLastScorerv"));
+            if (g_getLastScorer) LOGI("resolved EVT_GetLastScorer");
+        }
+    }
+
+    const ElfW(Dyn)* dyn = nullptr;
+    for (int i = 0; i < info->dlpi_phnum; ++i)
+        if (info->dlpi_phdr[i].p_type == PT_DYNAMIC)
+            dyn = reinterpret_cast<const ElfW(Dyn)*>(base + info->dlpi_phdr[i].p_vaddr);
+    if (!dyn) return 0;
+
+    const char* strtab = nullptr;
+    const ElfW(Sym)* symtab = nullptr;
+    const ElfW(Rela)* plt = nullptr;
+    size_t pltSize = 0;
+    for (; dyn->d_tag != DT_NULL; ++dyn) {
+        if (dyn->d_tag == DT_STRTAB)   strtab = reinterpret_cast<const char*>(base + dyn->d_un.d_ptr);
+        if (dyn->d_tag == DT_SYMTAB)   symtab = reinterpret_cast<const ElfW(Sym)*>(base + dyn->d_un.d_ptr);
+        if (dyn->d_tag == DT_JMPREL)   plt = reinterpret_cast<const ElfW(Rela)*>(base + dyn->d_un.d_ptr);
+        if (dyn->d_tag == DT_PLTRELSZ) pltSize = dyn->d_un.d_val;
+    }
+    if (!strtab || !symtab || !plt) return 0;
+
+    const uintptr_t page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
+    for (size_t i = 0; i < pltSize / sizeof(ElfW(Rela)); ++i) {
+        const char* name = strtab + symtab[ELF64_R_SYM(plt[i].r_info)].st_name;
+        void** slot = reinterpret_cast<void**>(base + plt[i].r_offset);
+
+        if (std::strcmp(name, "eglSwapBuffers") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_eglSwapBuffers), nullptr, page)) {
+                g_hookedEgl = true;
+                LOGI("hooked eglSwapBuffers in %s", info->dlpi_name);
+            }
+        } else if (std::strcmp(name, kWipeDrawSym) == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_WipeDraw),
+                             reinterpret_cast<void**>(&g_origWipeDraw), page)) {
+                g_hookedWipe = true;
+                LOGI("hooked Wipe_Draw in %s", info->dlpi_name);
+            }
+        }
+    }
+    return 0;
+}
+
+// Exits immediately once both hooks are installed (low CPU overhead)
+static void* HookThread(void*) {
+    Dl_info me{};
+    if (!dladdr(reinterpret_cast<void*>(&HookThread), &me)) return nullptr;
+    for (int i = 0; i < 120; ++i) {
+        dl_iterate_phdr(PatchLibrary, me.dli_fbase);
+        if (g_hookedEgl && g_hookedWipe) break;
+        sleep(1);
+    }
+    return nullptr;
+}
+
+__attribute__((constructor))
+static void libpwipe_init() {
+    LOGI("lightweight libpwipe loaded");
+    pthread_t t;
+    if (pthread_create(&t, nullptr, HookThread, nullptr) == 0) pthread_detach(t);
+}
