@@ -2,6 +2,7 @@
 #include <GLES3/gl3.h>
 #include <android/log.h>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
 #include <link.h>
@@ -19,6 +20,9 @@
 #define LOG_TAG "libpwipe"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 
+// Set to false once verified in-game to restore 0% idle overhead & remove debug strip
+static constexpr bool kDebugMode = true;
+
 // Exact hook symbol observed in original libpwipe.so
 static const char* kWipeDrawSym = "_Z9Wipe_DrawP4WIPE";
 
@@ -30,8 +34,13 @@ using GetLastScorer_t = void* (*)();
 static GetLastScorer_t g_getLastScorer = nullptr;
 
 static bool g_imguiInitialized = false;
-static volatile bool g_hookedEgl  = false;
-static volatile bool g_hookedWipe = false;
+static volatile bool g_hookedEgl    = false;
+static volatile bool g_hookedWipe   = false;
+static volatile bool g_foundScorer  = false;
+static volatile int  g_wipeCalls    = 0;
+static volatile int  g_eglFrames    = 0;
+static volatile bool g_didTestWipe  = false;
+static volatile double g_lastWipeAt = -1.0;
 
 static pthread_mutex_t g_wipeMutex = PTHREAD_MUTEX_INITIALIZER;
 static bool g_pendingTrigger = false;
@@ -67,6 +76,7 @@ static void InitImGui(int width, int height) {
 }
 
 static void hooked_WipeDraw(void* wipe) {
+    g_wipeCalls = g_wipeCalls + 1;
     pthread_mutex_lock(&g_wipeMutex);
     g_pendingTrigger = true;
     pthread_mutex_unlock(&g_wipeMutex);
@@ -74,15 +84,55 @@ static void hooked_WipeDraw(void* wipe) {
     if (g_origWipeDraw) g_origWipeDraw(wipe);
 }
 
-// Skips ImGui completely when idle -> virtually 0% FPS overhead during normal play
+static void DrawDebugBar(double now) {
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    ImFont* font   = ImGui::GetFont();
+    const float sh = ImGui::GetIO().DisplaySize.y;
+    const float scale = std::clamp(sh / 720.0f, 0.70f, 2.0f);
+
+    char buf[192];
+    if (g_lastWipeAt >= 0.0) {
+        std::snprintf(buf, sizeof(buf),
+            "PWipe DBG | EGL:%s | WipeHook:%s | Scorer:%s | Calls:%d | Last:%.1fs ago",
+            g_hookedEgl ? "OK" : "NO",
+            g_hookedWipe ? "OK" : "NO",
+            g_foundScorer ? "OK" : "NO",
+            static_cast<int>(g_wipeCalls),
+            now - g_lastWipeAt
+        );
+    } else {
+        std::snprintf(buf, sizeof(buf),
+            "PWipe DBG | EGL:%s | WipeHook:%s | Scorer:%s | Calls:%d | Last:NONE",
+            g_hookedEgl ? "OK" : "NO",
+            g_hookedWipe ? "OK" : "NO",
+            g_foundScorer ? "OK" : "NO",
+            static_cast<int>(g_wipeCalls)
+        );
+    }
+
+    const float fs = 16.0f * scale;
+    ImVec2 sz = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, buf);
+    const float x = 14.0f * scale;
+    const float y = sh - sz.y - 14.0f * scale;
+    dl->AddRectFilled(
+        ImVec2(x - 6.0f * scale, y - 4.0f * scale),
+        ImVec2(x + sz.x + 8.0f * scale, y + sz.y + 4.0f * scale),
+        IM_COL32(0, 0, 0, 190),
+        4.0f * scale
+    );
+    dl->AddText(font, fs, ImVec2(x, y), IM_COL32(0, 230, 118, 255), buf);
+}
+
 static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
+    g_eglFrames = g_eglFrames + 1;
+
     pthread_mutex_lock(&g_wipeMutex);
     bool doTrigger = g_pendingTrigger;
     g_pendingTrigger = false;
     pthread_mutex_unlock(&g_wipeMutex);
 
-    // Fast path: nothing pending and no active wipe animation -> skip ImGui entirely
-    if (!doTrigger && !g_wipe.active) {
+    // Fast path when debug mode is off: skip ImGui completely when idle (0% FPS overhead)
+    if (!kDebugMode && !doTrigger && !g_wipe.active) {
         return eglSwapBuffers(dpy, surface);
     }
 
@@ -97,9 +147,27 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ImGui_ImplOpenGL3_NewFrame();
         ImGui::NewFrame();
 
+        const double now = ImGui::GetTime();
+
+        // One-time startup preview in debug mode so you can immediately verify rendering & layout
+        if (kDebugMode && !g_didTestWipe && g_eglFrames > 90) {
+            g_didTestWipe = true;
+            g_lastWipeAt = now;
+            Wipe_Trigger(
+                "JAYSON",
+                "TATUM",
+                "BOSTON CELTICS",
+                "SF | #0",
+                6, 0, 0,
+                "default",
+                "default",
+                IM_COL32(0, 230, 118, 255),
+                2.80
+            );
+        }
+
         if (doTrigger) {
-            // Starter preview data until we wire your exact player/team/stat symbols from readelf:
-            // Loads /sdcard/PatatasPortraits/default.png and /sdcard/PatatasPortraits/logos/default.png if present.
+            g_lastWipeAt = now;
             Wipe_Trigger(
                 "PLAYER",
                 "HIGHLIGHT",
@@ -114,6 +182,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
 
         Wipe_Draw();
+        if (kDebugMode) DrawDebugBar(now);
+
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     }
@@ -140,7 +210,10 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         void* h = dlopen(info->dlpi_name, RTLD_NOLOAD);
         if (h) {
             g_getLastScorer = reinterpret_cast<GetLastScorer_t>(dlsym(h, "_Z17EVT_GetLastScorerv"));
-            if (g_getLastScorer) LOGI("resolved EVT_GetLastScorer");
+            if (g_getLastScorer) {
+                g_foundScorer = true;
+                LOGI("resolved EVT_GetLastScorer");
+            }
         }
     }
 
@@ -197,7 +270,7 @@ static void* HookThread(void*) {
 
 __attribute__((constructor))
 static void libpwipe_init() {
-    LOGI("lightweight libpwipe loaded");
+    LOGI("lightweight libpwipe loaded (debug=%d)", kDebugMode ? 1 : 0);
     pthread_t t;
     if (pthread_create(&t, nullptr, HookThread, nullptr) == 0) pthread_detach(t);
 }
