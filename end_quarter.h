@@ -225,11 +225,13 @@ inline ImU32 LiftTextColor(ImU32 col) {
 inline void EndQuarter_Draw() {
     if (!g_eq.active) return;
     const double elapsed = ImGui::GetTime() - g_eq.start;
-    const double maxDur  = g_eq.data.isStart ? 3.0 : kEqMaxSec;
+    const double maxDur  = g_eq.data.isStart ? 1.9 : kEqMaxSec;
     if (elapsed < 0.0 || elapsed >= maxDur) { g_eq.active = false; return; }
 
-    const float inT   = std::min(static_cast<float>(elapsed / 0.30), 1.0f);
-    const float outT  = std::min(static_cast<float>((maxDur - elapsed) / 0.25), 1.0f);
+    const double inDur   = g_eq.data.isStart ? 0.18 : 0.30;
+    const double outDur  = g_eq.data.isStart ? 0.18 : 0.25;
+    const float inT   = std::min(static_cast<float>(elapsed / inDur), 1.0f);
+    const float outT  = std::min(static_cast<float>((maxDur - elapsed) / outDur), 1.0f);
     const float eIn   = wipe_detail::EaseOutCubic(inT);
     const float eOut  = (outT < 1.0f) ? (1.0f - wipe_detail::EaseInCubic(1.0f - outT)) : 1.0f;
     const float alpha = std::max(0.0f, std::min(eIn, eOut));

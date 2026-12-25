@@ -112,6 +112,9 @@ static GameEvent_t    g_origGameEndedVoid  = nullptr;
 static HalftimeDraw_t g_origHalftimeDraw   = nullptr;
 static GetTeam_t      g_getHomeTeam      = nullptr;
 static GetTeam_t      g_getAwayTeam      = nullptr;
+using GetQuarter_t = int (*)();
+static GetQuarter_t   g_getQuarter       = nullptr;
+static double         g_sbLastClockTickAt = 0.0;
 static GetStarter_t   g_getStarter       = nullptr;
 static GetStarter_t   g_getTeamPlayer    = nullptr;
 static GetScore_t     g_getHomeScore     = nullptr;
@@ -374,44 +377,69 @@ static bool IsMapped(const void* p, size_t n) {
     return msync(reinterpret_cast<void*>(start), reinterpret_cast<uintptr_t>(p) + n - start, MS_ASYNC) == 0;
 }
 
-// Matches scorer PLAYERDATA* across teams 0..127: pointer first, then uniqueId [pd + 0x192], then first+last name
+// Matches scorer PLAYERDATA*: checks active Away/Home teams FIRST to avoid roster collisions (e.g. PODZIEMSKI->SUNS), then 0..127
 static const void* FindTeamForPlayer(const void* pd) {
     g_teamIdx = -1;
-    if (!g_getTeamByIndex || !IsPlausiblePtr(pd)) return nullptr;
+    if (!IsPlausiblePtr(pd)) return nullptr;
     const uint8_t* pb = reinterpret_cast<const uint8_t*>(pd);
     const uint16_t scorerUid = *reinterpret_cast<const uint16_t*>(pb + 0x192);
     char fn[32] = "", ln[32] = "";
     const bool hasName = SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(pb + 0x08), fn, sizeof(fn)) &&
                          SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(pb + 0x00), ln, sizeof(ln));
 
+    auto matchInTeam = [&](const void* team, bool& outUid, bool& outName) -> bool {
+        outUid = false;
+        outName = false;
+        if (!IsPlausiblePtr(team) || !IsMapped(team, 0xe2)) return false;
+        const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
+        const uint8_t count = tb[0xe1];
+        if (count == 0 || count > 20) return false;
+        const void* const* roster = reinterpret_cast<const void* const*>(tb);
+        for (int i = 0; i < static_cast<int>(count); ++i) {
+            const void* rp = roster[i];
+            if (rp == pd) return true;
+            if (!IsPlausiblePtr(rp) || !IsMapped(rp, 0x194)) continue;
+            const uint8_t* rb = reinterpret_cast<const uint8_t*>(rp);
+            if (scorerUid != 0 && *reinterpret_cast<const uint16_t*>(rb + 0x192) == scorerUid) outUid = true;
+            char rfn[32] = "", rln[32] = "";
+            if (hasName &&
+                SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(rb + 0x08), rfn, sizeof(rfn)) &&
+                SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(rb + 0x00), rln, sizeof(rln)) &&
+                std::strcmp(fn, rfn) == 0 && std::strcmp(ln, rln) == 0) {
+                outName = true;
+            }
+        }
+        return false;
+    };
+
+    // Pass 1: active Away/Home teams (prevents wrong-team wipe matches)
+    const void* activeTeams[2] = {
+        g_getAwayTeam ? g_getAwayTeam() : nullptr,
+        g_getHomeTeam ? g_getHomeTeam() : nullptr
+    };
+    const void* activeUid = nullptr;
+    const void* activeName = nullptr;
+    for (int k = 0; k < 2; ++k) {
+        if (!activeTeams[k]) continue;
+        bool u = false, n = false;
+        if (matchInTeam(activeTeams[k], u, n)) return activeTeams[k];
+        if (u && !activeUid) activeUid = activeTeams[k];
+        if (n && !activeName) activeName = activeTeams[k];
+    }
+    if (activeUid) return activeUid;
+    if (activeName) return activeName;
+
+    // Pass 2: fallback scan across all teams 0..127
+    if (!g_getTeamByIndex) return nullptr;
     const void* uidTeam  = nullptr;
     const void* nameTeam = nullptr;
     int uidIdx = -1, nameIdx = -1;
     for (int tIdx = 0; tIdx < 128; ++tIdx) {
         const void* team = g_getTeamByIndex(tIdx);
-        if (!IsPlausiblePtr(team) || !IsMapped(team, 0xe2)) continue;
-        const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
-        const uint8_t count = tb[0xe1];
-        if (count == 0 || count > 20) continue;
-        const void* const* roster = reinterpret_cast<const void* const*>(tb);
-        for (int i = 0; i < static_cast<int>(count); ++i) {
-            const void* rp = roster[i];
-            if (rp == pd) { g_teamIdx = tIdx; return team; }
-            if (!IsPlausiblePtr(rp) || !IsMapped(rp, 0x194)) continue;
-            const uint8_t* rb = reinterpret_cast<const uint8_t*>(rp);
-            if (!uidTeam && scorerUid != 0 && *reinterpret_cast<const uint16_t*>(rb + 0x192) == scorerUid) {
-                uidTeam = team;
-                uidIdx  = tIdx;
-            }
-            char rfn[32] = "", rln[32] = "";
-            if (!nameTeam && hasName &&
-                SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(rb + 0x08), rfn, sizeof(rfn)) &&
-                SafeReadUtf16Upper(*reinterpret_cast<const void* const*>(rb + 0x00), rln, sizeof(rln)) &&
-                std::strcmp(fn, rfn) == 0 && std::strcmp(ln, rln) == 0) {
-                nameTeam = team;
-                nameIdx  = tIdx;
-            }
-        }
+        bool u = false, n = false;
+        if (matchInTeam(team, u, n)) { g_teamIdx = tIdx; return team; }
+        if (u && !uidTeam) { uidTeam = team; uidIdx = tIdx; }
+        if (n && !nameTeam) { nameTeam = team; nameIdx = tIdx; }
     }
     g_teamIdx = uidTeam ? uidIdx : nameIdx;
     return uidTeam ? uidTeam : nameTeam;
@@ -774,7 +802,8 @@ static bool ReadTeamBoxScore(const void* team, int score, ReportTeamStats& out) 
         const int tpm = std::max(0, g_get3pm ? g_get3pm(pd) : 0);
         const int ftm = std::max(0, g_getFtm ? g_getFtm(pd) : 0);
         const int pmRaw = g_getPm ? g_getPm(pd) : 0;
-        const int pm = (pmRaw >= -80 && pmRaw <= 80) ? pmRaw : 0;
+        const int maxPmBound = std::max(1, out.score + ((g_getAwayScore && g_getHomeScore) ? std::max(0, g_getAwayScore() + g_getHomeScore()) : 0));
+        const int pm = (pmRaw >= -maxPmBound && pmRaw <= maxPmBound) ? pmRaw : 0;
 
         // Skip dummy/sentinel slots that return impossible shooting stats (e.g. fgm=1, 3pm=1, ftm=1 with pts=0)
         const bool statsValid = (fgm * 2 <= pts) && (tpm * 3 <= pts) && (ftm <= pts);
@@ -934,7 +963,7 @@ static void FillSbPlayerSlot(const void* pd, SbPlayerSlot& out) {
     out.fgm = g_getFgm ? std::max(0, g_getFgm(pd)) : 0;
     out.tpm = g_get3pm ? std::max(0, g_get3pm(pd)) : 0;
     out.ftm = g_getFtm ? std::max(0, g_getFtm(pd)) : 0;
-    { const int pmRaw = g_getPm ? g_getPm(pd) : 0; out.plusMinus = (pmRaw >= -80 && pmRaw <= 80) ? pmRaw : 0; }
+    { const int pmRaw = g_getPm ? g_getPm(pd) : 0; const int maxPm = (g_sb.away.score + g_sb.home.score > 0) ? (g_sb.away.score + g_sb.home.score) : 80; out.plusMinus = (pmRaw >= -maxPm && pmRaw <= maxPm) ? pmRaw : 0; }
     out.valid = true;
 }
 
@@ -1036,10 +1065,13 @@ static void hooked_GameClockTick(int a, int b) {
     if (g_origGameClockTick) g_origGameClockTick(a, b);
     // GameClockTick args vary slightly across builds; accept plausible remaining seconds
     const int cand = (a >= 0 && a <= 900) ? a : ((b >= 0 && b <= 900) ? b : -1);
+    const double tickNow = MonotonicNowSec();
     pthread_mutex_lock(&g_wipeMutex);
-    g_sbInGameSet     = true;
-    g_sbPendingInGame = true;
+    g_sbLastClockTickAt = tickNow;
+    g_sbInGameSet       = true;
+    g_sbPendingInGame   = true;
     if (cand >= 0) g_sbPendingClock = cand;
+    if (g_eq.active && g_eq.data.isStart && (tickNow - g_lastEqAt) >= 0.85) g_eqDismiss = true;
     pthread_mutex_unlock(&g_wipeMutex);
 }
 static void hooked_ShotClockTick(int sec) {
@@ -1090,7 +1122,7 @@ static void hooked_TimeoutEnd() {
     pthread_mutex_unlock(&g_wipeMutex);
 }
 static void QueueSbViolToast(const char* callName, double dur);
-static void QueueSbFoulToast(const char* callName, const char* badge, void* foulerAiOrPd, double dur);
+static void QueueSbFoulToast(const char* callName, const char* badge, void* foulerAiOrPd, double dur, void* altPtr = nullptr);
 
 static void hooked_ViolShotClock() {
     if (g_origViolShotClock) g_origViolShotClock();
@@ -1231,7 +1263,7 @@ static void QueueSbViolToast(const char* callName, double dur) {
     pthread_mutex_unlock(&g_wipeMutex);
 }
 
-static void QueueSbFoulToast(const char* callName, const char* badge, void* foulerAiOrPd, double dur) {
+static void QueueSbFoulToast(const char* callName, const char* badge, void* foulerAiOrPd, double dur, void* altPtr) {
     if (!callName || !callName[0]) return;
     static double s_lastFoulAt = -100.0;
     static char   s_lastFoulTxt[48] = "";
@@ -1243,21 +1275,31 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
     bool inBonus = false;
     ImU32 teamCol = IM_COL32(0, 119, 192, 255);
 
-    const void* pd = nullptr;
-    if (IsPlausiblePtr(foulerAiOrPd)) {
+    auto tryResolve = [&](void* cand) -> const void* {
+        if (!IsPlausiblePtr(cand)) return nullptr;
         if (g_defGetPlayerData) {
-            const void* resolved = g_defGetPlayerData(foulerAiOrPd);
-            if (IsPlausiblePtr(resolved)) pd = resolved;
+            const void* resolved = g_defGetPlayerData(cand);
+            if (IsPlausiblePtr(resolved) && IsMapped(resolved, 0x194)) {
+                SbPlayerSlot test{};
+                FillSbPlayerSlot(resolved, test);
+                if (test.valid) { slot = test; return resolved; }
+            }
+            return nullptr; // Do NOT cast raw AIPLAYER* to PLAYERDATA*
         }
-        if (!pd) pd = foulerAiOrPd;
-    }
+        // Only treat cand directly as PLAYERDATA* if it is provably in a live team roster
+        if (IsMapped(cand, 0x194) && FindTeamForPlayer(cand) != nullptr) {
+            SbPlayerSlot direct{};
+            FillSbPlayerSlot(cand, direct);
+            if (direct.valid) { slot = direct; return cand; }
+        }
+        return nullptr;
+    };
 
-    if (pd) {
-        FillSbPlayerSlot(pd, slot);
-        if (slot.valid && g_getPlayerFouls) {
-            const int pfRaw = g_getPlayerFouls(pd);
-            if (pfRaw >= 0 && pfRaw <= 99) pf = pfRaw;
-        }
+    const void* pd = tryResolve(foulerAiOrPd);
+    if (!pd && altPtr) pd = tryResolve(altPtr);
+    if (pd && slot.valid && g_getPlayerFouls) {
+        const int pfRaw = g_getPlayerFouls(pd);
+        if (pfRaw >= 0 && pfRaw <= 99) pf = pfRaw;
     }
 
     const int q = std::clamp(g_sb.quarter, 1, 4);
@@ -1332,35 +1374,35 @@ static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur)
 }
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
-    QueueSbFoulToast("SHOOTING FOUL", "PF", a, 3.6); // swap a/b if shooter shown
+    QueueSbFoulToast("SHOOTING FOUL", "PF", a, 3.6, b);
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
     if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
-    QueueSbFoulToast("BLOCKING FOUL", "PF", a, 3.6); // swap a/b if shooter shown
+    QueueSbFoulToast("BLOCKING FOUL", "PF", a, 3.6, b);
 }
 static void hooked_EvtGChargeFoul(void* a, void* b) {
     if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", a, 3.6); // swap a/b if shooter shown
+    QueueSbFoulToast("CHARGING FOUL", "OFF", a, 3.6, b);
 }
 static void hooked_EvtGCharge(void* a, void* b) {
     if (g_origEvtGCharge) g_origEvtGCharge(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", a, 3.6); // swap a/b if shooter shown
+    QueueSbFoulToast("CHARGING FOUL", "OFF", a, 3.6, b);
 }
 static void hooked_EvtGReachFoul(void* a, void* b) {
     if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
-    QueueSbFoulToast("REACHING FOUL", "PF", a, 3.4); // swap a/b if shooter shown
+    QueueSbFoulToast("REACHING FOUL", "PF", a, 3.4, b);
 }
 static void hooked_EvtGLooseFoul(void* a, void* b) {
     if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
-    QueueSbFoulToast("LOOSE BALL FOUL", "PF", a, 3.4); // swap a/b if shooter shown
+    QueueSbFoulToast("LOOSE BALL FOUL", "PF", a, 3.4, b);
 }
 static void hooked_EvtGOverBack(void* a, void* b) {
     if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
-    QueueSbFoulToast("OVER THE BACK", "PF", a, 3.6); // swap a/b if shooter shown
+    QueueSbFoulToast("OVER THE BACK", "PF", a, 3.6, b);
 }
 static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
     if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
-    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", a, 3.8); // swap a/b if shooter shown
+    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", a, 3.8, b);
 }
 static void hooked_EvtGTechFoul(void* a) {
     if (g_origEvtGTechFoul) g_origEvtGTechFoul(a);
@@ -1368,7 +1410,7 @@ static void hooked_EvtGTechFoul(void* a) {
 }
 static void hooked_EvtDefOffball(void* a, void* b) {
     if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
-    QueueSbFoulToast("OFF-BALL FOUL", "PF", a, 3.4); // swap a/b if shooter shown
+    QueueSbFoulToast("OFF-BALL FOUL", "PF", a, 3.4, b);
 }
 static void hooked_EvtGTravel(void* p) {
     QueueSbViolToast("TRAVELING", 2.8);
@@ -1820,8 +1862,23 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             }
             if (monoNow - g_sbLastRefreshAt >= 0.25) {
                 g_sbLastRefreshAt = monoNow;
-                if (g_getAwayTeam) RefreshSbTeamInfo(g_getAwayTeam(), g_sb.away, false);
-                if (g_getHomeTeam) RefreshSbTeamInfo(g_getHomeTeam(), g_sb.home, true);
+                if (g_getQuarter) {
+                    const int liveQ = g_getQuarter();
+                    if (liveQ >= 1 && liveQ <= 12) g_sb.quarter = liveQ;
+                }
+                const void* curAway = g_getAwayTeam ? g_getAwayTeam() : nullptr;
+                const void* curHome = g_getHomeTeam ? g_getHomeTeam() : nullptr;
+                if (!curAway || !curHome) {
+                    g_sb.inGame = false;
+                } else {
+                    RefreshSbTeamInfo(curAway, g_sb.away, false);
+                    RefreshSbTeamInfo(curHome, g_sb.home, true);
+                    // Guard against lingering scorebug in Quick Game / main menus when no match clock is active
+                    if (!g_sb.isPaused && !g_sb.inQuarterBreak && g_sbLastClockTickAt > 0.0 &&
+                        (monoNow - g_sbLastClockTickAt) > 10.0 && g_sb.away.score == 0 && g_sb.home.score == 0) {
+                        g_sb.inGame = false;
+                    }
+                }
             }
             if (!g_sb.suppressHud) Scorebug_Draw();
         }
@@ -2075,6 +2132,10 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_localizeGet    = reinterpret_cast<LocalizeGet_t>(dlsym(h, "_ZN10VCLOCALIZE9GetStringE10string_crc"));
             g_getHomeTeam    = reinterpret_cast<GetTeam_t>(dlsym(h, "_Z20GameData_GetHomeTeamv"));
             g_getAwayTeam    = reinterpret_cast<GetTeam_t>(dlsym(h, "_Z20GameData_GetAwayTeamv"));
+            g_getQuarter     = reinterpret_cast<GetQuarter_t>(dlsym(h, "_Z14REF_GetQuarterv"));
+            if (!g_getQuarter) g_getQuarter = reinterpret_cast<GetQuarter_t>(dlsym(h, "_Z19GameData_GetQuarterv"));
+            if (!g_getQuarter) g_getQuarter = reinterpret_cast<GetQuarter_t>(dlsym(h, "_Z16REF_GetPeriodNumv"));
+            if (!g_getQuarter) g_getQuarter = reinterpret_cast<GetQuarter_t>(dlsym(h, "_Z22GameData_GetCurrentQtrv"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
             g_getHomeScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetHomeTeamScorev"));
             g_getAwayScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetAwayTeamScorev"));
