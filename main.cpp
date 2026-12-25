@@ -20,9 +20,12 @@
 #include "hud_font_data.h"
 #include "narrow_font_data.h"
 #include "name_font_data.h"
+#include "eurostile_font_data.h"
+#include "barlow_cond_font_data.h"
 #include "player_wipe.h"
 #include "halftime_report.h"
 #include "title_card.h"
+#include "scorebug.h"
 
 #define LOG_TAG "libpwipe"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -38,6 +41,8 @@ static constexpr bool kHideDefaultWipe = true;
 static constexpr bool kHideDefaultLineup = true;
 // Skip default HalftimeShowState_Menu_Draw when custom Halftime Report is active
 static constexpr bool kHideDefaultHalftime = true;
+// Suppress default 2K scorebug, flyouts, violations & substitution popup
+static constexpr bool kHideDefaultScorebug = true;
 
 // Exact hook symbol observed in original libpwipe.so
 static const char* kWipeDrawSym = "_Z9Wipe_DrawP4WIPE";
@@ -111,6 +116,47 @@ static GetScore_t     g_getHomeScore     = nullptr;
 static GetScore_t     g_origPregameGetMode = nullptr;
 static GetScore_t     g_getAwayScore     = nullptr;
 
+// Phase 4 Scorebug getters & hooks (verified from sb_syms.txt & hide_sb_syms.txt)
+using GetShotClock_t    = float (*)();
+using InBonus_t         = bool (*)(const void* teamData);
+using TeamStatInt_t     = int (*)(int isHome, int period);
+using SbVoidFn_t        = void (*)(void* self);
+using SbFlyout_t        = void (*)(void* self, int panel, int text, float a, float b);
+using SbViolReq_t       = void (*)(void* self, float a, float b, uint32_t c1, uint32_t c2, uint32_t c3);
+using SbSetupFlyout_t   = void (*)(void* self, int panel, int text);
+using ClockTick2_t      = void (*)(int a, int b);
+using ShotClockTick_t   = void (*)(int sec);
+using ShotClockReset_t  = void (*)(float sec);
+using PerformSub_t      = void (*)(void* aiTeam, const void* p1, const void* p2);
+using TimeoutCalled_t   = void (*)(void* aiTeam, int a, int b, int c, int d);
+using VoidNoArg_t       = void (*)();
+using ViolPlayer_t      = void (*)(void* aiPlayer);
+
+static GetShotClock_t    g_getShotClock        = nullptr;
+static InBonus_t         g_inBonus             = nullptr;
+static TeamStatInt_t     g_getTeamFouls        = nullptr;
+static TeamStatInt_t     g_getTeamTO           = nullptr;
+
+static SbVoidFn_t        g_origSbAutoShow      = nullptr;
+static SbVoidFn_t        g_origSbShowInternal  = nullptr;
+static SbFlyout_t        g_origSbFlyoutReq     = nullptr;
+static SbViolReq_t       g_origSbViolReq       = nullptr;
+static SbSetupFlyout_t   g_origSbSetupFlyout   = nullptr;
+static VoidNoArg_t       g_origSubOverlayShow  = nullptr;
+
+static ClockTick2_t      g_origGameClockTick   = nullptr;
+static ShotClockTick_t   g_origShotClockTick   = nullptr;
+static ShotClockReset_t  g_origShotClockReset  = nullptr;
+static PerformSub_t      g_origPerformSub      = nullptr;
+static TimeoutCalled_t   g_origTimeoutCalled   = nullptr;
+static VoidNoArg_t       g_origTimeoutEnd      = nullptr;
+static VoidNoArg_t       g_origViolShotClock   = nullptr;
+static VoidNoArg_t       g_origViolBackcourt   = nullptr;
+static ViolPlayer_t      g_origViolThreeSec    = nullptr;
+static ViolPlayer_t      g_origViolFiveSec     = nullptr;
+static VoidNoArg_t       g_origViolEightSec    = nullptr;
+static ViolPlayer_t      g_origViolDefInKey    = nullptr;
+
 static bool g_imguiInitialized = false;
 static volatile bool g_hookedEgl    = false;
 static volatile bool g_hookedWipe   = false;
@@ -156,6 +202,25 @@ static int               g_qHome[4]       = {};
 static bool              g_qFilled[4]     = {};
 static int               g_prevAwayScore  = 0;
 static int               g_prevHomeScore  = 0;
+
+// Phase 4 Scorebug pending event state (guarded by g_wipeMutex)
+static bool         g_sbPendingInGame  = false;
+static bool         g_sbInGameSet      = false;
+static int          g_sbPendingQtr     = 1;
+static int          g_sbPendingClock   = -1;
+static int          g_sbPendingShot    = -1;
+static bool         g_sbSubPending     = false;
+static bool         g_sbSubIsAway      = true;
+static SbPlayerSlot g_sbPendingSubIn   = {};
+static SbPlayerSlot g_sbPendingSubOut  = {};
+static bool         g_sbPillPending    = false;
+static SbPillMode   g_sbPendingPillMode = SB_PILL_NONE;
+static char         g_sbPendingPillTxt[64] = "";
+static double       g_sbPendingPillDur = 3.0;
+static bool         g_sbTimeoutDismiss = false;
+static int          g_sbPrevAwayScore  = -1;
+static int          g_sbPrevHomeScore  = -1;
+static double       g_sbLastRefreshAt  = -100.0;
 static double         g_lastWipeCallSec   = -100.0;
 static double         g_lastIntroStartSec = -100.0;
 
@@ -762,9 +827,206 @@ static void TriggerFinalBanner(const char* src) {
         g_eqPending     = true;
         g_eqDismiss     = false;
         g_lastEqAt      = t;
+        g_sbInGameSet     = true;
+        g_sbPendingInGame = false;
         pthread_mutex_unlock(&g_wipeMutex);
     }
 }
+
+
+// ==================== PHASE 4 SCOREBUG HELPERS & HOOKS ====================
+static void FillSbPlayerSlot(const void* pd, SbPlayerSlot& out) {
+    out = {};
+    LiveScorerData snap{};
+    if (!ReadPlayerDataSnapshot(pd, snap)) return;
+    std::snprintf(out.firstName, sizeof(out.firstName), "%s", snap.firstName);
+    std::snprintf(out.lastName,  sizeof(out.lastName),  "%s", snap.lastName);
+    std::snprintf(out.portraitKey, sizeof(out.portraitKey), "%s", snap.portraitKey);
+    // Extract position token before " |"
+    const char* bar = std::strstr(snap.posNum, " |");
+    if (bar && bar > snap.posNum) {
+        size_t len = std::min(static_cast<size_t>(bar - snap.posNum), sizeof(out.pos) - 1);
+        std::memcpy(out.pos, snap.posNum, len);
+        out.pos[len] = '\0';
+    }
+    out.jersey = g_getJersey ? std::clamp(g_getJersey(pd), 0, 99) : 0;
+    out.pts = g_getPts ? std::max(0, g_getPts(pd)) : snap.pts;
+    out.reb = g_getReb ? std::max(0, g_getReb(pd)) : snap.reb;
+    out.ast = g_getAst ? std::max(0, g_getAst(pd)) : snap.ast;
+    out.fgm = g_getFgm ? std::max(0, g_getFgm(pd)) : 0;
+    out.tpm = g_get3pm ? std::max(0, g_get3pm(pd)) : 0;
+    out.ftm = g_getFtm ? std::max(0, g_getFtm(pd)) : 0;
+    out.plusMinus = g_getPm ? g_getPm(pd) : 0;
+    out.valid = true;
+}
+
+static void RefreshSbTeamInfo(const void* team, SbTeamInfo& out, bool isHome) {
+    if (!IsPlausiblePtr(team) || !IsMapped(team, 0xe2)) return;
+    const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
+    char shortName[48] = "", fullName[48] = "";
+    const bool hasShort = ReadTeamName(tb, 0xc4, 0xa8, shortName, sizeof(shortName));
+    const bool hasFull  = ReadTeamName(tb, 0xc0, 0xa0, fullName, sizeof(fullName));
+    const NbaNick* nick = hasShort ? MatchNick(shortName) : nullptr;
+    if (!nick && hasFull) nick = MatchNick(fullName);
+    if (nick) {
+        size_t i = 0;
+        for (; nick->key[i] && i + 1 < sizeof(out.teamName); ++i)
+            out.teamName[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(nick->key[i])));
+        out.teamName[i] = '\0';
+        std::snprintf(out.logoKey, sizeof(out.logoKey), "%s", nick->key);
+        out.primary   = IM_COL32(29, 66, 138, 255);
+        out.secondary = IM_COL32(255, 255, 255, 255);
+        for (const auto& entry : kNbaColors) {
+            if (std::strcmp(out.logoKey, entry.key) == 0) {
+                out.primary   = entry.primary;
+                out.secondary = entry.secondary;
+                break;
+            }
+        }
+    } else if (hasShort || hasFull) {
+        const char* name = hasShort ? shortName : fullName;
+        std::snprintf(out.teamName, sizeof(out.teamName), "%s", name);
+        MakeCleanKey(name, nullptr, out.logoKey, sizeof(out.logoKey));
+    }
+    report_detail::MakeAbbrev(out.teamName, out.logoKey, out.abbrev, sizeof(out.abbrev));
+
+    if (g_getTeamFouls) {
+        const int f = g_getTeamFouls(isHome ? 1 : 0, std::clamp(g_sb.quarter, 1, 4));
+        if (f >= 0 && f <= 99) out.fouls = f;
+    }
+    if (g_getTeamTO) {
+        const int tLeft = g_getTeamTO(isHome ? 1 : 0, std::clamp(g_sb.quarter, 1, 4));
+        if (tLeft >= 0 && tLeft <= 10) out.timeoutsLeft = std::clamp(tLeft, 0, 7);
+    }
+    if (g_inBonus) {
+        out.prevBonus = out.inBonus;
+        out.inBonus   = g_inBonus(team);
+        if (out.inBonus && !out.prevBonus && out.abbrev[0]) {
+            char btxt[64];
+            std::snprintf(btxt, sizeof(btxt), "%s IN THE BONUS", out.abbrev);
+            Scorebug_TriggerPill(SB_PILL_BONUS, btxt, 3.0);
+        }
+    }
+}
+
+static void QueueSbPill(SbPillMode mode, const char* text, double dur) {
+    pthread_mutex_lock(&g_wipeMutex);
+    g_sbPillPending     = true;
+    g_sbPendingPillMode = mode;
+    std::snprintf(g_sbPendingPillTxt, sizeof(g_sbPendingPillTxt), "%s", text);
+    g_sbPendingPillDur  = dur;
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+
+// Suppression hooks
+static void hooked_SbAutoShow(void* self) {
+    if (kHideDefaultScorebug) return;
+    if (g_origSbAutoShow) g_origSbAutoShow(self);
+}
+static void hooked_SbShowInternal(void* self) {
+    if (kHideDefaultScorebug) return;
+    if (g_origSbShowInternal) g_origSbShowInternal(self);
+}
+static void hooked_SbFlyoutRequest(void* self, int panel, int text, float a, float b) {
+    if (kHideDefaultScorebug) return;
+    if (g_origSbFlyoutReq) g_origSbFlyoutReq(self, panel, text, a, b);
+}
+static void hooked_SbViolationRequest(void* self, float a, float b, uint32_t c1, uint32_t c2, uint32_t c3) {
+    if (kHideDefaultScorebug) return;
+    if (g_origSbViolReq) g_origSbViolReq(self, a, b, c1, c2, c3);
+}
+static void hooked_SbSetupFlyout(void* self, int panel, int text) {
+    if (kHideDefaultScorebug) return;
+    if (g_origSbSetupFlyout) g_origSbSetupFlyout(self, panel, text);
+}
+static void hooked_SubOverlayShow() {
+    if (kHideDefaultScorebug) return;
+    if (g_origSubOverlayShow) g_origSubOverlayShow();
+}
+
+// Live event hooks
+static void hooked_GameClockTick(int a, int b) {
+    if (g_origGameClockTick) g_origGameClockTick(a, b);
+    // GameClockTick args vary slightly across builds; accept plausible remaining seconds
+    const int cand = (a >= 0 && a <= 900) ? a : ((b >= 0 && b <= 900) ? b : -1);
+    pthread_mutex_lock(&g_wipeMutex);
+    g_sbInGameSet     = true;
+    g_sbPendingInGame = true;
+    if (cand >= 0) g_sbPendingClock = cand;
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+static void hooked_ShotClockTick(int sec) {
+    if (g_origShotClockTick) g_origShotClockTick(sec);
+    if (sec >= 0 && sec <= 35) {
+        pthread_mutex_lock(&g_wipeMutex);
+        g_sbPendingShot = sec;
+        pthread_mutex_unlock(&g_wipeMutex);
+    }
+}
+static void hooked_ShotClockReset(float sec) {
+    if (g_origShotClockReset) g_origShotClockReset(sec);
+    const int sVal = static_cast<int>(sec + 0.5f);
+    if (sVal >= 0 && sVal <= 35) {
+        pthread_mutex_lock(&g_wipeMutex);
+        g_sbPendingShot = sVal;
+        pthread_mutex_unlock(&g_wipeMutex);
+    }
+}
+static void hooked_PerformSubstitution(void* aiTeam, const void* p1, const void* p2) {
+    if (g_origPerformSub) g_origPerformSub(aiTeam, p1, p2);
+    if (!IsPlausiblePtr(p1) && !IsPlausiblePtr(p2)) return;
+    SbPlayerSlot sOut{}, sIn{};
+    FillSbPlayerSlot(p1, sOut);
+    FillSbPlayerSlot(p2, sIn);
+    if (!sIn.valid && !sOut.valid) return;
+    bool isAway = true;
+    if (g_getHomeTeam && g_getTeamByIndex) {
+        const void* homeT = g_getHomeTeam();
+        const void* pTeam = FindTeamForPlayer(sIn.valid ? p2 : p1);
+        if (homeT && pTeam == homeT) isAway = false;
+    }
+    pthread_mutex_lock(&g_wipeMutex);
+    g_sbSubPending    = true;
+    g_sbSubIsAway     = isAway;
+    g_sbPendingSubOut = sOut;
+    g_sbPendingSubIn  = sIn;
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+static void hooked_TimeoutCalled(void* aiTeam, int a, int b, int c, int d) {
+    if (g_origTimeoutCalled) g_origTimeoutCalled(aiTeam, a, b, c, d);
+    QueueSbPill(SB_PILL_TIMEOUT, "TIMEOUT Â· FULL", 8.0);
+}
+static void hooked_TimeoutEnd() {
+    if (g_origTimeoutEnd) g_origTimeoutEnd();
+    pthread_mutex_lock(&g_wipeMutex);
+    g_sbTimeoutDismiss = true;
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+static void hooked_ViolShotClock() {
+    if (g_origViolShotClock) g_origViolShotClock();
+    QueueSbPill(SB_PILL_VIOL, "SHOT CLOCK VIOLATION", 3.0);
+}
+static void hooked_ViolBackcourt() {
+    if (g_origViolBackcourt) g_origViolBackcourt();
+    QueueSbPill(SB_PILL_VIOL, "BACKCOURT VIOLATION", 3.0);
+}
+static void hooked_ViolThreeSec(void* p) {
+    if (g_origViolThreeSec) g_origViolThreeSec(p);
+    QueueSbPill(SB_PILL_VIOL, "3-SECOND VIOLATION", 3.0);
+}
+static void hooked_ViolFiveSec(void* p) {
+    if (g_origViolFiveSec) g_origViolFiveSec(p);
+    QueueSbPill(SB_PILL_VIOL, "5-SECOND VIOLATION", 3.0);
+}
+static void hooked_ViolEightSec() {
+    if (g_origViolEightSec) g_origViolEightSec();
+    QueueSbPill(SB_PILL_VIOL, "8-SECOND VIOLATION", 3.0);
+}
+static void hooked_ViolDefInKey(void* p) {
+    if (g_origViolDefInKey) g_origViolDefInKey(p);
+    QueueSbPill(SB_PILL_VIOL, "DEFENSIVE 3 SECONDS", 3.0);
+}
+// =========================================================================
 
 static uintptr_t hooked_GameEndedInt(int reason) {
     const uintptr_t r = g_origGameEndedInt ? g_origGameEndedInt(reason) : 0;
@@ -843,7 +1105,12 @@ static uintptr_t hooked_QuarterStart(int quarter) {
     g_eqDismiss     = true;
     g_htPending     = false;
     g_htDismiss     = true;
+    g_sbInGameSet     = true;
+    g_sbPendingInGame = true;
+    g_sbPendingQtr    = quarter;
     if (quarter == 1) {
+        g_sbPrevAwayScore = 0;
+        g_sbPrevHomeScore = 0;
         for (int i = 0; i < 4; ++i) { g_qAway[i] = 0; g_qHome[i] = 0; g_qFilled[i] = false; }
         g_prevAwayScore = 0;
         g_prevHomeScore = 0;
@@ -917,6 +1184,11 @@ static void InitImGui(int width, int height) {
     static const ImWchar kDigitRanges[] = { '0', '9', 0 }; // must outlive the atlas build
     g_wipeDigitFont = io.Fonts->AddFontFromMemoryTTF(
         const_cast<unsigned char*>(g_digitFontData), static_cast<int>(g_digitFontDataSize), 192.0f, &fontCfg, kDigitRanges);
+
+    g_sbWideFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_eurostileFontData), static_cast<int>(g_eurostileFontDataSize), 96.0f, &fontCfg);
+    g_sbCondFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_barlowCondFontData), static_cast<int>(g_barlowCondFontDataSize), 64.0f, &fontCfg);
 
     ImGui::StyleColorsDark();
     ImGui_ImplOpenGL3_Init("#version 300 es");
@@ -1022,10 +1294,28 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     const bool lineupWaiting = g_lineupPending;
     const bool eqWaiting     = g_eqPending;
     const bool htWaiting     = g_htPending;
+    if (g_sbInGameSet) { g_sb.inGame = g_sbPendingInGame; g_sbInGameSet = false; }
+    if (g_sbPendingQtr > 0) g_sb.quarter = g_sbPendingQtr;
+    if (g_sbPendingClock >= 0) { g_sb.clockSec = g_sbPendingClock; g_sb.hasClock = true; g_sbPendingClock = -1; }
+    if (g_sbPendingShot >= 0)  { g_sb.shotClock = g_sbPendingShot; g_sb.hasShotClock = true; g_sbPendingShot = -1; }
+    const bool doSbSub       = g_sbSubPending;
+    const bool sbSubAway     = g_sbSubIsAway;
+    const SbPlayerSlot sbSubIn  = g_sbPendingSubIn;
+    const SbPlayerSlot sbSubOut = g_sbPendingSubOut;
+    g_sbSubPending = false;
+    const bool doSbPill      = g_sbPillPending;
+    const SbPillMode sbPMode = g_sbPendingPillMode;
+    char sbPTxt[64];
+    std::snprintf(sbPTxt, sizeof(sbPTxt), "%s", g_sbPendingPillTxt);
+    const double sbPDur      = g_sbPendingPillDur;
+    g_sbPillPending = false;
+    const bool doSbToDismiss = g_sbTimeoutDismiss;
+    g_sbTimeoutDismiss = false;
     pthread_mutex_unlock(&g_wipeMutex);
 
+    const bool sbWantDraw = g_sb.inGame && !g_title.active && !g_lineup.active && !g_ht.active && !g_eq.active && !g_wipe.active;
     if (!kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
-        !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting) {
+        !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting && !sbWantDraw) {
         EGLBoolean ok = CallNextSwap(dpy, surface);
         t_inSwap = false;
         return ok;
@@ -1062,6 +1352,44 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             );
         }
 
+        // Update & draw Prime-style Scorebug underneath fullscreen wipes/reports
+        g_sb.suppressHud = g_title.active || g_lineup.active || g_ht.active || g_eq.active || g_wipe.active;
+        if (g_sb.inGame) {
+            if (doSbSub) Scorebug_TriggerSub(sbSubAway, sbSubIn, sbSubOut);
+            if (doSbToDismiss) Scorebug_DismissTimeoutPill();
+            if (doSbPill) Scorebug_TriggerPill(sbPMode, sbPTxt, sbPDur);
+            if (g_getShotClock) {
+                const float scf = g_getShotClock();
+                if (scf >= 0.0f && scf <= 35.0f) {
+                    g_sb.shotClock = static_cast<int>(scf + 0.5f);
+                    g_sb.hasShotClock = true;
+                }
+            }
+            if (g_getAwayScore && g_getHomeScore) {
+                const int aNow = g_getAwayScore();
+                const int hNow = g_getHomeScore();
+                if (aNow >= 0 && aNow < 300) {
+                    if (g_sbPrevAwayScore >= 0 && aNow > g_sbPrevAwayScore && aNow - g_sbPrevAwayScore <= 4) {
+                        Scorebug_TriggerBurst(1, aNow - g_sbPrevAwayScore);
+                    }
+                    g_sb.away.score   = aNow;
+                    g_sbPrevAwayScore = aNow;
+                }
+                if (hNow >= 0 && hNow < 300) {
+                    if (g_sbPrevHomeScore >= 0 && hNow > g_sbPrevHomeScore && hNow - g_sbPrevHomeScore <= 4) {
+                        Scorebug_TriggerBurst(2, hNow - g_sbPrevHomeScore);
+                    }
+                    g_sb.home.score   = hNow;
+                    g_sbPrevHomeScore = hNow;
+                }
+            }
+            if (monoNow - g_sbLastRefreshAt >= 0.25) {
+                g_sbLastRefreshAt = monoNow;
+                if (g_getAwayTeam) RefreshSbTeamInfo(g_getAwayTeam(), g_sb.away, false);
+                if (g_getHomeTeam) RefreshSbTeamInfo(g_getHomeTeam(), g_sb.home, true);
+            }
+            Scorebug_Draw();
+        }
         TitleCard_Draw();
         Lineup_Draw();
         Halftime_Draw();
@@ -1314,6 +1642,10 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
             g_getHomeScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetHomeTeamScorev"));
             g_getAwayScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetAwayTeamScorev"));
+            g_getShotClock   = reinterpret_cast<GetShotClock_t>(dlsym(h, "_Z22CCH_GetTimeOnShotClockv"));
+            g_inBonus        = reinterpret_cast<InBonus_t>(dlsym(h, "_Z40PresentationHelper_Game_InBonusSituationPK8TEAMDATA"));
+            g_getTeamFouls   = reinterpret_cast<TeamStatInt_t>(dlsym(h, "_Z18AI_TeamStats_Fouls5_booli"));
+            g_getTeamTO      = reinterpret_cast<TeamStatInt_t>(dlsym(h, "_Z30AI_TeamStats_TimeoutsRemaining5_booli"));
             LOGI("lineup symbols=%d", (g_getHomeTeam && g_getAwayTeam && g_getStarter && g_getHomeScore && g_getAwayScore) ? 1 : 0);
             LOGI("localize=%d", (g_vcLocalize && g_localizeGet) ? 1 : 0);
             g_foundScorer    = (g_getLastScorer != nullptr);
@@ -1392,6 +1724,60 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origHalftimeDraw && std::strcmp(name, "_Z27HalftimeShowState_Menu_DrawP16PROCESS_INSTANCE") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_HalftimeMenuDraw),
                              reinterpret_cast<void**>(&g_origHalftimeDraw), page)) LOGI("hooked HalftimeMenuDraw");
+        } else if (!g_origSbAutoShow && std::strcmp(name, "_ZN18SCOREBUG_MAIN_GAME8AutoShowEv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_SbAutoShow),
+                             reinterpret_cast<void**>(&g_origSbAutoShow), page)) LOGI("hooked SbAutoShow");
+        } else if (!g_origSbShowInternal && std::strcmp(name, "_ZN18SCOREBUG_MAIN_GAME12ShowInternalEv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_SbShowInternal),
+                             reinterpret_cast<void**>(&g_origSbShowInternal), page)) LOGI("hooked SbShowInternal");
+        } else if (!g_origSbFlyoutReq && std::strcmp(name, "_ZN8SCOREBUG13FlyoutRequestENS_12FLYOUT_PANELENS_11FLYOUT_TEXTEff") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_SbFlyoutRequest),
+                             reinterpret_cast<void**>(&g_origSbFlyoutReq), page)) LOGI("hooked SbFlyoutRequest");
+        } else if (!g_origSbViolReq && std::strcmp(name, "_ZN8SCOREBUG16ViolationRequestEff10string_crcS0_S0_") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_SbViolationRequest),
+                             reinterpret_cast<void**>(&g_origSbViolReq), page)) LOGI("hooked SbViolationRequest");
+        } else if (!g_origSbSetupFlyout && std::strcmp(name, "_ZN18SCOREBUG_MAIN_GAME11SetupFlyoutEN8SCOREBUG12FLYOUT_PANELENS0_11FLYOUT_TEXTE") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_SbSetupFlyout),
+                             reinterpret_cast<void**>(&g_origSbSetupFlyout), page)) LOGI("hooked SbSetupFlyout");
+        } else if (!g_origSubOverlayShow && std::strcmp(name, "_Z24SubstitutionOverlay_Showv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_SubOverlayShow),
+                             reinterpret_cast<void**>(&g_origSubOverlayShow), page)) LOGI("hooked SubOverlayShow");
+        } else if (!g_origGameClockTick && std::strcmp(name, "_Z17EVT_GameClockTickii") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_GameClockTick),
+                             reinterpret_cast<void**>(&g_origGameClockTick), page)) LOGI("hooked GameClockTick");
+        } else if (!g_origShotClockTick && std::strcmp(name, "_Z17EVT_ShotClockTicki") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ShotClockTick),
+                             reinterpret_cast<void**>(&g_origShotClockTick), page)) LOGI("hooked ShotClockTick");
+        } else if (!g_origShotClockReset && std::strcmp(name, "_Z18EVT_ShotClockResetf") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ShotClockReset),
+                             reinterpret_cast<void**>(&g_origShotClockReset), page)) LOGI("hooked ShotClockReset");
+        } else if (!g_origPerformSub && std::strcmp(name, "_Z23EVT_PerformSubstitutionP7AI_TEAMPK10PLAYERDATAS3_") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_PerformSubstitution),
+                             reinterpret_cast<void**>(&g_origPerformSub), page)) LOGI("hooked PerformSubstitution");
+        } else if (!g_origTimeoutCalled && std::strcmp(name, "_Z17EVT_TimeoutCalledP7AI_TEAMi16REF_TIMEOUT_TYPE18CCH_TIMEOUT_REASON5_bool") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_TimeoutCalled),
+                             reinterpret_cast<void**>(&g_origTimeoutCalled), page)) LOGI("hooked TimeoutCalled");
+        } else if (!g_origTimeoutEnd && std::strcmp(name, "_Z14EVT_TimeoutEndv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_TimeoutEnd),
+                             reinterpret_cast<void**>(&g_origTimeoutEnd), page)) LOGI("hooked TimeoutEnd");
+        } else if (!g_origViolShotClock && std::strcmp(name, "_Z22EVT_ShotClockViolationv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ViolShotClock),
+                             reinterpret_cast<void**>(&g_origViolShotClock), page)) LOGI("hooked ViolShotClock");
+        } else if (!g_origViolBackcourt && std::strcmp(name, "_Z22EVT_BackcourtViolationv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ViolBackcourt),
+                             reinterpret_cast<void**>(&g_origViolBackcourt), page)) LOGI("hooked ViolBackcourt");
+        } else if (!g_origViolThreeSec && std::strcmp(name, "_Z24EVT_ThreeSecondViolationP9AI_PLAYER") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ViolThreeSec),
+                             reinterpret_cast<void**>(&g_origViolThreeSec), page)) LOGI("hooked ViolThreeSec");
+        } else if (!g_origViolFiveSec && std::strcmp(name, "_Z23EVT_FiveSecondViolationP9AI_PLAYER") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ViolFiveSec),
+                             reinterpret_cast<void**>(&g_origViolFiveSec), page)) LOGI("hooked ViolFiveSec");
+        } else if (!g_origViolEightSec && std::strcmp(name, "_Z24EVT_EightSecondViolationv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ViolEightSec),
+                             reinterpret_cast<void**>(&g_origViolEightSec), page)) LOGI("hooked ViolEightSec");
+        } else if (!g_origViolDefInKey && std::strcmp(name, "_Z25EVT_DefenseInKeyViolationP9AI_PLAYER") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ViolDefInKey),
+                             reinterpret_cast<void**>(&g_origViolDefInKey), page)) LOGI("hooked ViolDefInKey");
         }
     }
     return 0;
