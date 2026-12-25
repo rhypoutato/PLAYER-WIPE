@@ -199,7 +199,7 @@ inline void Lineup_Draw() {
     const float in   = std::min(t / 0.22f, 1.0f);
     const float out  = std::min(static_cast<float>((home ? total - first : first) - t) / 0.18f, 1.0f);
     // Keep opaque background between teams and until the very end so default lineup never peeks through
-    const float bgA = elapsed < 0.22 ? in : (elapsed > total - 0.18 ? out : 1.0f);
+    const float bgA = elapsed > total - 0.18 ? out : 1.0f;
 
     using lineup_detail::kWhite;
     const int teamIdx = home ? 1 : 0;
