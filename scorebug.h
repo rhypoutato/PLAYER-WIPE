@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 // Dedicated Prime-style scorebug fonts (initialized in main.cpp InitImGui)
 inline ImFont* g_sbWideFont = nullptr; // EurostileExtendedBlack.ttf
@@ -452,6 +453,9 @@ inline void DrawScoreTransition(ImDrawList* dl, ImFont* wideFont,
     const ImVec2 center(x0 + w * 0.5f, y0 + h * 0.50f);
     const float step = h * (34.0f / 120.0f);
 
+    const float sVis = (burstPts == 3 && frame >= 0.0f)
+        ? 1.0f - Smooth(2.0f, 8.0f, frame) * (1.0f - Smooth(38.0f, 46.0f, frame)) : 1.0f;
+
     dl->PushClipRect(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), true);
 
     if (frame >= 0.0f && frame < 10.0f) {        // old score slides up and out
@@ -460,25 +464,91 @@ inline void DrawScoreTransition(ImDrawList* dl, ImFont* wideFont,
         std::snprintf(oBuf, sizeof(oBuf), "%d", std::max(0, oldScore));
         const float oFs = FitFontSize(wideFont, 54.0f * scale, 28.0f * scale, oBuf, w - 10.0f * scale);
         DrawCenteredText(dl, wideFont, oFs, ImVec2(center.x, center.y - step * k),
-                         WithAlpha(numCol, 1.0f - k), oBuf);
+                         WithAlpha(numCol, (1.0f - k) * sVis), oBuf);
     } else if (frame >= 10.0f && frame < 22.0f) { // new score slides in from below
         const float k = Smooth(10.0f, 22.0f, frame);
         DrawCenteredText(dl, wideFont, fs, ImVec2(center.x, center.y + step * (1.0f - k)),
-                         WithAlpha(numCol, k), sBuf);
+                         WithAlpha(numCol, k * sVis), sBuf);
     } else {
-        DrawCenteredText(dl, wideFont, fs, center, numCol, sBuf);
-    }
-
-    // shortcut: +3 keeps the old badge until the hand graphic replaces it
-    const float t = frame / 30.0f;
-    if (burstPts >= 3 && frame >= 0.0f && t < 1.05f) {
-        const float a = Smooth(0.0f, 0.14f, t) * (1.0f - Smooth(0.78f, 1.05f, t));
-        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), WithAlpha(IM_COL32(234, 88, 12, 240), a));
-        DrawCenteredText(dl, wideFont, 44.0f * scale, center,
-                         WithAlpha(IM_COL32(255, 255, 255, 255), a), "+3");
+        DrawCenteredText(dl, wideFont, fs, center, WithAlpha(numCol, sVis), sBuf);
     }
 
     dl->PopClipRect();
+}
+
+// +3 "OK" hand, rasterized once from capsules on a 112x126 canvas. layer 0 = fill, 1 = outline + creases.
+inline GLuint HandTexture(int layer) {
+    static GLuint ids[2] = {0, 0};
+    if (ids[layer]) return ids[layer];
+    constexpr int W = 224, H = 252;
+    auto seg = [](float x, float y, float ax, float ay, float bx, float by, float r) {
+        const float dx = bx - ax, dy = by - ay;
+        const float t = Clamp01(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy));
+        return std::hypot(x - ax - t * dx, y - ay - t * dy) - r;
+    };
+    auto cov = [](float d) { return Clamp01(0.5f - d * 2.0f); };
+    std::vector<uint8_t> px(W * H * 4, 255);
+    for (int j = 0; j < H; ++j) {
+        for (int i = 0; i < W; ++i) {
+            const float x = (i + 0.5f) * 0.5f, y = (j + 0.5f) * 0.5f;
+            const float d = std::min({
+                seg(x, y, 60, 72, 57, 13, 9.5f), seg(x, y, 74, 74, 82, 21, 9.0f),   // middle, ring
+                seg(x, y, 84, 82, 101, 43, 8.0f), seg(x, y, 60, 88, 70, 87, 25.0f), // pinky, palm
+                seg(x, y, 62, 96, 57, 140, 18.0f), seg(x, y, 52, 100, 27, 82, 10.0f), // wrist, thumb
+                seg(x, y, 58, 68, 41, 50, 9.0f),                                    // index
+                std::fabs(std::hypot(x - 33.0f, y - 66.0f) - 17.0f) - 7.5f});       // OK circle
+            float a = cov(d);
+            if (layer == 1) {
+                const float crease = std::min({seg(x, y, 66, 66, 70, 30, 1.2f), seg(x, y, 78, 72, 89, 42, 1.2f),
+                                               seg(x, y, 38, 88, 52, 77, 1.2f)});
+                a = std::max(cov(std::fabs(d + 1.6f) - 1.6f), std::min(cov(crease), a));
+            }
+            px[(j * W + i) * 4 + 3] = static_cast<uint8_t>(a * 255.0f + 0.5f);
+        }
+    }
+    GLint prev = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev);
+    glGenTextures(1, &ids[layer]);
+    glBindTexture(GL_TEXTURE_2D, ids[layer]);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev));
+    return ids[layer];
+}
+
+// frame 2..48 pop over the score cell; mirror = home side.
+inline void DrawThreeHand(ImDrawList* dl, ImFont* font, float cx, float bottom, float cellH,
+                          ImU32 primary, ImU32 secondary, bool mirror, float frame) {
+    if (frame < 2.0f || frame >= 48.0f) return;
+    const float op = Smooth(2.0f, 10.0f, frame) * (1.0f - Smooth(38.0f, 48.0f, frame));
+    const float pop = 0.84f + 0.18f * Smooth(2.0f, 12.0f, frame) - 0.02f * Smooth(12.0f, 22.0f, frame);
+    const float h = cellH * 1.3f * pop, w = h * (112.0f / 126.0f);
+    const ImVec2 p0(cx - w * 0.5f, bottom - h), p1(cx + w * 0.5f, bottom);
+    const ImVec2 uv0(mirror ? 1.0f : 0.0f, 0.0f), uv1(mirror ? 0.0f : 1.0f, 1.0f);
+    ImU32 accent = secondary;
+    if (std::fabs(Luminance(accent) - Luminance(primary)) < 0.25f)
+        accent = Luminance(primary) > 0.5f ? IM_COL32(12, 16, 28, 255) : IM_COL32(255, 255, 255, 255);
+    const ImU32 dark = IM_COL32(5, 8, 15, 255);
+    const ImTextureID fill = static_cast<ImTextureID>(static_cast<uintptr_t>(HandTexture(0)));
+    const ImTextureID line = static_cast<ImTextureID>(static_cast<uintptr_t>(HandTexture(1)));
+    dl->AddImage(fill, ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x + 2.0f, p1.y + 2.0f), uv0, uv1,
+                 WithAlpha(dark, 0.55f * op));
+    dl->AddImage(fill, p0, p1, uv0, uv1, WithAlpha(primary, op));
+    dl->AddImage(line, p0, p1, uv0, uv1, WithAlpha(accent, op));
+
+    const float dir = mirror ? -1.0f : 1.0f;
+    auto label = [&](float dx, float dy, float fs, float a) {
+        const ImVec2 c(cx + dir * dx * w, bottom - dy * h);
+        DrawCenteredText(dl, font, fs, ImVec2(c.x + 1.5f, c.y + 1.5f), WithAlpha(dark, a), "+3");
+        DrawCenteredText(dl, font, fs, c, WithAlpha(accent, a), "+3");
+    };
+    label(0.07f, 0.29f, h * 0.22f, op);                     // in the palm
+    const float up = 0.14f * Smooth(6.0f, 36.0f, frame);    // small ones float up beside the fingers
+    label(-0.46f, 0.74f + up, h * 0.16f, op);
+    label(0.56f, 0.78f + up, h * 0.16f, op);
 }
 
 } // namespace sb_detail
@@ -842,6 +912,9 @@ inline void Scorebug_Draw() {
     sb_detail::DrawScoreTransition(dl, wideFont, xAScore, coreY, scoreW, topH,
                                    g_sb.away.score, aNumCol,
                                    g_sb.burstPts, g_sb.burstOldScore, aFrame, scale);
+    if (g_sb.burstPts == 3)
+        sb_detail::DrawThreeHand(dl, wideFont, xAScore + scoreW * 0.5f, coreY + topH, topH,
+                                 g_sb.away.primary, g_sb.away.secondary, false, aFrame);
 
     // -- Center Clock Panel (108x55, cool off-white) --
     dl->AddRectFilledMultiColor(ImVec2(xClock, coreY), ImVec2(xClock + clockW, coreY + topH),
@@ -909,6 +982,9 @@ inline void Scorebug_Draw() {
     sb_detail::DrawScoreTransition(dl, wideFont, xHScore, coreY, scoreW, topH,
                                    g_sb.home.score, hNumCol,
                                    g_sb.burstPts, g_sb.burstOldScore, hFrame, scale);
+    if (g_sb.burstPts == 3)
+        sb_detail::DrawThreeHand(dl, wideFont, xHScore + scoreW * 0.5f, coreY + topH, topH,
+                                 g_sb.home.primary, g_sb.home.secondary, true, hFrame);
 
     // -- Bottom Sub-Strip (540x23, unified dark charcoal-navy) --
     const float subY = coreY + topH;
