@@ -46,6 +46,7 @@ inline LineupState    g_lineup    = {};
 inline LineupTexCache g_lineupTex = {};
 
 inline void Lineup_Trigger(const LineupData& data, bool hold) {
+    Wipe_Dismiss();
     Wipe_ClearTexCache(); // so the cache cannot flush mid-frame with 10 portraits
     g_lineupTex     = {};
     g_lineup.data   = data;
@@ -117,11 +118,26 @@ inline ImU32 OnColor(ImU32 bg) {
     return (Luma(bg) > 150.0f) ? kInkDark : kWhite;
 }
 
+inline ImU32 PickCardAccent(const LineupTeam& team) {
+    // Prefer distinct team primary for card headers on crimson/red teams (e.g. Heat)
+    // while keeping gold/yellow secondary for navy/blue teams (e.g. Pacers).
+    char lo[48];
+    size_t n = 0;
+    for (; team.teamName[n] && n + 1 < sizeof(lo); ++n)
+        lo[n] = static_cast<char>(std::tolower(static_cast<unsigned char>(team.teamName[n])));
+    lo[n] = '\0';
+    if (std::strstr(lo, "heat") || std::strstr(lo, "bulls") || std::strstr(lo, "rockets") ||
+        std::strstr(lo, "blazers") || std::strstr(lo, "raptors")) {
+        if (team.primary && Luma(team.primary) > 22.0f) return team.primary;
+    }
+    return team.secondary ? team.secondary : (team.primary ? team.primary : IM_COL32(253, 187, 48, 255));
+}
+
 inline void Card(const Canvas& c, const Canvas& big, const LineupTeam& team,
                  const LineupPlayer& p, const CachedTexture& pic, int slot, float x, float y) {
     const float w = 220.0f, h = 398.0f, mid = x + w * 0.5f;
     const float r = 8.0f * c.s;
-    const ImU32 accent = team.secondary;
+    const ImU32 accent = PickCardAccent(team);
     const ImU32 accentText = OnColor(accent);
 
     static const char* const kSlot[5] = { "PG", "SG", "SF", "PF", "C" };
@@ -196,7 +212,7 @@ inline void Lineup_Draw() {
 
     const bool  home = elapsed >= first;
     const float t    = static_cast<float>(home ? elapsed - first : elapsed);
-    const float in   = std::min(t / 0.22f, 1.0f);
+    const float in   = std::min(t / 0.18f, 1.0f);
     const float out  = std::min(static_cast<float>((home ? total - first : first) - t) / 0.18f, 1.0f);
     // Keep opaque background between teams and until the very end so default lineup never peeks through
     const float bgA = elapsed > total - 0.18 ? out : 1.0f;
@@ -245,8 +261,8 @@ inline void Lineup_Draw() {
     // Minimalist hairline frame + crisp team-color corner ticks
     for (const float x : {38.0f, 1306.0f}) {
         c.dl->AddLine(c.P(x, 0), c.P(x, 756), c.C(kWhite, 0.08f), 1.0f);
-        c.dl->AddLine(c.P(x, 0), c.P(x, 26), c.C(team.secondary), 2.5f * c.s);
-        c.dl->AddLine(c.P(x, 730), c.P(x, 756), c.C(team.secondary), 2.5f * c.s);
+        c.dl->AddLine(c.P(x, 0), c.P(x, 26), c.C(lineup_detail::PickCardAccent(team)), 2.5f * c.s);
+        c.dl->AddLine(c.P(x, 730), c.P(x, 756), c.C(lineup_detail::PickCardAccent(team)), 2.5f * c.s);
     }
 
     // Top-left NBA 2K27 brand lockup (red italic 2K + white 27, tight kerning)
@@ -262,7 +278,7 @@ inline void Lineup_Draw() {
 
     // Main display headline: large bold italic STARTING FIVE + dual-tone underline
     big.Text("STARTING FIVE", 60.0f, 114.0f, 104.0f, 2.0f, kWhite, 0.0f, 760.0f, true);
-    c.dl->AddRectFilled(c.P(60, 224), c.P(748, 232), c.C(team.secondary));
+    c.dl->AddRectFilled(c.P(60, 224), c.P(748, 232), c.C(lineup_detail::PickCardAccent(team)));
     c.dl->AddRectFilled(c.P(60, 235), c.P(748, 241), c.C(team.primary));
 
     // Subtle full-width separator hairline under header
@@ -271,8 +287,8 @@ inline void Lineup_Draw() {
     // 5 evenly spaced starter cards with staggered broadcast slide-ups
     const float startX = 60.0f, gap = 26.0f, cardW = 220.0f;
     for (int i = 0; i < 5; ++i) {
-        const float ct = std::clamp((t - i * 0.045f) / 0.28f, 0.0f, 1.0f);
-        const float cs = (1.0f - wipe_detail::EaseOutCubic(ct)) * 44.0f;
+        const float ct = std::clamp((t - 0.10f - i * 0.085f) / 0.34f, 0.0f, 1.0f);
+        const float cs = (1.0f - wipe_detail::EaseOutCubic(ct)) * 220.0f;
         const float savedA = c.alpha;
         c.alpha = savedA * std::min(1.0f, ct * 1.45f);
         big.alpha = c.alpha;
@@ -282,14 +298,19 @@ inline void Lineup_Draw() {
         big.alpha = savedA;
     }
 
-    // Subtle diagonal accent wipe sweep on each team reveal
-    if (t < 0.30f) {
-        const float wt = wipe_detail::EaseOutCubic(t / 0.30f);
-        const float wx = -240.0f + wt * 1840.0f;
-        const ImVec2 sweep[4] = {
-            c.P(wx - 58.0f, 0), c.P(wx + 20.0f, 0),
-            c.P(wx - 110.0f, 756), c.P(wx - 188.0f, 756)
-        };
-        c.dl->AddConvexPolyFilled(sweep, 4, wipe_detail::WithAlpha(team.secondary, (1.0f - wt) * 0.48f));
+    // 3-stripe staggered skew wipe sweep on each team reveal (matches Starting 5 mockup)
+    const ImU32 cardAccent = lineup_detail::PickCardAccent(team);
+    const ImU32 wCols[3] = { team.secondary, cardAccent, IM_COL32(16, 17, 23, 255) };
+    for (int wi = 0; wi < 3; ++wi) {
+        const float wtRaw = (t - wi * 0.06f) / 0.36f;
+        if (wtRaw > 0.0f && wtRaw < 1.0f) {
+            const float wt = wipe_detail::EaseOutCubic(wtRaw);
+            const float wx = -320.0f + wt * 2040.0f;
+            const ImVec2 sweep[4] = {
+                c.P(wx - 110.0f, 0), c.P(wx + 40.0f, 0),
+                c.P(wx - 120.0f, 756), c.P(wx - 270.0f, 756)
+            };
+            c.dl->AddConvexPolyFilled(sweep, 4, wipe_detail::WithAlpha(wCols[wi], (1.0f - wt) * 0.62f));
+        }
     }
 }

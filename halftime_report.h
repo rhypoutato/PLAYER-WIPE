@@ -24,6 +24,9 @@ inline HalftimeState    g_ht    = {};
 inline HalftimeTexCache g_htTex = {};
 
 inline void Halftime_Trigger(const QuarterReportData& data) {
+    EndQuarter_Dismiss();
+    Wipe_Dismiss();
+    Lineup_Dismiss();
     g_htTex     = {};
     g_ht.data   = data;
     g_ht.start  = ImGui::GetTime();
@@ -59,7 +62,7 @@ inline void DrawCompareBar(const lineup_detail::Canvas& c, const lineup_detail::
                            ImU32 awayCol, ImU32 homeCol) {
     const ImU32 kWhite = IM_COL32(255, 255, 255, 255);
     const ImU32 kMuted = IM_COL32(168, 176, 190, 255);
-    const ImU32 kTrack = IM_COL32(38, 43, 54, 255);
+    const ImU32 kTrack = IM_COL32(58, 65, 80, 255);
 
     const float numW = 34.0f;
     const float lblW = 50.0f;
@@ -72,9 +75,9 @@ inline void DrawCompareBar(const lineup_detail::Canvas& c, const lineup_detail::
     std::snprintf(aBuf, sizeof(aBuf), "%d", awayVal);
     std::snprintf(hBuf, sizeof(hBuf), "%d", homeVal);
 
-    dig.Text(aBuf, x + numW - 6.0f, y + 1.0f, 19.0f, 0.0f, kWhite, 1.0f, numW, false);
-    c.Text(label, midX, y + 3.0f, 14.0f, 0.5f, kMuted, 0.5f, lblW, false);
-    dig.Text(hBuf, x + w - numW + 6.0f, y + 1.0f, 19.0f, 0.0f, kWhite, 0.0f, numW, false);
+    dig.Text(aBuf, x + numW - 6.0f, y - 0.5f, 22.0f, 0.0f, kWhite, 1.0f, numW, false);
+    c.Text(label, midX, y + 1.5f, 17.0f, 0.5f, IM_COL32(204, 212, 226, 255), 0.5f, lblW, false);
+    dig.Text(hBuf, x + w - numW + 6.0f, y - 0.5f, 22.0f, 0.0f, kWhite, 0.0f, numW, false);
 
     const float sum = static_cast<float>(std::max(1, awayVal + homeVal));
     const float aFrac = std::clamp(static_cast<float>(awayVal) / sum, 0.08f, 0.92f);
@@ -273,11 +276,15 @@ inline void Halftime_Draw() {
     // 1) HALFTIME REPORT — Option A (Framed Player Card + Clean Obsidian Stats
     //    + Docked Bottom Box Score & Tug-of-War Bars over Visible Curtain)
     // -----------------------------------------------------------------------
-    c.dl->AddRectFilled(ImVec2(0, 0), sz, wipe_detail::WithAlpha(kDarkBg, alpha));
-    if (g_htTex.bgTex.id != 0) {
-        c.dl->AddImage((ImTextureID)(uintptr_t)g_htTex.bgTex.id, ImVec2(0, 0), sz,
-                       ImVec2(0, 0), ImVec2(1, 1), wipe_detail::WithAlpha(kWhite, alpha * 0.92f));
-    }
+    // Simple matte dark slate background with a very subtle upper gradient shade
+    const ImU32 matteTop = wipe_detail::WithAlpha(IM_COL32(30, 34, 44, 255), alpha);
+    const ImU32 matteMid = wipe_detail::WithAlpha(IM_COL32(14, 16, 21, 255), alpha);
+    const ImU32 matteBot = wipe_detail::WithAlpha(IM_COL32(10, 11, 15, 255), alpha);
+    const float gradSplitY = sz.y * 0.42f;
+    c.dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(sz.x, gradSplitY),
+                                  matteTop, matteTop, matteMid, matteMid);
+    c.dl->AddRectFilledMultiColor(ImVec2(0, gradSplitY), sz,
+                                  matteMid, matteMid, matteBot, matteBot);
 
     // 2) Sleek top scoreboard bar
     const float sbL = 62.0f, sbR = 1282.0f, sbT = 30.0f, sbB = 118.0f;
@@ -377,14 +384,32 @@ inline void Halftime_Draw() {
 
     // 4 crisp upright Oswald-Bold stat columns with hairline dividers
     const float stY = rT + 248.0f, colW = (rR - rL - 56.0f) * 0.25f;
-    const int vals[4] = { lead.pts, lead.reb, lead.ast, lead.plusMinus };
+    const int scoreDiff = std::abs(d.away.score - d.home.score);
+    const bool pmValid  = (std::abs(lead.plusMinus) <= 60) && (std::abs(lead.plusMinus) <= scoreDiff + 25);
+    const int safePm    = pmValid ? lead.plusMinus : 0;
+    const int vals[4]   = { lead.pts, lead.reb, lead.ast, safePm };
     const char* lbls[4] = { "PTS", "REB", "AST", "+/-" };
     for (int i = 0; i < 4; ++i) {
         const float cx = rL + 28.0f + colW * 0.5f + i * colW;
         char vb[16];
-        if (i == 3 && vals[i] > 0) std::snprintf(vb, sizeof(vb), "+%d", vals[i]);
-        else                       std::snprintf(vb, sizeof(vb), "%d", vals[i]);
-        const ImU32 vc = (i == 3) ? LiftTextColor(leadCol) : kWhite;
+        ImU32 vc = kWhite;
+        if (i == 3) {
+            if (!pmValid) {
+                std::snprintf(vb, sizeof(vb), "-");
+                vc = IM_COL32(203, 213, 225, 255);
+            } else if (vals[i] > 0) {
+                std::snprintf(vb, sizeof(vb), "+%d", vals[i]);
+                vc = IM_COL32(34, 197, 94, 255);   // green for +
+            } else if (vals[i] < 0) {
+                std::snprintf(vb, sizeof(vb), "%d", vals[i]);
+                vc = IM_COL32(239, 68, 68, 255);   // red for -
+            } else {
+                std::snprintf(vb, sizeof(vb), "0");
+                vc = IM_COL32(203, 213, 225, 255); // neutral light gray for 0
+            }
+        } else {
+            std::snprintf(vb, sizeof(vb), "%d", vals[i]);
+        }
         dig.Text(vb, cx, stY, 72.0f, 0.0f, vc, 0.5f, colW - 14.0f, true);
         c.Text(lbls[i], cx, stY + 78.0f, 19.0f, 1.4f, kMuted, 0.5f, colW - 14.0f, false);
         if (i < 3) {

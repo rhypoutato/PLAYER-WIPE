@@ -175,7 +175,7 @@ inline void Wipe_Trigger(
     g_wipe.ast            = ast;
     g_wipe.primaryColor   = primaryRgb;
     g_wipe.secondaryColor = secondaryRgb;
-    g_wipe.duration       = std::max(0.60, duration);
+    g_wipe.duration       = (mode == WIPE_MODE_OUTRO_CREST) ? std::min(1.25, std::max(0.60, duration)) : std::max(0.60, duration);
     g_wipe.start          = ImGui::GetTime();
     g_wipe.active         = true;
 }
@@ -667,8 +667,8 @@ inline void Wipe_Draw(bool gameWipeActive = false) {
     float masterA = 1.0f;
     if (t < 0.06f) {
         masterA = wipe_detail::EaseOutCubic(t / 0.06f);
-    } else if (!gameWipeActive && (g_wipe.duration - (now - g_wipe.start)) < 0.18) {
-        const float outT = static_cast<float>((now - g_wipe.start - (g_wipe.duration - 0.18)) / 0.18);
+    } else if (!gameWipeActive && (g_wipe.duration - (now - g_wipe.start)) < 0.20) {
+        const float outT = static_cast<float>((now - g_wipe.start - (g_wipe.duration - 0.20)) / 0.20);
         masterA = 1.0f - wipe_detail::EaseInCubic(outT);
     }
     masterA = std::clamp(masterA, 0.0f, 1.0f);
@@ -821,7 +821,7 @@ inline void Wipe_Draw(bool gameWipeActive = false) {
 
         const float sH = pH * 1.07f;
         const float sW = pW * 1.07f;
-        const float sx = px - 46.0f * scale - (sW - pW) * 0.5f;
+        const float sx = px - 32.0f * scale - (sW - pW) * 0.5f;
         const float sy = sh - sH;
         dl->AddImage(
             (ImTextureID)(uintptr_t)(portrait.id),

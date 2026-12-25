@@ -53,6 +53,8 @@ static std::atomic<uintptr_t> g_court_base{0};
 static std::atomic<uintptr_t> g_court_rx{0};
 static std::atomic<uintptr_t> g_jersey_base{0};
 static std::atomic<uintptr_t> g_ctrl_base{0};
+// what the controller calls next (jersey); set by SpliceController
+static std::atomic<EGLBoolean (*)(EGLDisplay, EGLSurface)> g_below_ctrl{nullptr};
 
 // Verified live game lookup symbols from pwipe_syms.txt, pwipe_check2.txt & pwipe_team2.txt
 using GetLastScorer_t  = void* (*)();
@@ -1071,7 +1073,10 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     }
 
-    EGLBoolean ok = CallNextSwap(dpy, surface);
+    // the controller draws after us, on top of our screens: skip it while one is up
+    const auto below = g_below_ctrl.load(std::memory_order_acquire);
+    const bool overlayUp = g_wipe.active || g_title.active || g_lineup.active || g_eq.active || g_ht.active;
+    EGLBoolean ok = (overlayUp && below) ? below(dpy, surface) : CallNextSwap(dpy, surface);
     t_inSwap = false;
     return ok;
 }
@@ -1238,6 +1243,7 @@ static void SpliceController(void** slot) {
 
     __atomic_store_n(reinterpret_cast<void**>(kBase + kCtrlNext), jersey, __ATOMIC_RELEASE);
     g_orig_swap.store(reinterpret_cast<EglSwap_t>(ctrl), std::memory_order_release);
+    g_below_ctrl.store(reinterpret_cast<EglSwap_t>(jersey), std::memory_order_release);
     LOGI("spliced libRJD2Kcontroller into swap chain");
 }
 

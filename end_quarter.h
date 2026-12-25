@@ -3,7 +3,7 @@
 // Include after starting_lineup.h (uses player_wipe.h textures/fonts + lineup_detail::Canvas).
 #include "starting_lineup.h"
 
-static constexpr double kEqMaxSec = 7.5; // auto-dismiss safety cap; also dismissed on EVT_QuarterStart
+static constexpr double kEqMaxSec = 5.5; // auto-dismiss safety cap; also dismissed on EVT_QuarterStart
 
 struct ReportPlayerLeader {
     char     firstName[32];
@@ -69,6 +69,8 @@ inline EndQuarterState    g_eq    = {};
 inline EndQuarterTexCache g_eqTex = {};
 
 inline void EndQuarter_Trigger(const QuarterReportData& data) {
+    Wipe_Dismiss();
+    Lineup_Dismiss();
     g_eqTex     = {};
     g_eq.data   = data;
     g_eq.start  = ImGui::GetTime();
@@ -222,12 +224,15 @@ inline ImU32 LiftTextColor(ImU32 col) {
 
 inline void EndQuarter_Draw() {
     if (!g_eq.active) return;
-    const double elapsed = ImGui::GetTime() - g_eq.start;
-    const double maxDur  = g_eq.data.isStart ? 5.2 : kEqMaxSec;
+    const double rawElapsed = ImGui::GetTime() - g_eq.start;
+    const double delay      = g_eq.data.isStart ? 0.9 : 0.0;
+    if (rawElapsed < delay) return; // let native START OF QTR pill fade first
+    const double elapsed = rawElapsed - delay;
+    const double maxDur  = g_eq.data.isStart ? 3.6 : kEqMaxSec;
     if (elapsed < 0.0 || elapsed >= maxDur) { g_eq.active = false; return; }
 
     const float inT   = std::min(static_cast<float>(elapsed / 0.30), 1.0f);
-    const float outT  = std::min(static_cast<float>((maxDur - elapsed) / 0.22), 1.0f);
+    const float outT  = std::min(static_cast<float>((maxDur - elapsed) / 0.25), 1.0f);
     const float eIn   = wipe_detail::EaseOutCubic(inT);
     const float eOut  = (outT < 1.0f) ? (1.0f - wipe_detail::EaseInCubic(1.0f - outT)) : 1.0f;
     const float alpha = std::max(0.0f, std::min(eIn, eOut));
@@ -277,7 +282,7 @@ inline void EndQuarter_Draw() {
     c.dl->AddRectFilled(c.P(fullL, barTop - 10.0f), c.P(fullR, barBot),
                         c.C(IM_COL32(8, 9, 12, 244)));
 
-    const float mL = 44.0f, mR = 1300.0f;
+    const float mL = 62.0f, mR = 1282.0f;
     c.dl->AddRectFilled(c.P(mL, barTop), c.P(mR, subTop), c.C(IM_COL32(18, 20, 26, 252)));
     c.dl->AddRectFilled(c.P(fullL, subTop), c.P(fullR, barBot), c.C(IM_COL32(10, 12, 16, 255)));
 
@@ -348,19 +353,19 @@ inline void EndQuarter_Draw() {
     if (d.away.leader.valid) {
         char buf[80];
         report_detail::FormatLeaderLine(d.away.leader, buf, sizeof(buf));
-        const ImVec2 sl[4] = { c.P(58.0f, subMidY - 7.0f), c.P(63.0f, subMidY - 7.0f),
-                               c.P(58.0f, subMidY + 7.0f), c.P(53.0f, subMidY + 7.0f) };
+        const ImVec2 sl[4] = { c.P(76.0f, subMidY - 7.0f), c.P(81.0f, subMidY - 7.0f),
+                               c.P(76.0f, subMidY + 7.0f), c.P(71.0f, subMidY + 7.0f) };
         c.dl->AddConvexPolyFilled(sl, 4, c.C(awayText));
-        hud.Text(buf, 74.0f, subTxtY, 18.0f, 0.3f, kWhite, 0.0f, 360.0f, false);
+        hud.Text(buf, 92.0f, subTxtY, 18.0f, 0.3f, kWhite, 0.0f, 344.0f, false);
     }
 
     if (d.home.leader.valid) {
         char buf[80];
         report_detail::FormatLeaderLine(d.home.leader, buf, sizeof(buf));
-        const ImVec2 sr[4] = { c.P(1286.0f, subMidY - 7.0f), c.P(1291.0f, subMidY - 7.0f),
-                               c.P(1286.0f, subMidY + 7.0f), c.P(1281.0f, subMidY + 7.0f) };
+        const ImVec2 sr[4] = { c.P(1268.0f, subMidY - 7.0f), c.P(1273.0f, subMidY - 7.0f),
+                               c.P(1268.0f, subMidY + 7.0f), c.P(1263.0f, subMidY + 7.0f) };
         c.dl->AddConvexPolyFilled(sr, 4, c.C(homeText));
-        hud.Text(buf, 1270.0f, subTxtY, 18.0f, 0.3f, kWhite, 1.0f, 360.0f, false);
+        hud.Text(buf, 1252.0f, subTxtY, 18.0f, 0.3f, kWhite, 1.0f, 344.0f, false);
     }
 
     // Center Q1-Q4 line score: muted Q labels + crisp white played scores
@@ -370,10 +375,10 @@ inline void EndQuarter_Draw() {
         std::snprintf(lbl, sizeof(lbl), "Q%d ", i + 1);
         if (d.qFilled[i]) std::snprintf(val, sizeof(val), "%d-%d", d.qAway[i], d.qHome[i]);
         else              std::snprintf(val, sizeof(val), "-");
-        const float lw = hud.Width(lbl, 17.0f, 0.2f);
-        const float vw = hud.Width(val, 17.0f, 0.2f);
-        hud.Text(lbl, qx, subTxtY + 0.5f, 17.0f, 0.2f, kMuted, 0.0f, 0.0f, false);
-        hud.Text(val, qx + lw, subTxtY + 0.5f, 17.0f, 0.2f, d.qFilled[i] ? kWhite : kMuted, 0.0f, 0.0f, d.qFilled[i]);
+        const float lw = hud.Width(lbl, 19.0f, 0.2f);
+        const float vw = hud.Width(val, 19.0f, 0.2f);
+        hud.Text(lbl, qx, subTxtY - 0.5f, 19.0f, 0.2f, IM_COL32(204, 212, 224, 255), 0.0f, 0.0f, false);
+        hud.Text(val, qx + lw, subTxtY - 0.5f, 19.0f, 0.2f, d.qFilled[i] ? kWhite : IM_COL32(180, 188, 202, 255), 0.0f, 0.0f, d.qFilled[i]);
         qx += lw + vw;
         if (i < 3) {
             hud.Text(" | ", qx, subTxtY + 0.5f, 17.0f, 0.1f, IM_COL32(82, 90, 106, 255), 0.0f, 0.0f, false);
