@@ -1089,6 +1089,9 @@ static void hooked_TimeoutEnd() {
     g_sbTimeoutDismiss = true;
     pthread_mutex_unlock(&g_wipeMutex);
 }
+static void QueueSbViolToast(const char* callName, double dur);
+static void QueueSbFoulToast(const char* callName, const char* badge, void* foulerAiOrPd, double dur);
+
 static void hooked_ViolShotClock() {
     if (g_origViolShotClock) g_origViolShotClock();
     QueueSbViolToast("SHOT CLOCK", 3.0);
@@ -1277,15 +1280,15 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
         if (knownTeam) {
             tf = isAway ? aNow : hNow;
             inBonus = isAway ? g_sb.away.inBonus : g_sb.home.inBonus;
-            teamCol = isAway ? g_sb.away.primaryColor : g_sb.home.primaryColor;
+            teamCol = isAway ? g_sb.away.primary : g_sb.home.primary;
         } else if (aNow > aBefore) {
-            tf = aNow; isAway = true; inBonus = g_sb.away.inBonus; teamCol = g_sb.away.primaryColor;
+            tf = aNow; isAway = true; inBonus = g_sb.away.inBonus; teamCol = g_sb.away.primary;
         } else if (hNow > hBefore) {
-            tf = hNow; isAway = false; inBonus = g_sb.home.inBonus; teamCol = g_sb.home.primaryColor;
+            tf = hNow; isAway = false; inBonus = g_sb.home.inBonus; teamCol = g_sb.home.primary;
         }
     } else if (knownTeam) {
         inBonus = isAway ? g_sb.away.inBonus : g_sb.home.inBonus;
-        teamCol = isAway ? g_sb.away.primaryColor : g_sb.home.primaryColor;
+        teamCol = isAway ? g_sb.away.primary : g_sb.home.primary;
     }
 
     if (tf >= 5) inBonus = true;
