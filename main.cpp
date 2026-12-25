@@ -142,8 +142,11 @@ using RefTimeout_t      = void (*)(void* aiTeam, int type, int reason, bool b);
 
 static GetShotClock_t    g_getShotClock        = nullptr;
 static InBonus_t         g_inBonus             = nullptr;
-static TeamStatInt_t     g_getTeamFouls        = nullptr;
-static TeamStatInt_t     g_getTeamTO           = nullptr;
+using GetPlayerDataFromAi_t = const void* (*)(const void*);
+static GetStatInt_t          g_getPlayerFouls      = nullptr;
+static GetPlayerDataFromAi_t g_defGetPlayerData    = nullptr;
+static TeamStatInt_t         g_getTeamFouls        = nullptr;
+static TeamStatInt_t         g_getTeamTO           = nullptr;
 
 static SbVoidFn_t        g_origSbAutoShow      = nullptr;
 static SbVoidFn_t        g_origSbShowInternal  = nullptr;
@@ -274,6 +277,17 @@ static bool         g_sbPillPending    = false;
 static SbPillMode   g_sbPendingPillMode = SB_PILL_NONE;
 static char         g_sbPendingPillTxt[64] = "";
 static double       g_sbPendingPillDur = 3.0;
+// Phase 3: Top-right Foul / Violation toast (guarded by g_wipeMutex)
+static bool         g_sbToastPending    = false;
+static bool         g_sbToastIsFoul     = false;
+static bool         g_sbToastInBonus    = false;
+static char         g_sbToastLabel[48]  = "";
+static char         g_sbToastBadge[12]  = "PF";
+static double       g_sbToastDur        = 3.2;
+static int          g_sbToastPF         = -1;
+static int          g_sbToastTF         = -1;
+static ImU32        g_sbToastTeamCol    = IM_COL32(0, 119, 192, 255);
+static SbPlayerSlot g_sbToastPlayer     = {};
 static bool         g_sbTimeoutDismiss = false;
 static int          g_sbPrevAwayScore  = -1;
 static int          g_sbPrevHomeScore  = -1;
@@ -759,7 +773,8 @@ static bool ReadTeamBoxScore(const void* team, int score, ReportTeamStats& out) 
         const int fgm = std::max(0, g_getFgm ? g_getFgm(pd) : 0);
         const int tpm = std::max(0, g_get3pm ? g_get3pm(pd) : 0);
         const int ftm = std::max(0, g_getFtm ? g_getFtm(pd) : 0);
-        const int pm  = g_getAiPm ? g_getAiPm(pd, 0) : (g_getPm ? g_getPm(pd) : 0);
+        const int pmRaw = g_getPm ? g_getPm(pd) : 0;
+        const int pm = (pmRaw >= -80 && pmRaw <= 80) ? pmRaw : 0;
 
         // Skip dummy/sentinel slots that return impossible shooting stats (e.g. fgm=1, 3pm=1, ftm=1 with pts=0)
         const bool statsValid = (fgm * 2 <= pts) && (tpm * 3 <= pts) && (ftm <= pts);
@@ -805,8 +820,11 @@ static bool CaptureReportSnapshot(int quarter, QuarterReportData& out) {
     if (!g_getHomeTeam || !g_getAwayTeam || !g_getHomeScore || !g_getAwayScore) return false;
     const int awayScore = g_getAwayScore();
     const int homeScore = g_getHomeScore();
-    const bool okA = ReadTeamBoxScore(g_getAwayTeam(), awayScore, out.away);
-    const bool okH = ReadTeamBoxScore(g_getHomeTeam(), homeScore, out.home);
+    const void* awayTeam = g_getAwayTeam();
+    const void* homeTeam = g_getHomeTeam();
+    if (!IsPlausiblePtr(awayTeam) || !IsPlausiblePtr(homeTeam)) return false;
+    const bool okA = ReadTeamBoxScore(awayTeam, awayScore, out.away);
+    const bool okH = ReadTeamBoxScore(homeTeam, homeScore, out.home);
     for (int i = 0; i < 4; ++i) {
         out.qAway[i]   = g_qAway[i];
         out.qHome[i]   = g_qHome[i];
@@ -916,7 +934,7 @@ static void FillSbPlayerSlot(const void* pd, SbPlayerSlot& out) {
     out.fgm = g_getFgm ? std::max(0, g_getFgm(pd)) : 0;
     out.tpm = g_get3pm ? std::max(0, g_get3pm(pd)) : 0;
     out.ftm = g_getFtm ? std::max(0, g_getFtm(pd)) : 0;
-    out.plusMinus = g_getAiPm ? g_getAiPm(pd, 0) : (g_getPm ? g_getPm(pd) : 0);
+    { const int pmRaw = g_getPm ? g_getPm(pd) : 0; out.plusMinus = (pmRaw >= -80 && pmRaw <= 80) ? pmRaw : 0; }
     out.valid = true;
 }
 
@@ -1073,35 +1091,35 @@ static void hooked_TimeoutEnd() {
 }
 static void hooked_ViolShotClock() {
     if (g_origViolShotClock) g_origViolShotClock();
-    QueueSbPill(SB_PILL_VIOL, "SHOT CLOCK VIOLATION", 3.0);
+    QueueSbViolToast("SHOT CLOCK", 3.0);
 }
 static void hooked_ViolBackcourt() {
     if (g_origViolBackcourt) g_origViolBackcourt();
-    QueueSbPill(SB_PILL_VIOL, "BACKCOURT VIOLATION", 3.0);
+    QueueSbViolToast("BACKCOURT", 3.0);
 }
 static void hooked_ViolThreeSec(void* p) {
     if (g_origViolThreeSec) g_origViolThreeSec(p);
-    QueueSbPill(SB_PILL_VIOL, "3-SECOND VIOLATION", 3.0);
+    QueueSbViolToast("3-SECOND", 3.0);
 }
 static void hooked_ViolFiveSec(void* p) {
     if (g_origViolFiveSec) g_origViolFiveSec(p);
-    QueueSbPill(SB_PILL_VIOL, "5-SECOND VIOLATION", 3.0);
+    QueueSbViolToast("5-SECOND", 3.0);
 }
 static void hooked_ViolEightSec() {
     if (g_origViolEightSec) g_origViolEightSec();
-    QueueSbPill(SB_PILL_VIOL, "8-SECOND VIOLATION", 3.0);
+    QueueSbViolToast("8-SECOND", 3.0);
 }
 static void hooked_ViolDefInKey(void* p) {
     if (g_origViolDefInKey) g_origViolDefInKey(p);
-    QueueSbPill(SB_PILL_VIOL, "DEFENSIVE 3 SECONDS", 3.0);
+    QueueSbViolToast("DEF 3 SECONDS", 3.0);
 }
 static void hooked_ViolCloselyGuarded(void* p) {
     if (g_origViolCloselyG) g_origViolCloselyG(p);
-    QueueSbPill(SB_PILL_VIOL, "5-SECOND VIOLATION", 3.0);
+    QueueSbViolToast("5-SECOND", 3.0);
 }
 static void hooked_Viol5sBackToBasket(void* p) {
     if (g_origViol5sBack) g_origViol5sBack(p);
-    QueueSbPill(SB_PILL_VIOL, "5-SEC BACK TO BASKET", 3.0);
+    QueueSbViolToast("5-SEC BACK", 3.0);
 }
 static void hooked_HistSingleSub(const void* pOut, const void* pIn) {
     if (g_origHistSingleSub) g_origHistSingleSub(pOut, pIn);
@@ -1125,27 +1143,27 @@ static void hooked_HistSingleSub(const void* pOut, const void* pIn) {
 }
 static void hooked_EvtGShotClock(void* t) {
     if (g_origEvtGShotClock) g_origEvtGShotClock(t);
-    QueueSbPill(SB_PILL_VIOL, "SHOT CLOCK VIOLATION", 3.0);
+    QueueSbViolToast("SHOT CLOCK", 3.0);
 }
 static void hooked_EvtGBackcourt() {
     if (g_origEvtGBackcourt) g_origEvtGBackcourt();
-    QueueSbPill(SB_PILL_VIOL, "BACKCOURT VIOLATION", 3.0);
+    QueueSbViolToast("BACKCOURT", 3.0);
 }
 static void hooked_EvtGThreeSec(void* p) {
     if (g_origEvtGThreeSec) g_origEvtGThreeSec(p);
-    QueueSbPill(SB_PILL_VIOL, "3-SECOND VIOLATION", 3.0);
+    QueueSbViolToast("3-SECOND", 3.0);
 }
 static void hooked_EvtGFiveSec(void* p) {
     if (g_origEvtGFiveSec) g_origEvtGFiveSec(p);
-    QueueSbPill(SB_PILL_VIOL, "5-SECOND VIOLATION", 3.0);
+    QueueSbViolToast("5-SECOND", 3.0);
 }
 static void hooked_EvtGEightSec() {
     if (g_origEvtGEightSec) g_origEvtGEightSec();
-    QueueSbPill(SB_PILL_VIOL, "8-SECOND VIOLATION", 3.0);
+    QueueSbViolToast("8-SECOND", 3.0);
 }
 static void hooked_EvtGDefInKey(void* p) {
     if (g_origEvtGDefInKey) g_origEvtGDefInKey(p);
-    QueueSbPill(SB_PILL_VIOL, "DEFENSIVE 3 SECONDS", 3.0);
+    QueueSbViolToast("DEF 3 SECONDS", 3.0);
 }
 static void hooked_EvtGTimeout(void* t) {
     if (g_origEvtGTimeout) g_origEvtGTimeout(t);
@@ -1185,6 +1203,113 @@ static void vtable_QtrSubExit(void* self, int ev) {
     if (g_origQtrSubExit) g_origQtrSubExit(self, ev);
 }
 
+// Phase 3: Top-right Foul / Violation toast queues
+static void QueueSbViolToast(const char* callName, double dur) {
+    if (!callName || !callName[0]) return;
+    static double s_lastViolAt = -100.0;
+    static char   s_lastViolTxt[48] = "";
+    const double now = MonotonicNowSec();
+    pthread_mutex_lock(&g_wipeMutex);
+    if (now - s_lastViolAt < 1.5 && std::strcmp(s_lastViolTxt, callName) == 0) {
+        pthread_mutex_unlock(&g_wipeMutex);
+        return;
+    }
+    s_lastViolAt = now;
+    std::snprintf(s_lastViolTxt, sizeof(s_lastViolTxt), "%s", callName);
+    g_sbToastPending = true;
+    g_sbToastIsFoul  = false;
+    g_sbToastInBonus = false;
+    std::snprintf(g_sbToastLabel, sizeof(g_sbToastLabel), "%s", callName);
+    g_sbToastBadge[0] = '\0';
+    g_sbToastDur      = dur;
+    g_sbToastPF       = -1;
+    g_sbToastTF       = -1;
+    g_sbToastPlayer   = {};
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+
+static void QueueSbFoulToast(const char* callName, const char* badge, void* foulerAiOrPd, double dur) {
+    if (!callName || !callName[0]) return;
+    static double s_lastFoulAt = -100.0;
+    static char   s_lastFoulTxt[48] = "";
+    const double now = MonotonicNowSec();
+
+    SbPlayerSlot slot{};
+    int pf = -1;
+    int tf = -1;
+    bool inBonus = false;
+    ImU32 teamCol = IM_COL32(0, 119, 192, 255);
+
+    const void* pd = nullptr;
+    if (IsPlausiblePtr(foulerAiOrPd)) {
+        if (g_defGetPlayerData) {
+            const void* resolved = g_defGetPlayerData(foulerAiOrPd);
+            if (IsPlausiblePtr(resolved)) pd = resolved;
+        }
+        if (!pd) pd = foulerAiOrPd;
+    }
+
+    if (pd) {
+        FillSbPlayerSlot(pd, slot);
+        if (slot.valid && g_getPlayerFouls) {
+            const int pfRaw = g_getPlayerFouls(pd);
+            if (pfRaw >= 0 && pfRaw <= 99) pf = pfRaw;
+        }
+    }
+
+    const int q = std::clamp(g_sb.quarter, 1, 4);
+    const int aBefore = g_sb.away.fouls;
+    const int hBefore = g_sb.home.fouls;
+    bool isAway = true;
+    bool knownTeam = false;
+    if (pd && g_getHomeTeam && g_getTeamByIndex) {
+        const void* homeT = g_getHomeTeam();
+        const void* pTeam = FindTeamForPlayer(pd);
+        if (pTeam) {
+            isAway = (pTeam != homeT);
+            knownTeam = true;
+        }
+    }
+
+    if (g_getTeamFouls) {
+        const int aNow = std::max(0, g_getTeamFouls(0, q));
+        const int hNow = std::max(0, g_getTeamFouls(1, q));
+        if (knownTeam) {
+            tf = isAway ? aNow : hNow;
+            inBonus = isAway ? g_sb.away.inBonus : g_sb.home.inBonus;
+            teamCol = isAway ? g_sb.away.primaryColor : g_sb.home.primaryColor;
+        } else if (aNow > aBefore) {
+            tf = aNow; isAway = true; inBonus = g_sb.away.inBonus; teamCol = g_sb.away.primaryColor;
+        } else if (hNow > hBefore) {
+            tf = hNow; isAway = false; inBonus = g_sb.home.inBonus; teamCol = g_sb.home.primaryColor;
+        }
+    } else if (knownTeam) {
+        inBonus = isAway ? g_sb.away.inBonus : g_sb.home.inBonus;
+        teamCol = isAway ? g_sb.away.primaryColor : g_sb.home.primaryColor;
+    }
+
+    if (tf >= 5) inBonus = true;
+
+    pthread_mutex_lock(&g_wipeMutex);
+    if (now - s_lastFoulAt < 1.5 && std::strcmp(s_lastFoulTxt, callName) == 0) {
+        pthread_mutex_unlock(&g_wipeMutex);
+        return;
+    }
+    s_lastFoulAt = now;
+    std::snprintf(s_lastFoulTxt, sizeof(s_lastFoulTxt), "%s", callName);
+    g_sbToastPending = true;
+    g_sbToastIsFoul  = true;
+    g_sbToastInBonus = inBonus;
+    std::snprintf(g_sbToastLabel, sizeof(g_sbToastLabel), "%s", callName);
+    std::snprintf(g_sbToastBadge, sizeof(g_sbToastBadge), "%s", (badge && badge[0]) ? badge : "PF");
+    g_sbToastDur     = dur;
+    g_sbToastPF      = pf;
+    g_sbToastTF      = tf;
+    g_sbToastTeamCol = teamCol;
+    g_sbToastPlayer  = slot;
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+
 // Verified R_AARCH64_JUMP_SLOT foul & violation pill hooks (foul_viol_relocs.txt)
 static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur) {
     const int q = std::clamp(g_sb.quarter, 1, 4);
@@ -1204,58 +1329,58 @@ static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur)
 }
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
-    QueueSbFoulPill(SB_PILL_FOUL, "SHOOT FOUL", 2.8);
+    QueueSbFoulToast("SHOOTING FOUL", "PF", a, 3.6); // swap a/b if shooter shown
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
     if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
-    QueueSbFoulPill(SB_PILL_FOUL, "BLOCK FOUL", 2.8);
+    QueueSbFoulToast("BLOCKING FOUL", "PF", a, 3.6); // swap a/b if shooter shown
 }
 static void hooked_EvtGChargeFoul(void* a, void* b) {
     if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
-    QueueSbFoulPill(SB_PILL_FOUL, "CHARGE", 2.8);
+    QueueSbFoulToast("CHARGING FOUL", "OFF", a, 3.6); // swap a/b if shooter shown
 }
 static void hooked_EvtGCharge(void* a, void* b) {
     if (g_origEvtGCharge) g_origEvtGCharge(a, b);
-    QueueSbFoulPill(SB_PILL_FOUL, "CHARGE", 2.8);
+    QueueSbFoulToast("CHARGING FOUL", "OFF", a, 3.6); // swap a/b if shooter shown
 }
 static void hooked_EvtGReachFoul(void* a, void* b) {
     if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
-    QueueSbFoulPill(SB_PILL_FOUL, "REACH FOUL", 2.6);
+    QueueSbFoulToast("REACHING FOUL", "PF", a, 3.4); // swap a/b if shooter shown
 }
 static void hooked_EvtGLooseFoul(void* a, void* b) {
     if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
-    QueueSbFoulPill(SB_PILL_FOUL, "LOOSE BALL", 2.6);
+    QueueSbFoulToast("LOOSE BALL FOUL", "PF", a, 3.4); // swap a/b if shooter shown
 }
 static void hooked_EvtGOverBack(void* a, void* b) {
     if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
-    QueueSbFoulPill(SB_PILL_FOUL, "OVER BACK", 2.8);
+    QueueSbFoulToast("OVER THE BACK", "PF", a, 3.6); // swap a/b if shooter shown
 }
 static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
     if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
-    QueueSbFoulPill(SB_PILL_TECH, "INTENT FOUL", 3.2);
+    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", a, 3.8); // swap a/b if shooter shown
 }
 static void hooked_EvtGTechFoul(void* a) {
     if (g_origEvtGTechFoul) g_origEvtGTechFoul(a);
-    QueueSbFoulPill(SB_PILL_TECH, "TECH FOUL", 3.4);
+    QueueSbFoulToast("TECHNICAL FOUL", "TECH", a, 4.0);
 }
 static void hooked_EvtDefOffball(void* a, void* b) {
     if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
-    QueueSbFoulPill(SB_PILL_FOUL, "OFF-BALL", 2.6);
+    QueueSbFoulToast("OFF-BALL FOUL", "PF", a, 3.4); // swap a/b if shooter shown
 }
 static void hooked_EvtGTravel(void* p) {
-    QueueSbPill(SB_PILL_VIOL, "TRAVELING", 2.8);
+    QueueSbViolToast("TRAVELING", 2.8);
     if (g_origEvtGTravel) g_origEvtGTravel(p);
 }
 static void hooked_EvtDblDribble(void* p) {
-    QueueSbPill(SB_PILL_VIOL, "DOUBLE DRIBBLE", 2.8);
+    QueueSbViolToast("DOUBLE DRIBBLE", 2.8);
     if (g_origEvtDblDribble) g_origEvtDblDribble(p);
 }
 static void hooked_EvtGGoaltend(void* p) {
-    QueueSbPill(SB_PILL_VIOL, "GOALTENDING", 2.8);
+    QueueSbViolToast("GOALTENDING", 2.8);
     if (g_origEvtGGoaltend) g_origEvtGGoaltend(p);
 }
 static void hooked_EvtGKickBall(void* p) {
-    QueueSbPill(SB_PILL_VIOL, "KICKED BALL", 2.5);
+    QueueSbViolToast("KICKED BALL", 2.5);
     if (g_origEvtGKickBall) g_origEvtGKickBall(p);
 }
 
@@ -1318,8 +1443,8 @@ static void hooked_HalftimeMenuDraw(void* proc) {
 }
 
 static uintptr_t hooked_QuarterEnded(int quarter) {
-    const uintptr_t r = g_origQuarterEnded ? g_origQuarterEnded(quarter) : 0;
     const int q = (quarter == 0) ? 1 : quarter; // guard if 0-based
+    // Snapshot live scores & box score BEFORE g_origQuarterEnded() tears down quarter/team pointers
     if (g_getAwayScore && g_getHomeScore && q >= 1 && q <= 4) {
         const int aNow = g_getAwayScore();
         const int hNow = g_getHomeScore();
@@ -1335,26 +1460,32 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
         pthread_mutex_unlock(&g_wipeMutex);
     }
 
-    if (q == 2) {
-        TriggerHalftimeReport("EVT_QuarterEnded_Q2");
-    } else if (q == 1 || q == 3 || q >= 4) {
-        const double t = MonotonicNowSec();
+    QuarterReportData eqData{};
+    bool doEq = false;
+    bool doHt = (q == 2);
+    const double t = MonotonicNowSec();
+    if (!doHt && (q == 1 || q == 3 || q >= 4)) {
         pthread_mutex_lock(&g_wipeMutex);
         const bool recent = (t - g_lastEqAt) < 10.0;
         pthread_mutex_unlock(&g_wipeMutex);
-        if (!recent) {
-            QuarterReportData data{};
-            if (CaptureReportSnapshot(q, data)) {
-                data.isStart = false;
-                LOGI("end_quarter trigger: Q%d (%d-%d)", q, data.away.score, data.home.score);
-                pthread_mutex_lock(&g_wipeMutex);
-                g_eqPendingData = data;
-                g_eqPending     = true;
-                g_eqDismiss     = false;
-                g_lastEqAt      = t;
-                pthread_mutex_unlock(&g_wipeMutex);
-            }
+        if (!recent && CaptureReportSnapshot(q, eqData)) {
+            eqData.isStart = false;
+            doEq = true;
         }
+    }
+
+    const uintptr_t r = g_origQuarterEnded ? g_origQuarterEnded(quarter) : 0;
+
+    if (doHt) {
+        TriggerHalftimeReport("EVT_QuarterEnded_Q2");
+    } else if (doEq) {
+        LOGI("end_quarter trigger: Q%d (%d-%d)", q, eqData.away.score, eqData.home.score);
+        pthread_mutex_lock(&g_wipeMutex);
+        g_eqPendingData = eqData;
+        g_eqPending     = true;
+        g_eqDismiss     = false;
+        g_lastEqAt      = t;
+        pthread_mutex_unlock(&g_wipeMutex);
     }
     return r;
 }
@@ -1581,6 +1712,17 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     std::snprintf(sbPTxt, sizeof(sbPTxt), "%s", g_sbPendingPillTxt);
     const double sbPDur      = g_sbPendingPillDur;
     g_sbPillPending = false;
+    const bool doSbToast         = g_sbToastPending;
+    const bool sbTIsFoul         = g_sbToastIsFoul;
+    const bool sbTInBonus        = g_sbToastInBonus;
+    char sbTLabel[48]; std::snprintf(sbTLabel, sizeof(sbTLabel), "%s", g_sbToastLabel);
+    char sbTBadge[12]; std::snprintf(sbTBadge, sizeof(sbTBadge), "%s", g_sbToastBadge);
+    const double sbTDur          = g_sbToastDur;
+    const int sbTPF              = g_sbToastPF;
+    const int sbTTF              = g_sbToastTF;
+    const ImU32 sbTCol           = g_sbToastTeamCol;
+    const SbPlayerSlot sbTPlayer = g_sbToastPlayer;
+    g_sbToastPending = false;
     const bool doSbToDismiss = g_sbTimeoutDismiss;
     g_sbTimeoutDismiss = false;
     pthread_mutex_unlock(&g_wipeMutex);
@@ -1630,6 +1772,10 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             if (doSbSub) Scorebug_TriggerSub(sbSubAway, sbSubIn, sbSubOut);
             if (doSbToDismiss) Scorebug_DismissTimeoutPill();
             if (doSbPill) Scorebug_TriggerPill(sbPMode, sbPTxt, sbPDur);
+            if (doSbToast) {
+                if (sbTIsFoul) Scorebug_TriggerFoulToast(sbTLabel, sbTBadge, sbTPlayer, sbTPF, sbTTF, sbTInBonus, sbTCol, sbTDur);
+                else           Scorebug_TriggerViolToast(sbTLabel, sbTDur);
+            }
             if (g_getShotClock) {
                 const float scf = g_getShotClock();
                 if (scf >= 0.0f && scf <= 35.0f) {
@@ -1931,8 +2077,14 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_getAwayScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetAwayTeamScorev"));
             g_getShotClock   = reinterpret_cast<GetShotClock_t>(dlsym(h, "_Z22CCH_GetTimeOnShotClockv"));
             g_inBonus        = reinterpret_cast<InBonus_t>(dlsym(h, "_Z40PresentationHelper_Game_InBonusSituationPK8TEAMDATA"));
+            g_getPlayerFouls = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z34BoxScoreMenu_InGame_GetPlayerFoulsPK10PLAYERDATA"));
+            g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z17Def_GetPlayerDataP8AIPLAYER"));
+            if (!g_defGetPlayerData) g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z17Def_GetPlayerDataPK8AIPLAYER"));
+            if (!g_defGetPlayerData) g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z27PTPlayer_Game_GetPlayerDataP8AIPLAYER"));
+            if (!g_defGetPlayerData) g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z27PTPlayer_Game_GetPlayerDataPK8AIPLAYER"));
             g_getTeamFouls   = reinterpret_cast<TeamStatInt_t>(dlsym(h, "_Z18AI_TeamStats_Fouls5_booli"));
             g_getTeamTO      = reinterpret_cast<TeamStatInt_t>(dlsym(h, "_Z30AI_TeamStats_TimeoutsRemaining5_booli"));
+            LOGI("toast symbols: playerFouls=%d defGetPD=%d", g_getPlayerFouls ? 1 : 0, g_defGetPlayerData ? 1 : 0);
             LOGI("lineup symbols=%d", (g_getHomeTeam && g_getAwayTeam && g_getStarter && g_getHomeScore && g_getAwayScore) ? 1 : 0);
             LOGI("localize=%d", (g_vcLocalize && g_localizeGet) ? 1 : 0);
             g_foundScorer    = (g_getLastScorer != nullptr);
