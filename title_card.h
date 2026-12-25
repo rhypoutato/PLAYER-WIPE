@@ -172,14 +172,13 @@ inline void TitleCard_Draw() {
     const float fullB = (sz.y - c.oy) / c.s;
 
     // Parallel '/' slant matching the approved Title Card animation mockup:
-    // 1) Staggered skew wipes (0.00-0.42s)
-    // 2) Left & right slanted wings + logos slide in (0.15-0.70s)
-    // 3) Darker pleated monogram curtain reveals between wings (0.50-0.90s)
-    // 4) Containerless blended text slams in (0.85-1.25s)
+    // 1) Left & right slanted wings + logos slide in (0.00-0.55s)
+    // 2) Pleated monogram curtain reveals between wings (0.45-0.85s)
+    // 3) Containerless blended text slams in (0.85-1.20s)
     const float kSlope = -235.0f / 756.0f;
-    const float pWing  = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.15) / 0.55), 0.0f, 1.0f));
-    const float pCurt  = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.50) / 0.40), 0.0f, 1.0f));
-    const float pTextR = std::clamp(static_cast<float>((elapsed - 0.85) / 0.37), 0.0f, 1.0f);
+    const float pWing  = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>(elapsed / 0.55), 0.0f, 1.0f));
+    const float pCurt  = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.45) / 0.40), 0.0f, 1.0f));
+    const float pTextR = std::clamp(static_cast<float>((elapsed - 0.85) / 0.35), 0.0f, 1.0f);
     const float pText  = wipe_detail::EaseOutCubic(pTextR);
 
     const float slideW = (1.0f - pWing) * 520.0f;
@@ -236,9 +235,9 @@ inline void TitleCard_Draw() {
             c.dl->AddImageQuad((ImTextureID)(uintptr_t)g_titleTex.bgTex.id,
                                pTL, pTR, pBR, pBL,
                                uvTL, uvTR, uvBR, uvBL,
-                               wipe_detail::WithAlpha(IM_COL32(138, 142, 150, 255), alpha));
+                               wipe_detail::WithAlpha(IM_COL32(185, 190, 198, 255), alpha));
             // Extra subtle dark scrim so containerless text pops cleanly
-            c.dl->AddConvexPolyFilled(centerPoly, 4, c.C(IM_COL32(6, 7, 10, 96)));
+            c.dl->AddConvexPolyFilled(centerPoly, 4, c.C(IM_COL32(6, 7, 10, 52)));
         }
     }
 
@@ -291,15 +290,5 @@ inline void TitleCard_Draw() {
         tHud.Text(arena, 672.0f, 468.0f - yOff, 22.0f, 2.2f, kSilver, 0.5f, 660.0f, false);
     }
 
-    // 7. 3 staggered skew wipes sweeping across on entry (0.00-0.58s)
-    const ImU32 wCols[3] = { awayCol, homeCol, aBase };
-    for (int wi = 0; wi < 3; ++wi) {
-        const float wtRaw = static_cast<float>((elapsed - wi * 0.08) / 0.42);
-        if (wtRaw > 0.0f && wtRaw < 1.0f) {
-            const float wt = wipe_detail::EaseOutCubic(wtRaw);
-            const float wx = -320.0f + wt * 2040.0f;
-            title_detail::SlantQuad(c, wx - 110.0f, wx + 40.0f, fullT, fullB, kSlope,
-                                    wipe_detail::WithAlpha(wCols[wi], (1.0f - wt) * 0.68f));
-        }
-    }
+
 }

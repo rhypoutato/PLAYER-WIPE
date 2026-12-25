@@ -224,11 +224,8 @@ inline ImU32 LiftTextColor(ImU32 col) {
 
 inline void EndQuarter_Draw() {
     if (!g_eq.active) return;
-    const double rawElapsed = ImGui::GetTime() - g_eq.start;
-    const double delay      = g_eq.data.isStart ? 0.9 : 0.0;
-    if (rawElapsed < delay) return; // let native START OF QTR pill fade first
-    const double elapsed = rawElapsed - delay;
-    const double maxDur  = g_eq.data.isStart ? 3.6 : kEqMaxSec;
+    const double elapsed = ImGui::GetTime() - g_eq.start;
+    const double maxDur  = g_eq.data.isStart ? 3.0 : kEqMaxSec;
     if (elapsed < 0.0 || elapsed >= maxDur) { g_eq.active = false; return; }
 
     const float inT   = std::min(static_cast<float>(elapsed / 0.30), 1.0f);
