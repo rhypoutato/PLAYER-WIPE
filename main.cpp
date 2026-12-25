@@ -51,6 +51,7 @@ static std::atomic<EglSwap_t> g_orig_swap{nullptr};
 static std::atomic<EglSwap_t> g_court_swap{nullptr};
 static std::atomic<uintptr_t> g_court_base{0};
 static std::atomic<uintptr_t> g_court_rx{0};
+static std::atomic<uintptr_t> g_jersey_base{0};
 
 // Verified live game lookup symbols from pwipe_syms.txt, pwipe_check2.txt & pwipe_team2.txt
 using GetLastScorer_t  = void* (*)();
@@ -1154,6 +1155,48 @@ static bool install_swap_got_hook(void** got_slot, EglSwap_t replacement, uintpt
     return true;
 }
 
+// libjersey writes its swap hook into the game slot once (hardcoded offset), so a later
+// re-patch drops it and the JERSEY EDITOR button is never drawn. Link it back as
+// pwipe -> jersey -> courtstyle -> (libshot / libEGL). Offsets are for libjersey
+// sha1 47169b7e...; the two instruction words below guard against another build.
+static constexpr uintptr_t kJerseyHook = 0xc09d78;
+static constexpr uintptr_t kJerseyNext = 0xcdce48;
+static constexpr uint32_t  kJerseyWords[2] = { 0xd10603ff, 0x6d0e3bef };
+
+static void SpliceJersey(void** slot, uintptr_t page) {
+    const uintptr_t jBase = g_jersey_base.load(std::memory_order_acquire);
+    const uintptr_t cBase = g_court_base.load(std::memory_order_acquire);
+    const EglSwap_t court = g_court_swap.load(std::memory_order_acquire);
+    if (!jBase || !cBase || !court || !g_swap_hooked.load(std::memory_order_acquire)) return;
+
+    const void* code = reinterpret_cast<const void*>(jBase + kJerseyHook);
+    void** jNext = reinterpret_cast<void**>(jBase + kJerseyNext);
+    void** cNext = reinterpret_cast<void**>(cBase + 0x4ae48);
+    if (!IsMapped(code, sizeof(kJerseyWords)) || !IsMapped(jNext, sizeof(void*)) ||
+        !IsMapped(cNext, sizeof(void*))) return;
+    if (std::memcmp(code, kJerseyWords, sizeof(kJerseyWords)) != 0) return;
+    if (!__atomic_load_n(jNext, __ATOMIC_ACQUIRE)) return; // jersey has not hooked yet
+
+    // courtstyle must lead down to libshot/libEGL, otherwise the chain could loop
+    void* down = __atomic_load_n(cNext, __ATOMIC_ACQUIRE);
+    Dl_info di{};
+    if (!down || !dladdr(down, &di) || !di.dli_fname ||
+        !(std::strstr(di.dli_fname, "libshot") || std::strstr(di.dli_fname, "libEGL"))) return;
+
+    void* mine   = reinterpret_cast<void*>(&hooked_eglSwapBuffers);
+    void* jersey = reinterpret_cast<void*>(jBase + kJerseyHook);
+    void* top    = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (top != mine && top != jersey) return;
+    if (top == mine && g_orig_swap.load(std::memory_order_acquire) == reinterpret_cast<EglSwap_t>(jersey)) return;
+
+    void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(page - 1));
+    if (mprotect(start, page, PROT_READ | PROT_WRITE) != 0) return;
+    __atomic_store_n(jNext, reinterpret_cast<void*>(court), __ATOMIC_RELEASE);
+    g_orig_swap.store(reinterpret_cast<EglSwap_t>(jersey), std::memory_order_release);
+    __atomic_store_n(slot, mine, __ATOMIC_RELEASE);
+    LOGI("spliced libjersey into swap chain");
+}
+
 static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t page) {
     if (*slot == newFn) return false;
     void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(page - 1));
@@ -1170,12 +1213,17 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
     if (reinterpret_cast<void*>(base) == self || !info->dlpi_name ||
         std::strncmp(info->dlpi_name, "/data/", 6) != 0) return 0;
 
+    if (std::strstr(info->dlpi_name, "libjersey")) {
+        g_jersey_base.store(static_cast<uintptr_t>(base), std::memory_order_release);
+    }
+
     if (std::strstr(info->dlpi_name, "libcourtstyle")) {
         g_court_base.store(static_cast<uintptr_t>(base), std::memory_order_release);
         if (!g_court_swap.load(std::memory_order_acquire)) {
             for (int i = 0; i < info->dlpi_phnum; ++i) {
                 if (info->dlpi_phdr[i].p_type == PT_LOAD && (info->dlpi_phdr[i].p_flags & PF_X)) {
-                    const uintptr_t rx = static_cast<uintptr_t>(base) + info->dlpi_phdr[i].p_vaddr;
+                    // use the page-aligned segment start; p_vaddr itself is 0x5b4 past it
+                    const uintptr_t rx = static_cast<uintptr_t>(base) + (info->dlpi_phdr[i].p_vaddr & ~static_cast<uintptr_t>(0xfff));
                     g_court_rx.store(rx, std::memory_order_release);
                     // Verified live in Pwipe Courtstyle Patch.md: court_rx + 0x170c
                     g_court_swap.store(reinterpret_cast<EglSwap_t>(rx + 0x170c), std::memory_order_release);
@@ -1249,6 +1297,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                 g_hookedEgl = true;
                 LOGI("hooked eglSwapBuffers (3-way chain) in %s", info->dlpi_name);
             }
+            SpliceJersey(slot, page);
         } else if (std::strcmp(name, kWipeDrawSym) == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_WipeDraw),
                              reinterpret_cast<void**>(&g_origWipeDraw), page)) {
