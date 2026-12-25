@@ -134,14 +134,14 @@ inline void DrawCenteredText(ImDrawList* dl, ImFont* font, float fs, ImVec2 cent
 }
 
 inline void DrawFittedLogo(ImDrawList* dl, const CachedTexture& tex, ImVec2 center, float boxSize, float alpha) {
-    if (tex.id == 0 || tex.width <= 0 || tex.height <= 0 || alpha <= 0.01f) return;
-    const float aspect = static_cast<float>(tex.width) / static_cast<float>(tex.height);
+    if (tex.id == 0 || tex.w <= 0 || tex.h <= 0 || alpha <= 0.01f) return;
+    const float aspect = static_cast<float>(tex.w) / static_cast<float>(tex.h);
     float w = boxSize, h = boxSize;
     if (aspect > 1.0f) h = boxSize / aspect;
     else w = boxSize * aspect;
     const ImVec2 p0(center.x - w * 0.5f, center.y - h * 0.5f);
     const ImVec2 p1(center.x + w * 0.5f, center.y + h * 0.5f);
-    dl->AddImage(reinterpret_cast<ImTextureID>(static_cast<uintptr_t>(tex.id)), p0, p1,
+    dl->AddImage((ImTextureID)(uintptr_t)(tex.id), p0, p1,
                  ImVec2(0, 0), ImVec2(1, 1), WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
 }
 
@@ -170,15 +170,15 @@ inline void DrawMiniPortrait(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float roundin
     }
 
     dl->PushClipRect(p0, p1, true);
-    if (tex.id != 0 && tex.width > 0 && tex.height > 0) {
-        const float aspect = static_cast<float>(tex.width) / static_cast<float>(tex.height);
+    if (tex.id != 0 && tex.w > 0 && tex.h > 0) {
+        const float aspect = static_cast<float>(tex.w) / static_cast<float>(tex.h);
         float dw = w, dh = h;
         if (aspect > 1.0f) dw = h * aspect;
         else dh = w / aspect;
         // Anchor top-biased so headshots don't clip the crown
         const float ox = c.x - dw * 0.5f;
         const float oy = p0.y;
-        dl->AddImage(reinterpret_cast<ImTextureID>(static_cast<uintptr_t>(tex.id)),
+        dl->AddImage((ImTextureID)(uintptr_t)(tex.id),
                      ImVec2(ox, oy), ImVec2(ox + dw, oy + dh),
                      ImVec2(0, 0), ImVec2(1, 1),
                      WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
