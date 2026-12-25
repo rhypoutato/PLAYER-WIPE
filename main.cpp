@@ -1298,37 +1298,7 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
     const void* pd = tryResolve(foulerAiOrPd);
     if (!pd && altPtr) pd = tryResolve(altPtr);
 
-    // One-shot diagnostic dump (max 8 foul calls) -> ~/storage/downloads/foul_args_diag.txt
-    static int s_foulDiagCount = 0;
-    if (!pd && s_foulDiagCount < 8) {
-        s_foulDiagCount++;
-        FILE* df = std::fopen("/sdcard/Download/foul_args_diag.txt", "a");
-        if (df) {
-            const void* ra = (g_defGetPlayerData && IsPlausiblePtr(foulerAiOrPd)) ? g_defGetPlayerData(foulerAiOrPd) : nullptr;
-            const void* rb = (g_defGetPlayerData && IsPlausiblePtr(altPtr)) ? g_defGetPlayerData(altPtr) : nullptr;
-            std::fprintf(df, "[#%d] call=%s badge=%s defGetPD=%p getPF=%p a=%p(map=%d) b=%p(map=%d) ra=%p(map=%d) rb=%p(map=%d)\n",
-                         s_foulDiagCount, callName, badge ? badge : "",
-                         reinterpret_cast<void*>(g_defGetPlayerData),
-                         reinterpret_cast<void*>(g_getPlayerFouls),
-                         foulerAiOrPd, (IsPlausiblePtr(foulerAiOrPd) && IsMapped(foulerAiOrPd, 0x40)) ? 1 : 0,
-                         altPtr, (IsPlausiblePtr(altPtr) && IsMapped(altPtr, 0x40)) ? 1 : 0,
-                         ra, (IsPlausiblePtr(ra) && IsMapped(ra, 0x194)) ? 1 : 0,
-                         rb, (IsPlausiblePtr(rb) && IsMapped(rb, 0x194)) ? 1 : 0);
-            if (IsPlausiblePtr(foulerAiOrPd) && IsMapped(foulerAiOrPd, 0x40)) {
-                const uint64_t* q = reinterpret_cast<const uint64_t*>(foulerAiOrPd);
-                std::fprintf(df, "  a[0..7]: %llx %llx %llx %llx %llx %llx %llx %llx\n",
-                             (unsigned long long)q[0], (unsigned long long)q[1], (unsigned long long)q[2], (unsigned long long)q[3],
-                             (unsigned long long)q[4], (unsigned long long)q[5], (unsigned long long)q[6], (unsigned long long)q[7]);
-            }
-            if (IsPlausiblePtr(altPtr) && IsMapped(altPtr, 0x40)) {
-                const uint64_t* q = reinterpret_cast<const uint64_t*>(altPtr);
-                std::fprintf(df, "  b[0..7]: %llx %llx %llx %llx %llx %llx %llx %llx\n",
-                             (unsigned long long)q[0], (unsigned long long)q[1], (unsigned long long)q[2], (unsigned long long)q[3],
-                             (unsigned long long)q[4], (unsigned long long)q[5], (unsigned long long)q[6], (unsigned long long)q[7]);
-            }
-            std::fclose(df);
-        }
-    }
+
     if (pd && slot.valid && g_getPlayerFouls) {
         const int pfRaw = g_getPlayerFouls(pd);
         if (pfRaw >= 0 && pfRaw <= 99) pf = pfRaw;
@@ -2178,8 +2148,9 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_inBonus        = reinterpret_cast<InBonus_t>(dlsym(h, "_Z40PresentationHelper_Game_InBonusSituationPK8TEAMDATA"));
             g_getPlayerFouls = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z34BoxScoreMenu_InGame_GetPlayerFoulsPK10PLAYERDATA"));
             if (!g_getPlayerFouls) g_getPlayerFouls = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z29SubstituteMenu_GetPlayerFoulsPK10PLAYERDATA"));
-            g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z17Def_GetPlayerDataPK9AI_PLAYER"));
-            if (!g_defGetPlayerData) g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z27PTPlayer_Game_GetPlayerDataP9AI_PLAYER"));
+            // Verified via llvm-objdump: PTPlayer_Game_GetPlayerData loads real PLAYERDATA* at [AI_PLAYER + 0xb70]
+            // (Def_GetPlayerData returns a 0x70-byte DEF struct, NOT PLAYERDATA*!)
+            g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z27PTPlayer_Game_GetPlayerDataP9AI_PLAYER"));
             if (!g_defGetPlayerData) g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z22PTPlayer_GetPlayerDataP9AI_PLAYER"));
             g_getTeamFouls   = reinterpret_cast<TeamStatInt_t>(dlsym(h, "_Z18AI_TeamStats_Fouls5_booli"));
             g_getTeamTO      = reinterpret_cast<TeamStatInt_t>(dlsym(h, "_Z30AI_TeamStats_TimeoutsRemaining5_booli"));
