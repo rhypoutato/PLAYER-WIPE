@@ -96,6 +96,8 @@ using HalftimeDraw_t = void (*)(void* proc);
 static QuarterStart_t g_origQuarterStart   = nullptr;
 static QuarterStart_t g_origQuarterEnded   = nullptr;
 static GameEvent_t    g_origHalfTimeStart  = nullptr;
+static QuarterStart_t g_origGameEndedInt   = nullptr;
+static GameEvent_t    g_origGameEndedVoid  = nullptr;
 static HalftimeDraw_t g_origHalftimeDraw   = nullptr;
 static GetTeam_t      g_getHomeTeam      = nullptr;
 static GetTeam_t      g_getAwayTeam      = nullptr;
@@ -723,6 +725,55 @@ static void TriggerHalftimeReport(const char* src) {
     pthread_mutex_unlock(&g_wipeMutex);
 }
 
+static void TriggerFinalBanner(const char* src) {
+    const double t = MonotonicNowSec();
+    pthread_mutex_lock(&g_wipeMutex);
+    const bool recent = (t - g_lastEqAt) < 10.0;
+    pthread_mutex_unlock(&g_wipeMutex);
+    if (recent) return;
+
+    // Ensure Q4 delta is filled if QuarterEnded(4) didn't run
+    if (g_getAwayScore && g_getHomeScore) {
+        const int aNow = g_getAwayScore();
+        const int hNow = g_getHomeScore();
+        pthread_mutex_lock(&g_wipeMutex);
+        if (!g_qFilled[3]) {
+            g_qAway[3]      = std::max(0, aNow - g_prevAwayScore);
+            g_qHome[3]      = std::max(0, hNow - g_prevHomeScore);
+            g_qFilled[3]    = true;
+            g_prevAwayScore = aNow;
+            g_prevHomeScore = hNow;
+        }
+        pthread_mutex_unlock(&g_wipeMutex);
+    }
+
+    QuarterReportData data{};
+    if (CaptureReportSnapshot(4, data)) {
+        data.isStart = false;
+        LOGI("FINAL trigger (%s): %d-%d", src, data.away.score, data.home.score);
+        pthread_mutex_lock(&g_wipeMutex);
+        g_htPending     = false;
+        g_htDismiss     = true;
+        g_eqPendingData = data;
+        g_eqPending     = true;
+        g_eqDismiss     = false;
+        g_lastEqAt      = t;
+        pthread_mutex_unlock(&g_wipeMutex);
+    }
+}
+
+static uintptr_t hooked_GameEndedInt(int reason) {
+    const uintptr_t r = g_origGameEndedInt ? g_origGameEndedInt(reason) : 0;
+    TriggerFinalBanner("EVT_GameEnded");
+    return r;
+}
+
+static uintptr_t hooked_GameEndedVoid() {
+    const uintptr_t r = g_origGameEndedVoid ? g_origGameEndedVoid() : 0;
+    TriggerFinalBanner("EvtGame_GameEnded");
+    return r;
+}
+
 static uintptr_t hooked_HalfTimeStart() {
     const uintptr_t r = g_origHalfTimeStart ? g_origHalfTimeStart() : 0;
     TriggerHalftimeReport("EVT_HalfTimeStart");
@@ -856,7 +907,7 @@ static void InitImGui(int width, int height) {
 
     static const ImWchar kDigitRanges[] = { '0', '9', 0 }; // must outlive the atlas build
     g_wipeDigitFont = io.Fonts->AddFontFromMemoryTTF(
-        const_cast<unsigned char*>(g_hudFontData), static_cast<int>(g_hudFontDataSize), 192.0f, &fontCfg, kDigitRanges);
+        const_cast<unsigned char*>(g_digitFontData), static_cast<int>(g_digitFontDataSize), 192.0f, &fontCfg, kDigitRanges);
 
     ImGui::StyleColorsDark();
     ImGui_ImplOpenGL3_Init("#version 300 es");
@@ -866,6 +917,7 @@ static void InitImGui(int width, int height) {
 }
 
 static void hooked_WipeDraw(void* wipe) {
+    if (g_ht.active || g_title.active || g_lineup.active) return;
     g_wipeCalls = g_wipeCalls + 1;
     const double t = MonotonicNowSec();
 
@@ -1196,6 +1248,12 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origHalfTimeStart && std::strcmp(name, "_Z17EVT_HalfTimeStartv") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_HalfTimeStart),
                              reinterpret_cast<void**>(&g_origHalfTimeStart), page)) LOGI("hooked HalfTimeStart");
+        } else if (!g_origGameEndedInt && std::strcmp(name, "_Z13EVT_GameEndedi") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_GameEndedInt),
+                             reinterpret_cast<void**>(&g_origGameEndedInt), page)) LOGI("hooked EVT_GameEnded");
+        } else if (!g_origGameEndedVoid && std::strcmp(name, "_Z17EvtGame_GameEndedv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_GameEndedVoid),
+                             reinterpret_cast<void**>(&g_origGameEndedVoid), page)) LOGI("hooked EvtGame_GameEnded");
         } else if (!g_origHalftimeDraw && std::strcmp(name, "_Z27HalftimeShowState_Menu_DrawP16PROCESS_INSTANCE") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_HalftimeMenuDraw),
                              reinterpret_cast<void**>(&g_origHalftimeDraw), page)) LOGI("hooked HalftimeMenuDraw");

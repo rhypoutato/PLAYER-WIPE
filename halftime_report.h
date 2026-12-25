@@ -16,6 +16,7 @@ struct HalftimeTexCache {
     CachedTexture awayLogo{};
     CachedTexture homeLogo{};
     CachedTexture nba{};
+    CachedTexture bgTex{};
     CachedTexture leaderPic{};
 };
 
@@ -94,6 +95,7 @@ inline void Halftime_Draw() {
         g_htTex.awayLogo = Wipe_LoadTeamLogo(d.away.logoKey, d.away.teamName);
         g_htTex.homeLogo = Wipe_LoadTeamLogo(d.home.logoKey, d.home.teamName);
         g_htTex.nba      = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
+        g_htTex.bgTex    = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "title_bg", "logo");
         if (lead.valid) {
             CachedTexture pic = Wipe_GetPortrait(kStart5Dir, kStart5DirAlt, lead.portraitKey, "ht");
             if (pic.id == 0 && lead.portraitId != 0) {
@@ -123,6 +125,66 @@ inline void Halftime_Draw() {
     ImU32 awayCol = 0, homeCol = 0;
     report_detail::PickTeamColors(d.away, d.home, awayCol, homeCol);
     const ImU32 leadCol = awayLeads ? awayCol : homeCol;
+    const ImU32 aBase   = d.away.primary ? d.away.primary : awayCol;
+    const ImU32 hBase   = d.home.primary ? d.home.primary : homeCol;
+    lineup_detail::Canvas hud = c;
+    hud.font = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : c.font;
+
+    // 0) 1.5s HALFTIME intro bumper -> 0.30s diagonal white/team slash wipe (matches reference video)
+    static constexpr double kHtIntroSec = 1.50;
+    static constexpr double kHtWipeSec  = 0.30;
+    if (elapsed < kHtIntroSec) {
+        const float iT  = std::min(static_cast<float>(elapsed / 0.32), 1.0f);
+        const float iE  = wipe_detail::EaseOutCubic(iT);
+        const float fullL = -c.ox / c.s, fullR = (sz.x - c.ox) / c.s;
+        const float fullT = -c.oy / c.s, fullB = (sz.y - c.oy) / c.s;
+        const float push = (1.0f - iE) * 320.0f;
+
+        c.dl->AddRectFilled(ImVec2(0, 0), sz, IM_COL32(10, 11, 14, 255));
+        if (g_htTex.bgTex.id != 0) {
+            c.dl->AddImage((ImTextureID)(uintptr_t)g_htTex.bgTex.id, ImVec2(0, 0), sz,
+                           ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 200));
+        }
+
+        // Dynamic sweeping diagonal team ribbons (away left-bottom -> center, home right-top -> center)
+        const ImVec2 lRib1[4] = { c.P(fullL - push, 490.0f), c.P(540.0f - push, 260.0f),
+                                  c.P(610.0f - push, 305.0f), c.P(fullL + 110.0f - push, fullB) };
+        const ImVec2 lRib2[4] = { c.P(fullL - push, 595.0f), c.P(440.0f - push, 390.0f),
+                                  c.P(490.0f - push, 425.0f), c.P(fullL + 220.0f - push, fullB) };
+        c.dl->AddConvexPolyFilled(lRib1, 4, wipe_detail::WithAlpha(aBase, 0.95f));
+        c.dl->AddConvexPolyFilled(lRib2, 4, wipe_detail::WithAlpha(awayCol, 0.95f));
+
+        const ImVec2 rRib1[4] = { c.P(740.0f + push, fullT), c.P(fullR + push, fullT),
+                                  c.P(fullR + push, 260.0f), c.P(820.0f + push, 410.0f) };
+        const ImVec2 rRib2[4] = { c.P(920.0f + push, fullT), c.P(fullR + push, fullT),
+                                  c.P(fullR + push, 165.0f), c.P(900.0f + push, 305.0f) };
+        c.dl->AddConvexPolyFilled(rRib1, 4, wipe_detail::WithAlpha(hBase, 0.95f));
+        c.dl->AddConvexPolyFilled(rRib2, 4, wipe_detail::WithAlpha(kWhite, 0.85f));
+
+        // Subtle crisp center white flash slash
+        const ImVec2 midSlash[4] = { c.P(820.0f, 165.0f), c.P(842.0f, 165.0f),
+                                     c.P(478.0f, 605.0f), c.P(456.0f, 605.0f) };
+        c.dl->AddConvexPolyFilled(midSlash, 4, wipe_detail::WithAlpha(kWhite, 0.90f));
+
+        // Top pill: 2K27 + crisp white REPORT tag
+        const float pY = 230.0f + (1.0f - iE) * 18.0f;
+        const float pW = 248.0f, pH = 44.0f, pL = 672.0f - pW * 0.5f;
+        c.dl->AddRectFilled(c.P(pL, pY), c.P(pL + 150.0f, pY + pH),
+                            IM_COL32(22, 25, 32, 245), 22.0f * c.s, ImDrawFlags_RoundCornersLeft);
+        c.dl->AddRectFilled(c.P(pL + 148.0f, pY), c.P(pL + pW, pY + pH),
+                            kWhite, 22.0f * c.s, ImDrawFlags_RoundCornersRight);
+        c.dl->AddRect(c.P(pL, pY), c.P(pL + pW, pY + pH),
+                      wipe_detail::WithAlpha(kWhite, 0.30f), 22.0f * c.s, 0, 1.2f * c.s);
+        report_detail::DrawLogoLockup(c, big, {}, pL + 74.0f, pY + pH * 0.5f, 34.0f, 1.0f);
+        hud.Text("REPORT", pL + 198.0f, pY + 11.0f, 19.0f, 1.0f, IM_COL32(16, 18, 24, 255), 0.5f, 92.0f, true);
+
+        // Massive condensed italic HALFTIME headline
+        big.Text("HALFTIME", 672.0f, 290.0f + (1.0f - iE) * 24.0f, 156.0f, 2.0f, kWhite, 0.5f, 920.0f, true);
+
+        // Corner micro watermark
+        report_detail::DrawLogoLockup(c, big, g_htTex.nba, 1214.0f, 692.0f, 24.0f, 0.65f);
+        return;
+    }
 
     // 1) Full-bleed matte dark charcoal backdrop (#121419)
     c.dl->AddRectFilled(ImVec2(0, 0), sz, wipe_detail::WithAlpha(IM_COL32(18, 20, 25, 255), alpha));
@@ -162,9 +224,10 @@ inline void Halftime_Draw() {
     if (g_htTex.awayLogo.id != 0)
         wipe_detail::DrawLogo(c.dl, g_htTex.awayLogo, c.P(136, sbMidY).x, c.P(136, sbMidY).y, 68.0f * c.s, alpha);
     big.Text(d.away.abbrev, 186.0f, sbMidY - 25.0f, 50.0f, 1.0f, kWhite, 0.0f, 120.0f, true);
-    big.Text(aScoreStr, 314.0f, sbMidY - 32.0f, 64.0f, 0.0f, awayCol, 0.0f, 130.0f, true);
+    lineup_detail::Canvas dig = c; dig.font = g_wipeDigitFont ? g_wipeDigitFont : hud.font;
+    dig.Text(aScoreStr, 314.0f, sbMidY - 30.0f, 60.0f, 0.0f, LiftTextColor(awayCol), 0.0f, 130.0f, true);
 
-    big.Text(hScoreStr, 1030.0f, sbMidY - 32.0f, 64.0f, 0.0f, homeCol, 1.0f, 130.0f, true);
+    dig.Text(hScoreStr, 1030.0f, sbMidY - 30.0f, 60.0f, 0.0f, LiftTextColor(homeCol), 1.0f, 130.0f, true);
     big.Text(d.home.abbrev, 1158.0f, sbMidY - 25.0f, 50.0f, 1.0f, kWhite, 1.0f, 120.0f, true);
     if (g_htTex.homeLogo.id != 0)
         wipe_detail::DrawLogo(c.dl, g_htTex.homeLogo, c.P(1208, sbMidY).x, c.P(1208, sbMidY).y, 68.0f * c.s, alpha);
@@ -279,4 +342,17 @@ inline void Halftime_Draw() {
     halftime_detail::DrawTugBar(c, tR, r0 + 1 * rStep, tColW, "BLK", d.away.blk, d.home.blk, awayCol, homeCol);
     halftime_detail::DrawTugBar(c, tR, r0 + 2 * rStep, tColW, "TO",  d.away.tov, d.home.tov, awayCol, homeCol);
     halftime_detail::DrawTugBar(c, tR, r0 + 3 * rStep, tColW, "FGM", d.away.fgm, d.home.fgm, awayCol, homeCol);
+
+    // Fast white + team-color diagonal slash wipe transitioning out of the HALFTIME intro bumper
+    if (elapsed >= kHtIntroSec && elapsed < kHtIntroSec + kHtWipeSec) {
+        const float wt = static_cast<float>((elapsed - kHtIntroSec) / kHtWipeSec);
+        const float wx = -260.0f + wipe_detail::EaseOutCubic(wt) * 1880.0f;
+        const float fullT = -c.oy / c.s, fullB = (sz.y - c.oy) / c.s;
+        const ImVec2 ws1[4] = { c.P(wx - 90.0f, fullT), c.P(wx + 60.0f, fullT),
+                                c.P(wx - 110.0f, fullB), c.P(wx - 260.0f, fullB) };
+        const ImVec2 ws2[4] = { c.P(wx + 60.0f, fullT), c.P(wx + 115.0f, fullT),
+                                c.P(wx - 55.0f, fullB), c.P(wx - 110.0f, fullB) };
+        c.dl->AddConvexPolyFilled(ws1, 4, wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), (1.0f - wt) * 0.92f));
+        c.dl->AddConvexPolyFilled(ws2, 4, wipe_detail::WithAlpha(leadCol, (1.0f - wt) * 0.85f));
+    }
 }
