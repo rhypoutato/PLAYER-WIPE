@@ -182,6 +182,32 @@ static ViolTeam_t        g_origEvtGTimeout     = nullptr;
 static VoidNoArg_t       g_origEvtGTimeoutEnd  = nullptr;
 static RefTimeout_t      g_origRefTimeout      = nullptr;
 
+using FoulTwoP_t         = void (*)(void*, void*);
+using FoulTwoPBool_t     = void (*)(void*, void*, int);
+using StateVoid_t        = void (*)(void*);
+using StateExit_t        = void (*)(void*, int);
+
+static FoulTwoPBool_t    g_origEvtGShootFoul   = nullptr;
+static FoulTwoPBool_t    g_origEvtGBlockFoul   = nullptr;
+static FoulTwoP_t        g_origEvtGChargeFoul  = nullptr;
+static FoulTwoP_t        g_origEvtGCharge      = nullptr;
+static FoulTwoP_t        g_origEvtGReachFoul   = nullptr;
+static FoulTwoP_t        g_origEvtGLooseFoul   = nullptr;
+static FoulTwoP_t        g_origEvtGOverBack    = nullptr;
+static FoulTwoPBool_t    g_origEvtGIntentFoul  = nullptr;
+static ViolPlayer_t      g_origEvtGTechFoul    = nullptr;
+static FoulTwoP_t        g_origEvtDefOffball   = nullptr;
+static ViolPlayer_t      g_origEvtGTravel      = nullptr;
+static ViolPlayer_t      g_origEvtDblDribble   = nullptr;
+static ViolPlayer_t      g_origEvtGGoaltend    = nullptr;
+static ViolPlayer_t      g_origEvtGKickBall    = nullptr;
+
+static StateVoid_t       g_origQtrStartEnter   = nullptr;
+static StateExit_t       g_origQtrStartExit    = nullptr;
+static StateVoid_t       g_origQtrSubEnter     = nullptr;
+static StateExit_t       g_origQtrSubExit      = nullptr;
+static bool              g_qtrVtablePatched    = false;
+
 static bool g_imguiInitialized = false;
 static volatile bool g_hookedEgl    = false;
 static volatile bool g_hookedWipe   = false;
@@ -233,6 +259,8 @@ static bool         g_sbPendingInGame  = false;
 static bool         g_sbInGameSet      = false;
 static bool         g_sbPendingPaused  = false;
 static bool         g_sbPausedSet      = false;
+static bool         g_sbQtrBreakSet    = false;
+static bool         g_sbPendingQtrBrk  = false;
 static int          g_sbPendingQtr     = 1;
 static int          g_sbPendingClock   = -1;
 static int          g_sbPendingShot    = -1;
@@ -1131,6 +1159,87 @@ static void hooked_RefTimeout(void* t, int type, int reason, bool b) {
     QueueSbPill(SB_PILL_TIMEOUT, type == 0 ? "TIMEOUT - 20 SEC" : "TIMEOUT - FULL", 8.0);
 }
 
+static void SetSbQuarterBreak(bool active) {
+    pthread_mutex_lock(&g_wipeMutex);
+    g_sbQtrBreakSet   = true;
+    g_sbPendingQtrBrk = active;
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+static void vtable_QtrStartEnter(void* self) {
+    SetSbQuarterBreak(true);
+    if (g_origQtrStartEnter) g_origQtrStartEnter(self);
+}
+static void vtable_QtrStartExit(void* self, int ev) {
+    SetSbQuarterBreak(false);
+    if (g_origQtrStartExit) g_origQtrStartExit(self, ev);
+}
+static void vtable_QtrSubEnter(void* self) {
+    SetSbQuarterBreak(true);
+    if (g_origQtrSubEnter) g_origQtrSubEnter(self);
+}
+static void vtable_QtrSubExit(void* self, int ev) {
+    SetSbQuarterBreak(false);
+    if (g_origQtrSubExit) g_origQtrSubExit(self, ev);
+}
+
+// Verified R_AARCH64_JUMP_SLOT foul & violation pill hooks (foul_viol_relocs.txt)
+static void hooked_EvtGShootFoul(void* a, void* b, int c) {
+    QueueSbPill(SB_PILL_FOUL, "SHOOTING FOUL", 2.8);
+    if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
+}
+static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
+    QueueSbPill(SB_PILL_FOUL, "BLOCKING FOUL", 2.8);
+    if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
+}
+static void hooked_EvtGChargeFoul(void* a, void* b) {
+    QueueSbPill(SB_PILL_FOUL, "CHARGING FOUL", 2.8);
+    if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
+}
+static void hooked_EvtGCharge(void* a, void* b) {
+    QueueSbPill(SB_PILL_FOUL, "CHARGING FOUL", 2.8);
+    if (g_origEvtGCharge) g_origEvtGCharge(a, b);
+}
+static void hooked_EvtGReachFoul(void* a, void* b) {
+    QueueSbPill(SB_PILL_FOUL, "REACHING FOUL", 2.6);
+    if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
+}
+static void hooked_EvtGLooseFoul(void* a, void* b) {
+    QueueSbPill(SB_PILL_FOUL, "LOOSE BALL FOUL", 2.6);
+    if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
+}
+static void hooked_EvtGOverBack(void* a, void* b) {
+    QueueSbPill(SB_PILL_FOUL, "OVER THE BACK FOUL", 2.8);
+    if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
+}
+static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
+    QueueSbPill(SB_PILL_TECH, "INTENTIONAL FOUL", 3.2);
+    if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
+}
+static void hooked_EvtGTechFoul(void* a) {
+    QueueSbPill(SB_PILL_TECH, "TECHNICAL FOUL", 3.4);
+    if (g_origEvtGTechFoul) g_origEvtGTechFoul(a);
+}
+static void hooked_EvtDefOffball(void* a, void* b) {
+    QueueSbPill(SB_PILL_FOUL, "OFF-BALL FOUL", 2.6);
+    if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
+}
+static void hooked_EvtGTravel(void* p) {
+    QueueSbPill(SB_PILL_VIOL, "TRAVELING", 2.8);
+    if (g_origEvtGTravel) g_origEvtGTravel(p);
+}
+static void hooked_EvtDblDribble(void* p) {
+    QueueSbPill(SB_PILL_VIOL, "DOUBLE DRIBBLE", 2.8);
+    if (g_origEvtDblDribble) g_origEvtDblDribble(p);
+}
+static void hooked_EvtGGoaltend(void* p) {
+    QueueSbPill(SB_PILL_VIOL, "GOALTENDING", 2.8);
+    if (g_origEvtGGoaltend) g_origEvtGGoaltend(p);
+}
+static void hooked_EvtGKickBall(void* p) {
+    QueueSbPill(SB_PILL_VIOL, "KICKED BALL", 2.5);
+    if (g_origEvtGKickBall) g_origEvtGKickBall(p);
+}
+
 // Vtable replacements for _ZTV18SCOREBUG_MAIN_GAME (stops native top-right scorebug)
 static bool vtable_SbIsValidFalse(void* /*self*/) {
     return false;
@@ -1247,6 +1356,8 @@ static uintptr_t hooked_QuarterStart(int quarter) {
     g_sbPendingInGame = true;
     g_sbPausedSet     = true;
     g_sbPendingPaused = false;
+    g_sbQtrBreakSet   = true;
+    g_sbPendingQtrBrk = false;
     g_sbPendingQtr    = quarter;
     if (quarter == 1) {
         g_sbPrevAwayScore = 0;
@@ -1435,7 +1546,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     const bool eqWaiting     = g_eqPending;
     const bool htWaiting     = g_htPending;
     if (g_sbInGameSet) { g_sb.inGame = g_sbPendingInGame; g_sbInGameSet = false; }
-    if (g_sbPausedSet) { g_sb.isPaused = g_sbPendingPaused; g_sbPausedSet = false; }
+    if (g_sbPausedSet)   { g_sb.isPaused = g_sbPendingPaused; g_sbPausedSet = false; }
+    if (g_sbQtrBreakSet) { g_sb.inQuarterBreak = g_sbPendingQtrBrk; g_sbQtrBreakSet = false; }
     if (g_sbPendingQtr > 0) g_sb.quarter = g_sbPendingQtr;
     if (g_sbPendingClock >= 0) { g_sb.clockSec = g_sbPendingClock; g_sb.hasClock = true; g_sbPendingClock = -1; }
     if (g_sbPendingShot >= 0)  { g_sb.shotClock = g_sbPendingShot; g_sb.hasShotClock = true; g_sbPendingShot = -1; }
@@ -1454,7 +1566,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     g_sbTimeoutDismiss = false;
     pthread_mutex_unlock(&g_wipeMutex);
 
-    const bool sbWantDraw = g_sb.inGame && !g_sb.isPaused && !g_title.active && !g_lineup.active && !g_ht.active && !g_eq.active && !g_wipe.active;
+    const bool sbWantDraw = g_sb.inGame && !g_sb.isPaused && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_ht.active && !g_eq.active && !g_wipe.active;
     if (!kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
         !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting && !sbWantDraw) {
         EGLBoolean ok = CallNextSwap(dpy, surface);
@@ -1494,7 +1606,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
 
         // Update & draw Prime-style Scorebug underneath fullscreen wipes/reports
-        g_sb.suppressHud = g_sb.isPaused || g_title.active || g_lineup.active || g_ht.active || g_eq.active || g_wipe.active;
+        g_sb.suppressHud = g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_ht.active || g_eq.active || g_wipe.active;
         if (g_sb.inGame) {
             if (doSbSub) Scorebug_TriggerSub(sbSubAway, sbSubIn, sbSubOut);
             if (doSbToDismiss) Scorebug_DismissTimeoutPill();
@@ -1522,7 +1634,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 if (aNow >= 0 && aNow < 300) {
                     if (g_sbPrevAwayScore >= 0 && aNow > g_sbPrevAwayScore && aNow - g_sbPrevAwayScore <= 4) {
                         const int delta = aNow - g_sbPrevAwayScore;
-                        Scorebug_TriggerBurst(1, delta);
+                        Scorebug_TriggerBurst(1, delta, g_sbPrevAwayScore);
                         maybeShowScorerBio(true, delta);
                     }
                     g_sb.away.score   = aNow;
@@ -1531,7 +1643,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 if (hNow >= 0 && hNow < 300) {
                     if (g_sbPrevHomeScore >= 0 && hNow > g_sbPrevHomeScore && hNow - g_sbPrevHomeScore <= 4) {
                         const int delta = hNow - g_sbPrevHomeScore;
-                        Scorebug_TriggerBurst(2, delta);
+                        Scorebug_TriggerBurst(2, delta, g_sbPrevHomeScore);
                         maybeShowScorerBio(false, delta);
                     }
                     g_sb.home.score   = hNow;
@@ -1847,6 +1959,59 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         }
     }
 
+    if (!g_qtrVtablePatched) {
+        void* h = dlopen(info->dlpi_name, RTLD_NOLOAD);
+        if (h) {
+            const uintptr_t page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
+            auto patchVtPair = [&](const char* vtName, const char* enterName, const char* exitName,
+                                   void* enterRepl, void** enterOrig, void* exitRepl, void** exitOrig) -> int {
+                void* vtSym   = dlsym(h, vtName);
+                void* fnEnter = dlsym(h, enterName);
+                void* fnExit  = dlsym(h, exitName);
+                if (!vtSym || !IsMapped(vtSym, 24 * sizeof(void*))) return 0;
+                void** vt = reinterpret_cast<void**>(vtSym);
+                int n = 0;
+                for (int i = 0; i < 24; ++i) {
+                    void* entry = vt[i];
+                    void* repl  = nullptr;
+                    if (fnEnter && entry == fnEnter) {
+                        if (*enterOrig == nullptr) *enterOrig = fnEnter;
+                        repl = enterRepl;
+                    } else if (fnExit && entry == fnExit) {
+                        if (*exitOrig == nullptr) *exitOrig = fnExit;
+                        repl = exitRepl;
+                    }
+                    if (repl) {
+                        void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(&vt[i]) & ~(page - 1));
+                        if (mprotect(start, page, PROT_READ | PROT_WRITE) == 0) {
+                            __atomic_store_n(&vt[i], repl, __ATOMIC_SEQ_CST);
+                            ++n;
+                        }
+                    }
+                }
+                return n;
+            };
+            int p1 = patchVtPair("_ZTV19QUARTER_START_STATE",
+                                 "_ZN19QUARTER_START_STATE5EnterEv",
+                                 "_ZN19QUARTER_START_STATE4ExitE24FLOW_STATE_ADVANCE_EVENT",
+                                 reinterpret_cast<void*>(&vtable_QtrStartEnter),
+                                 reinterpret_cast<void**>(&g_origQtrStartEnter),
+                                 reinterpret_cast<void*>(&vtable_QtrStartExit),
+                                 reinterpret_cast<void**>(&g_origQtrStartExit));
+            int p2 = patchVtPair("_ZTV26QUARTER_SUBSTITUTION_STATE",
+                                 "_ZN26QUARTER_SUBSTITUTION_STATE5EnterEv",
+                                 "_ZN26QUARTER_SUBSTITUTION_STATE4ExitE24FLOW_STATE_ADVANCE_EVENT",
+                                 reinterpret_cast<void*>(&vtable_QtrSubEnter),
+                                 reinterpret_cast<void**>(&g_origQtrSubEnter),
+                                 reinterpret_cast<void*>(&vtable_QtrSubExit),
+                                 reinterpret_cast<void**>(&g_origQtrSubExit));
+            if (p1 > 0 || p2 > 0) {
+                g_qtrVtablePatched = true;
+                LOGI("patched quarter break vtables start=%d sub=%d", p1, p2);
+            }
+        }
+    }
+
     const ElfW(Dyn)* dyn = nullptr;
     for (int i = 0; i < info->dlpi_phnum; ++i)
         if (info->dlpi_phdr[i].p_type == PT_DYNAMIC)
@@ -2018,6 +2183,48 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origRefTimeout && std::strcmp(name, "_Z17REF_TimeoutCalledP7AI_TEAM16REF_TIMEOUT_TYPE18CCH_TIMEOUT_REASON5_bool") == 0) {
             PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_RefTimeout),
                          reinterpret_cast<void**>(&g_origRefTimeout), page);
+        } else if (!g_origEvtGShootFoul && std::strcmp(name, "_Z20EvtGame_ShootingFoulP9AI_PLAYERS0_5_bool") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGShootFoul),
+                         reinterpret_cast<void**>(&g_origEvtGShootFoul), page);
+        } else if (!g_origEvtGBlockFoul && std::strcmp(name, "_Z20EvtGame_BlockingFoulP9AI_PLAYERS0_5_bool") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGBlockFoul),
+                         reinterpret_cast<void**>(&g_origEvtGBlockFoul), page);
+        } else if (!g_origEvtGChargeFoul && std::strcmp(name, "_Z20EvtGame_ChargingFoulP9AI_PLAYERS0_") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGChargeFoul),
+                         reinterpret_cast<void**>(&g_origEvtGChargeFoul), page);
+        } else if (!g_origEvtGCharge && std::strcmp(name, "_Z14EvtGame_ChargeP9AI_PLAYERS0_") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGCharge),
+                         reinterpret_cast<void**>(&g_origEvtGCharge), page);
+        } else if (!g_origEvtGReachFoul && std::strcmp(name, "_Z20EvtGame_ReachingFoulP9AI_PLAYERS0_") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGReachFoul),
+                         reinterpret_cast<void**>(&g_origEvtGReachFoul), page);
+        } else if (!g_origEvtGLooseFoul && std::strcmp(name, "_Z21EvtGame_LooseballFoulP9AI_PLAYERS0_") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGLooseFoul),
+                         reinterpret_cast<void**>(&g_origEvtGLooseFoul), page);
+        } else if (!g_origEvtGOverBack && std::strcmp(name, "_Z23EvtGame_OverTheBackFoulP9AI_PLAYERS0_") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGOverBack),
+                         reinterpret_cast<void**>(&g_origEvtGOverBack), page);
+        } else if (!g_origEvtGIntentFoul && std::strcmp(name, "_Z23EvtGame_IntentionalFoulP9AI_PLAYERS0_5_bool") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGIntentFoul),
+                         reinterpret_cast<void**>(&g_origEvtGIntentFoul), page);
+        } else if (!g_origEvtGTechFoul && std::strcmp(name, "_Z21EvtGame_TechnicalFoulP12AI_NBA_ACTOR") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGTechFoul),
+                         reinterpret_cast<void**>(&g_origEvtGTechFoul), page);
+        } else if (!g_origEvtDefOffball && std::strcmp(name, "_Z24EVT_DefensiveOffballFoulP9AI_PLAYERS0_") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtDefOffball),
+                         reinterpret_cast<void**>(&g_origEvtDefOffball), page);
+        } else if (!g_origEvtGTravel && std::strcmp(name, "_Z17EvtGame_TravelingP9AI_PLAYER") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGTravel),
+                         reinterpret_cast<void**>(&g_origEvtGTravel), page);
+        } else if (!g_origEvtDblDribble && std::strcmp(name, "_Z17EVT_DoubleDribbleP9AI_PLAYER") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtDblDribble),
+                         reinterpret_cast<void**>(&g_origEvtDblDribble), page);
+        } else if (!g_origEvtGGoaltend && std::strcmp(name, "_Z16EvtGame_GoaltendP9AI_PLAYER") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGGoaltend),
+                         reinterpret_cast<void**>(&g_origEvtGGoaltend), page);
+        } else if (!g_origEvtGKickBall && std::strcmp(name, "_Z18EvtGame_KickedBallP9AI_PLAYER") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGKickBall),
+                         reinterpret_cast<void**>(&g_origEvtGKickBall), page);
         }
     }
     return 0;
