@@ -134,6 +134,9 @@ using PerformSub_t      = void (*)(void* aiTeam, const void* p1, const void* p2)
 using TimeoutCalled_t   = void (*)(void* aiTeam, int a, int b, int c, int d);
 using VoidNoArg_t       = void (*)();
 using ViolPlayer_t      = void (*)(void* aiPlayer);
+using ViolTeam_t        = void (*)(void* aiTeam);
+using HistSingleSub_t   = void (*)(const void* pOut, const void* pIn);
+using RefTimeout_t      = void (*)(void* aiTeam, int type, int reason, bool b);
 
 static GetShotClock_t    g_getShotClock        = nullptr;
 static InBonus_t         g_inBonus             = nullptr;
@@ -166,6 +169,18 @@ static ViolPlayer_t      g_origViolThreeSec    = nullptr;
 static ViolPlayer_t      g_origViolFiveSec     = nullptr;
 static VoidNoArg_t       g_origViolEightSec    = nullptr;
 static ViolPlayer_t      g_origViolDefInKey    = nullptr;
+static ViolPlayer_t      g_origViolCloselyG    = nullptr;
+static ViolPlayer_t      g_origViol5sBack      = nullptr;
+static HistSingleSub_t   g_origHistSingleSub   = nullptr;
+static ViolTeam_t        g_origEvtGShotClock   = nullptr;
+static VoidNoArg_t       g_origEvtGBackcourt   = nullptr;
+static ViolPlayer_t      g_origEvtGThreeSec    = nullptr;
+static ViolPlayer_t      g_origEvtGFiveSec     = nullptr;
+static VoidNoArg_t       g_origEvtGEightSec    = nullptr;
+static ViolPlayer_t      g_origEvtGDefInKey    = nullptr;
+static ViolTeam_t        g_origEvtGTimeout     = nullptr;
+static VoidNoArg_t       g_origEvtGTimeoutEnd  = nullptr;
+static RefTimeout_t      g_origRefTimeout      = nullptr;
 
 static bool g_imguiInitialized = false;
 static volatile bool g_hookedEgl    = false;
@@ -924,7 +939,16 @@ static void RefreshSbTeamInfo(const void* team, SbTeamInfo& out, bool isHome) {
 }
 
 static void QueueSbPill(SbPillMode mode, const char* text, double dur) {
+    static double s_lastPillAt = -100.0;
+    static char   s_lastPillTxt[64] = "";
+    const double now = MonotonicNowSec();
     pthread_mutex_lock(&g_wipeMutex);
+    if (now - s_lastPillAt < 1.5 && std::strcmp(s_lastPillTxt, text) == 0) {
+        pthread_mutex_unlock(&g_wipeMutex);
+        return;
+    }
+    s_lastPillAt = now;
+    std::snprintf(s_lastPillTxt, sizeof(s_lastPillTxt), "%s", text);
     g_sbPillPending     = true;
     g_sbPendingPillMode = mode;
     std::snprintf(g_sbPendingPillTxt, sizeof(g_sbPendingPillTxt), "%s", text);
@@ -1039,6 +1063,72 @@ static void hooked_ViolEightSec() {
 static void hooked_ViolDefInKey(void* p) {
     if (g_origViolDefInKey) g_origViolDefInKey(p);
     QueueSbPill(SB_PILL_VIOL, "DEFENSIVE 3 SECONDS", 3.0);
+}
+static void hooked_ViolCloselyGuarded(void* p) {
+    if (g_origViolCloselyG) g_origViolCloselyG(p);
+    QueueSbPill(SB_PILL_VIOL, "5-SECOND VIOLATION", 3.0);
+}
+static void hooked_Viol5sBackToBasket(void* p) {
+    if (g_origViol5sBack) g_origViol5sBack(p);
+    QueueSbPill(SB_PILL_VIOL, "5-SEC BACK TO BASKET", 3.0);
+}
+static void hooked_HistSingleSub(const void* pOut, const void* pIn) {
+    if (g_origHistSingleSub) g_origHistSingleSub(pOut, pIn);
+    if (!IsPlausiblePtr(pOut) && !IsPlausiblePtr(pIn)) return;
+    SbPlayerSlot sOut{}, sIn{};
+    FillSbPlayerSlot(pOut, sOut);
+    FillSbPlayerSlot(pIn, sIn);
+    if (!sIn.valid && !sOut.valid) return;
+    bool isAway = true;
+    if (g_getHomeTeam && g_getTeamByIndex) {
+        const void* homeT = g_getHomeTeam();
+        const void* pTeam = FindTeamForPlayer(sIn.valid ? pIn : pOut);
+        if (homeT && pTeam == homeT) isAway = false;
+    }
+    pthread_mutex_lock(&g_wipeMutex);
+    g_sbSubPending    = true;
+    g_sbSubIsAway     = isAway;
+    g_sbPendingSubOut = sOut;
+    g_sbPendingSubIn  = sIn;
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+static void hooked_EvtGShotClock(void* t) {
+    if (g_origEvtGShotClock) g_origEvtGShotClock(t);
+    QueueSbPill(SB_PILL_VIOL, "SHOT CLOCK VIOLATION", 3.0);
+}
+static void hooked_EvtGBackcourt() {
+    if (g_origEvtGBackcourt) g_origEvtGBackcourt();
+    QueueSbPill(SB_PILL_VIOL, "BACKCOURT VIOLATION", 3.0);
+}
+static void hooked_EvtGThreeSec(void* p) {
+    if (g_origEvtGThreeSec) g_origEvtGThreeSec(p);
+    QueueSbPill(SB_PILL_VIOL, "3-SECOND VIOLATION", 3.0);
+}
+static void hooked_EvtGFiveSec(void* p) {
+    if (g_origEvtGFiveSec) g_origEvtGFiveSec(p);
+    QueueSbPill(SB_PILL_VIOL, "5-SECOND VIOLATION", 3.0);
+}
+static void hooked_EvtGEightSec() {
+    if (g_origEvtGEightSec) g_origEvtGEightSec();
+    QueueSbPill(SB_PILL_VIOL, "8-SECOND VIOLATION", 3.0);
+}
+static void hooked_EvtGDefInKey(void* p) {
+    if (g_origEvtGDefInKey) g_origEvtGDefInKey(p);
+    QueueSbPill(SB_PILL_VIOL, "DEFENSIVE 3 SECONDS", 3.0);
+}
+static void hooked_EvtGTimeout(void* t) {
+    if (g_origEvtGTimeout) g_origEvtGTimeout(t);
+    QueueSbPill(SB_PILL_TIMEOUT, "TIMEOUT - FULL", 8.0);
+}
+static void hooked_EvtGTimeoutEnd() {
+    if (g_origEvtGTimeoutEnd) g_origEvtGTimeoutEnd();
+    pthread_mutex_lock(&g_wipeMutex);
+    g_sbTimeoutDismiss = true;
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+static void hooked_RefTimeout(void* t, int type, int reason, bool b) {
+    if (g_origRefTimeout) g_origRefTimeout(t, type, reason, b);
+    QueueSbPill(SB_PILL_TIMEOUT, type == 0 ? "TIMEOUT - 20 SEC" : "TIMEOUT - FULL", 8.0);
 }
 
 // Vtable replacements for _ZTV18SCOREBUG_MAIN_GAME (stops native top-right scorebug)
@@ -1419,16 +1509,30 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             if (g_getAwayScore && g_getHomeScore) {
                 const int aNow = g_getAwayScore();
                 const int hNow = g_getHomeScore();
+                auto maybeShowScorerBio = [&](bool isAway, int ptsAdded) {
+                    if (ptsAdded >= 2 && g_getLastScorer) {
+                        void* sc = g_getLastScorer();
+                        if (IsPlausiblePtr(sc)) {
+                            SbPlayerSlot bio{};
+                            FillSbPlayerSlot(sc, bio);
+                            if (bio.valid) Scorebug_TriggerBio(isAway, bio);
+                        }
+                    }
+                };
                 if (aNow >= 0 && aNow < 300) {
                     if (g_sbPrevAwayScore >= 0 && aNow > g_sbPrevAwayScore && aNow - g_sbPrevAwayScore <= 4) {
-                        Scorebug_TriggerBurst(1, aNow - g_sbPrevAwayScore);
+                        const int delta = aNow - g_sbPrevAwayScore;
+                        Scorebug_TriggerBurst(1, delta);
+                        maybeShowScorerBio(true, delta);
                     }
                     g_sb.away.score   = aNow;
                     g_sbPrevAwayScore = aNow;
                 }
                 if (hNow >= 0 && hNow < 300) {
                     if (g_sbPrevHomeScore >= 0 && hNow > g_sbPrevHomeScore && hNow - g_sbPrevHomeScore <= 4) {
-                        Scorebug_TriggerBurst(2, hNow - g_sbPrevHomeScore);
+                        const int delta = hNow - g_sbPrevHomeScore;
+                        Scorebug_TriggerBurst(2, delta);
+                        maybeShowScorerBio(false, delta);
                     }
                     g_sb.home.score   = hNow;
                     g_sbPrevHomeScore = hNow;
@@ -1878,6 +1982,42 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origPauseSlideExit && std::strcmp(name, "_Z30SlideOnNav_PauseMenu_Main_ExitP16PROCESS_INSTANCEPK29MENU_NAVIGATION_INSTANCE_ITEM") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_PauseSlideExit),
                              reinterpret_cast<void**>(&g_origPauseSlideExit), page)) LOGI("hooked SlideOnNav_PauseMenu_Main_Exit");
+        } else if (!g_origHistSingleSub && std::strcmp(name, "_Z43History_HandleSinglePlayerSubstitutionEventPK10PLAYERDATAS1_") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_HistSingleSub),
+                         reinterpret_cast<void**>(&g_origHistSingleSub), page);
+        } else if (!g_origViolCloselyG && std::strcmp(name, "_Z27EVT_CloselyGuardedViolationP9AI_PLAYER") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ViolCloselyGuarded),
+                         reinterpret_cast<void**>(&g_origViolCloselyG), page);
+        } else if (!g_origViol5sBack && std::strcmp(name, "_Z35EVT_FiveSecondBackToBasketViolationP9AI_PLAYER") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_Viol5sBackToBasket),
+                         reinterpret_cast<void**>(&g_origViol5sBack), page);
+        } else if (!g_origEvtGShotClock && std::strcmp(name, "_Z26EvtGame_ShotClockViolationP7AI_TEAM") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGShotClock),
+                         reinterpret_cast<void**>(&g_origEvtGShotClock), page);
+        } else if (!g_origEvtGBackcourt && std::strcmp(name, "_Z26EvtGame_BackcourtViolationv") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGBackcourt),
+                         reinterpret_cast<void**>(&g_origEvtGBackcourt), page);
+        } else if (!g_origEvtGThreeSec && std::strcmp(name, "_Z28EvtGame_ThreeSecondViolationP9AI_PLAYER") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGThreeSec),
+                         reinterpret_cast<void**>(&g_origEvtGThreeSec), page);
+        } else if (!g_origEvtGFiveSec && std::strcmp(name, "_Z27EvtGame_FiveSecondViolationP9AI_PLAYER") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGFiveSec),
+                         reinterpret_cast<void**>(&g_origEvtGFiveSec), page);
+        } else if (!g_origEvtGEightSec && std::strcmp(name, "_Z28EvtGame_EightSecondViolationv") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGEightSec),
+                         reinterpret_cast<void**>(&g_origEvtGEightSec), page);
+        } else if (!g_origEvtGDefInKey && std::strcmp(name, "_Z29EvtGame_DefenseInKeyViolationP9AI_PLAYER") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGDefInKey),
+                         reinterpret_cast<void**>(&g_origEvtGDefInKey), page);
+        } else if (!g_origEvtGTimeout && std::strcmp(name, "_Z21EvtGame_TimeoutCalledP7AI_TEAM") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGTimeout),
+                         reinterpret_cast<void**>(&g_origEvtGTimeout), page);
+        } else if (!g_origEvtGTimeoutEnd && std::strcmp(name, "_Z18EvtGame_TimeoutEndv") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGTimeoutEnd),
+                         reinterpret_cast<void**>(&g_origEvtGTimeoutEnd), page);
+        } else if (!g_origRefTimeout && std::strcmp(name, "_Z17REF_TimeoutCalledP7AI_TEAM16REF_TIMEOUT_TYPE18CCH_TIMEOUT_REASON5_bool") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_RefTimeout),
+                         reinterpret_cast<void**>(&g_origRefTimeout), page);
         }
     }
     return 0;
