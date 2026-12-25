@@ -78,7 +78,9 @@ static GetStatInt_t     g_getTo          = nullptr;
 static GetStatInt_t     g_getFgm         = nullptr;
 static GetStatInt_t     g_get3pm         = nullptr;
 static GetStatInt_t     g_getFtm         = nullptr;
-static GetStatInt_t     g_getPm          = nullptr;
+using GetStatIntPeriod_t = int (*)(const void*, int);
+static GetStatInt_t       g_getPm          = nullptr;
+static GetStatIntPeriod_t g_getAiPm        = nullptr;
 static GetJerseyNum_t   g_getJersey      = nullptr;
 static GetPlayerName_t  g_getFirstName   = nullptr;
 static GetPlayerName_t  g_getLastName    = nullptr;
@@ -757,7 +759,7 @@ static bool ReadTeamBoxScore(const void* team, int score, ReportTeamStats& out) 
         const int fgm = std::max(0, g_getFgm ? g_getFgm(pd) : 0);
         const int tpm = std::max(0, g_get3pm ? g_get3pm(pd) : 0);
         const int ftm = std::max(0, g_getFtm ? g_getFtm(pd) : 0);
-        const int pm  = g_getPm  ? g_getPm(pd)  : 0;
+        const int pm  = g_getAiPm ? g_getAiPm(pd, 0) : (g_getPm ? g_getPm(pd) : 0);
 
         // Skip dummy/sentinel slots that return impossible shooting stats (e.g. fgm=1, 3pm=1, ftm=1 with pts=0)
         const bool statsValid = (fgm * 2 <= pts) && (tpm * 3 <= pts) && (ftm <= pts);
@@ -899,6 +901,7 @@ static void FillSbPlayerSlot(const void* pd, SbPlayerSlot& out) {
     std::snprintf(out.firstName, sizeof(out.firstName), "%s", snap.firstName);
     std::snprintf(out.lastName,  sizeof(out.lastName),  "%s", snap.lastName);
     std::snprintf(out.portraitKey, sizeof(out.portraitKey), "%s", snap.portraitKey);
+    out.portraitId = snap.portraitId;
     // Extract position token before " |"
     const char* bar = std::strstr(snap.posNum, " |");
     if (bar && bar > snap.posNum) {
@@ -913,7 +916,7 @@ static void FillSbPlayerSlot(const void* pd, SbPlayerSlot& out) {
     out.fgm = g_getFgm ? std::max(0, g_getFgm(pd)) : 0;
     out.tpm = g_get3pm ? std::max(0, g_get3pm(pd)) : 0;
     out.ftm = g_getFtm ? std::max(0, g_getFtm(pd)) : 0;
-    out.plusMinus = g_getPm ? g_getPm(pd) : 0;
+    out.plusMinus = g_getAiPm ? g_getAiPm(pd, 0) : (g_getPm ? g_getPm(pd) : 0);
     out.valid = true;
 }
 
@@ -1183,45 +1186,61 @@ static void vtable_QtrSubExit(void* self, int ev) {
 }
 
 // Verified R_AARCH64_JUMP_SLOT foul & violation pill hooks (foul_viol_relocs.txt)
+static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur) {
+    const int q = std::clamp(g_sb.quarter, 1, 4);
+    const int aBefore = g_sb.away.fouls;
+    const int hBefore = g_sb.home.fouls;
+    int tf = -1;
+    if (g_getTeamFouls) {
+        const int aNow = std::max(0, g_getTeamFouls(0, q));
+        const int hNow = std::max(0, g_getTeamFouls(1, q));
+        if (aNow > aBefore) tf = aNow;
+        else if (hNow > hBefore) tf = hNow;
+    }
+    char buf[64];
+    if (tf > 0) std::snprintf(buf, sizeof(buf), "%s  T%d", shortLabel, tf);
+    else        std::snprintf(buf, sizeof(buf), "%s", shortLabel);
+    QueueSbPill(mode, buf, dur);
+}
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
-    QueueSbPill(SB_PILL_FOUL, "SHOOTING FOUL", 2.8);
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
+    QueueSbFoulPill(SB_PILL_FOUL, "SHOOT FOUL", 2.8);
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
-    QueueSbPill(SB_PILL_FOUL, "BLOCKING FOUL", 2.8);
     if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
+    QueueSbFoulPill(SB_PILL_FOUL, "BLOCK FOUL", 2.8);
 }
 static void hooked_EvtGChargeFoul(void* a, void* b) {
-    QueueSbPill(SB_PILL_FOUL, "CHARGING FOUL", 2.8);
     if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
+    QueueSbFoulPill(SB_PILL_FOUL, "CHARGE", 2.8);
 }
 static void hooked_EvtGCharge(void* a, void* b) {
-    QueueSbPill(SB_PILL_FOUL, "CHARGING FOUL", 2.8);
     if (g_origEvtGCharge) g_origEvtGCharge(a, b);
+    QueueSbFoulPill(SB_PILL_FOUL, "CHARGE", 2.8);
 }
 static void hooked_EvtGReachFoul(void* a, void* b) {
-    QueueSbPill(SB_PILL_FOUL, "REACHING FOUL", 2.6);
     if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
+    QueueSbFoulPill(SB_PILL_FOUL, "REACH FOUL", 2.6);
 }
 static void hooked_EvtGLooseFoul(void* a, void* b) {
-    QueueSbPill(SB_PILL_FOUL, "LOOSE BALL FOUL", 2.6);
     if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
+    QueueSbFoulPill(SB_PILL_FOUL, "LOOSE BALL", 2.6);
 }
 static void hooked_EvtGOverBack(void* a, void* b) {
-    QueueSbPill(SB_PILL_FOUL, "OVER THE BACK FOUL", 2.8);
     if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
+    QueueSbFoulPill(SB_PILL_FOUL, "OVER BACK", 2.8);
 }
 static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
-    QueueSbPill(SB_PILL_TECH, "INTENTIONAL FOUL", 3.2);
     if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
+    QueueSbFoulPill(SB_PILL_TECH, "INTENT FOUL", 3.2);
 }
 static void hooked_EvtGTechFoul(void* a) {
-    QueueSbPill(SB_PILL_TECH, "TECHNICAL FOUL", 3.4);
     if (g_origEvtGTechFoul) g_origEvtGTechFoul(a);
+    QueueSbFoulPill(SB_PILL_TECH, "TECH FOUL", 3.4);
 }
 static void hooked_EvtDefOffball(void* a, void* b) {
-    QueueSbPill(SB_PILL_FOUL, "OFF-BALL FOUL", 2.6);
     if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
+    QueueSbFoulPill(SB_PILL_FOUL, "OFF-BALL", 2.6);
 }
 static void hooked_EvtGTravel(void* p) {
     QueueSbPill(SB_PILL_VIOL, "TRAVELING", 2.8);
@@ -1897,6 +1916,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_get3pm         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z48BoxScoreMenu_InGame_GetPlayerThreePointShotsMadePK10PLAYERDATA"));
             g_getFtm         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z43BoxScoreMenu_InGame_GetPlayerFreeThrowsMadePK10PLAYERDATA"));
             g_getPm          = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z38BoxScoreMenu_InGame_GetPlayerPlusMinusPK10PLAYERDATA"));
+            g_getAiPm        = reinterpret_cast<GetStatIntPeriod_t>(dlsym(h, "_Z24AI_PlayerStats_PlusMinusP10PLAYERDATAi"));
             g_getTeamPlayer  = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z18TeamData_GetPlayerPK8TEAMDATAi"));
             g_getJersey      = reinterpret_cast<GetJerseyNum_t>(dlsym(h, "_Z26PlayerData_GetJerseyNumberPK10PLAYERDATA"));
             g_getFirstName   = reinterpret_cast<GetPlayerName_t>(dlsym(h, "_Z23PlayerData_GetFirstNamePK10PLAYERDATA"));
