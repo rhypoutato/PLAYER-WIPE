@@ -469,6 +469,13 @@ inline void Scorebug_TriggerSub(bool isAway, const SbPlayerSlot& inP, const SbPl
     g_sb.drawerDur   = dur;
 }
 
+inline void Scorebug_DismissTimeoutPill() {
+    if (g_sb.pillMode == SB_PILL_TIMEOUT) {
+        g_sb.pillMode    = SB_PILL_NONE;
+        g_sb.pillText[0] = '\0';
+    }
+}
+
 inline void Scorebug_TriggerBio(bool isAway, const SbPlayerSlot& p, double dur = 4.5) {
     g_sb.drawerMode  = SB_DRAWER_BIO;
     g_sb.drawerAway  = isAway;
