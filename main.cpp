@@ -1101,7 +1101,21 @@ static bool install_swap_got_hook(void** got_slot, EglSwap_t replacement, uintpt
     // Re-evaluate chaining whenever libshot.so clobbered the GOT OR libcourtstyle.so appeared after our first hook
     EglSwap_t courtFn = g_court_swap.load(std::memory_order_acquire);
     const uintptr_t cBase = g_court_base.load(std::memory_order_acquire);
-    const bool courtReady = (courtFn != nullptr) && is_court_orig_safe(cBase, reinterpret_cast<void*>(replacement));
+    bool courtReady = (courtFn != nullptr) && is_court_orig_safe(cBase, reinterpret_cast<void*>(replacement));
+    // If courtstyle+0x4ae48 captured libpwipe (cycle), re-point it to our safe downstream before splicing courtstyle in
+    if (!courtReady && courtFn != nullptr && cBase != 0) {
+        EglSwap_t curDown = g_orig_swap.load(std::memory_order_acquire);
+        void* safeDown = reinterpret_cast<void*>(curDown);
+        if (safeDown && safeDown != reinterpret_cast<void*>(replacement) && safeDown != reinterpret_cast<void*>(courtFn)) {
+            void** origSlot = reinterpret_cast<void**>(cBase + 0x4ae48);
+            void* origPage = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(origSlot) & ~(page - 1));
+            if (IsMapped(origSlot, sizeof(void*)) && mprotect(origPage, page, PROT_READ | PROT_WRITE) == 0) {
+                __atomic_store_n(origSlot, safeDown, __ATOMIC_RELEASE);
+                courtReady = true;
+                LOGI("re-chained courtstyle+0x4ae48 -> downstream %p", safeDown);
+            }
+        }
+    }
     if (g_swap_hooked.load(std::memory_order_acquire) && !prevIsShot) {
         // Never overwrite an active libjersey / libRJD2Kcontroller hook with courtFn
         if (prevIsJersey || prevIsCtrl) {
