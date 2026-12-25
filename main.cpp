@@ -47,7 +47,6 @@ static WipeDraw_t g_origWipeDraw = nullptr;
 
 using EglSwap_t = EGLBoolean (*)(EGLDisplay, EGLSurface);
 static std::atomic<bool>      g_swap_hooked{false};
-static std::atomic<bool>      g_allow_swap_hook{false};
 static std::atomic<EglSwap_t> g_orig_swap{nullptr};
 static std::atomic<EglSwap_t> g_court_swap{nullptr};
 static std::atomic<uintptr_t> g_court_base{0};
@@ -1246,8 +1245,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         void** slot = reinterpret_cast<void**>(base + plt[i].r_offset);
 
         if (std::strcmp(name, "eglSwapBuffers") == 0 && std::strstr(info->dlpi_name, "libnba2k20")) {
-            if (g_allow_swap_hook.load(std::memory_order_acquire) &&
-                install_swap_got_hook(slot, &hooked_eglSwapBuffers, page)) {
+            if (install_swap_got_hook(slot, &hooked_eglSwapBuffers, page)) {
                 g_hookedEgl = true;
                 LOGI("hooked eglSwapBuffers (3-way chain) in %s", info->dlpi_name);
             }
@@ -1295,22 +1293,12 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
     return 0;
 }
 
-static bool rjd2k_marker_ready() {
-    return access("/storage/emulated/0/DAT/rjd2k_controller_t12k.txt", F_OK) == 0;
-}
-
 static void* HookThread(void*) {
     Dl_info me{};
     if (!dladdr(reinterpret_cast<void*>(&HookThread), &me)) return nullptr;
     sleep(2);
-    // Let libRJD2Kcontroller.so see raw libEGL eglSwapBuffers on startup before we chain in front of it
+    // Outlast libshot.so re-patching (~2 min) while preserving libcourtstyle.so in the chain
     for (int i = 0; i < 180; ++i) {
-        if (!g_allow_swap_hook.load(std::memory_order_acquire)) {
-            if (i >= 10 || rjd2k_marker_ready()) {
-                g_allow_swap_hook.store(true, std::memory_order_release);
-                LOGI("enabling eglSwapBuffers hook at t=%ds (rjd2k=%d)", i + 2, rjd2k_marker_ready() ? 1 : 0);
-            }
-        }
         dl_iterate_phdr(PatchLibrary, me.dli_fbase);
         sleep(1);
     }
