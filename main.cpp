@@ -868,7 +868,12 @@ static EGLBoolean CallNextSwap(EGLDisplay dpy, EGLSurface surface) {
     if (orig && orig != reinterpret_cast<EglSwap_t>(&hooked_eglSwapBuffers)) {
         return orig(dpy, surface);
     }
-    return EGL_FALSE;
+    static EglSwap_t s_realSwap = nullptr;
+    if (!s_realSwap) {
+        void* egl = dlopen("libEGL.so", RTLD_LAZY);
+        if (egl) s_realSwap = reinterpret_cast<EglSwap_t>(dlsym(egl, "eglSwapBuffers"));
+    }
+    return s_realSwap ? s_realSwap(dpy, surface) : EGL_FALSE;
 }
 
 static void InitImGui(int width, int height) {
@@ -1102,17 +1107,23 @@ static bool install_swap_got_hook(void** got_slot, EglSwap_t replacement, uintpt
     EglSwap_t courtFn = g_court_swap.load(std::memory_order_acquire);
     const uintptr_t cBase = g_court_base.load(std::memory_order_acquire);
     bool courtReady = (courtFn != nullptr) && is_court_orig_safe(cBase, reinterpret_cast<void*>(replacement));
-    // If courtstyle+0x4ae48 captured libpwipe (cycle), re-point it to our safe downstream before splicing courtstyle in
+    // ONLY fix courtstyle+0x4ae48 if it specifically holds libpwipe (exact cycle) — NEVER overwrite nullptr or other hooks
     if (!courtReady && courtFn != nullptr && cBase != 0) {
-        EglSwap_t curDown = g_orig_swap.load(std::memory_order_acquire);
-        void* safeDown = reinterpret_cast<void*>(curDown);
-        if (safeDown && safeDown != reinterpret_cast<void*>(replacement) && safeDown != reinterpret_cast<void*>(courtFn)) {
-            void** origSlot = reinterpret_cast<void**>(cBase + 0x4ae48);
-            void* origPage = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(origSlot) & ~(page - 1));
-            if (IsMapped(origSlot, sizeof(void*)) && mprotect(origPage, page, PROT_READ | PROT_WRITE) == 0) {
-                __atomic_store_n(origSlot, safeDown, __ATOMIC_RELEASE);
-                courtReady = true;
-                LOGI("re-chained courtstyle+0x4ae48 -> downstream %p", safeDown);
+        void** origSlot = reinterpret_cast<void**>(cBase + 0x4ae48);
+        if (IsMapped(origSlot, sizeof(void*))) {
+            void* cOrig = __atomic_load_n(origSlot, __ATOMIC_ACQUIRE);
+            if (cOrig == reinterpret_cast<void*>(replacement)) {
+                EglSwap_t curDown = g_orig_swap.load(std::memory_order_acquire);
+                void* safeDown = reinterpret_cast<void*>(curDown);
+                Dl_info sd{};
+                const bool safeLib = safeDown && dladdr(safeDown, &sd) && sd.dli_fname &&
+                    (std::strstr(sd.dli_fname, "libEGL") || std::strstr(sd.dli_fname, "libshot"));
+                void* origPage = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(origSlot) & ~(page - 1));
+                if (safeLib && mprotect(origPage, page, PROT_READ | PROT_WRITE) == 0) {
+                    __atomic_store_n(origSlot, safeDown, __ATOMIC_RELEASE);
+                    courtReady = true;
+                    LOGI("re-chained courtstyle+0x4ae48 -> %s", sd.dli_fname);
+                }
             }
         }
     }
