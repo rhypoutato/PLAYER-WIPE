@@ -52,6 +52,7 @@ static std::atomic<EglSwap_t> g_court_swap{nullptr};
 static std::atomic<uintptr_t> g_court_base{0};
 static std::atomic<uintptr_t> g_court_rx{0};
 static std::atomic<uintptr_t> g_jersey_base{0};
+static std::atomic<uintptr_t> g_ctrl_base{0};
 
 // Verified live game lookup symbols from pwipe_syms.txt, pwipe_check2.txt & pwipe_team2.txt
 using GetLastScorer_t  = void* (*)();
@@ -1155,6 +1156,22 @@ static bool install_swap_got_hook(void** got_slot, EglSwap_t replacement, uintpt
     return true;
 }
 
+// libRJD2Kcontroller's swap hook has no caller, so its buttons are never drawn. Link it as
+// pwipe -> controller -> jersey -> ... Offsets are for the ctrlfix.py-patched build
+// (sha1 867b8c79...); the two patched instruction words guard against any other build.
+static constexpr uintptr_t kCtrlHook = 0x4220;
+static constexpr uintptr_t kCtrlNext = 0x10598;
+
+static void* CtrlNextFor(uintptr_t ctrlBase) {
+    const void* a = reinterpret_cast<const void*>(ctrlBase + 0x181c);
+    const void* b = reinterpret_cast<const void*>(ctrlBase + 0x3274);
+    void** next = reinterpret_cast<void**>(ctrlBase + kCtrlNext);
+    if (!ctrlBase || !IsMapped(a, 4) || !IsMapped(b, 4) || !IsMapped(next, sizeof(void*))) return nullptr;
+    if (*static_cast<const uint32_t*>(a) != 0xd503201f ||   // nop
+        *static_cast<const uint32_t*>(b) != 0x14000013) return nullptr; // b +0x4c
+    return __atomic_load_n(next, __ATOMIC_ACQUIRE);
+}
+
 // libjersey writes its swap hook into the game slot once (hardcoded offset), so a later
 // re-patch drops it and the JERSEY EDITOR button is never drawn. Link it back as
 // pwipe -> jersey -> courtstyle -> (libshot / libEGL). Offsets are for libjersey
@@ -1188,6 +1205,10 @@ static void SpliceJersey(void** slot, uintptr_t page) {
     void* top    = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
     if (top != mine && top != jersey) return;
     if (top == mine && g_orig_swap.load(std::memory_order_acquire) == reinterpret_cast<EglSwap_t>(jersey)) return;
+    // already linked through the controller (SpliceController): do not cut it out again
+    const uintptr_t kBase = g_ctrl_base.load(std::memory_order_acquire);
+    if (top == mine && kBase && CtrlNextFor(kBase) == jersey &&
+        g_orig_swap.load(std::memory_order_acquire) == reinterpret_cast<EglSwap_t>(kBase + kCtrlHook)) return;
 
     void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(page - 1));
     if (mprotect(start, page, PROT_READ | PROT_WRITE) != 0) return;
@@ -1195,6 +1216,29 @@ static void SpliceJersey(void** slot, uintptr_t page) {
     g_orig_swap.store(reinterpret_cast<EglSwap_t>(jersey), std::memory_order_release);
     __atomic_store_n(slot, mine, __ATOMIC_RELEASE);
     LOGI("spliced libjersey into swap chain");
+}
+
+static void SpliceController(void** slot) {
+    const uintptr_t kBase = g_ctrl_base.load(std::memory_order_acquire);
+    const uintptr_t jBase = g_jersey_base.load(std::memory_order_acquire);
+    if (!kBase || !jBase) return;
+
+    void* mine   = reinterpret_cast<void*>(&hooked_eglSwapBuffers);
+    void* jersey = reinterpret_cast<void*>(jBase + kJerseyHook);
+    void* ctrl   = reinterpret_cast<void*>(kBase + kCtrlHook);
+    // only insert between pwipe and an already spliced jersey chain
+    if (__atomic_load_n(slot, __ATOMIC_ACQUIRE) != mine ||
+        g_orig_swap.load(std::memory_order_acquire) != reinterpret_cast<EglSwap_t>(jersey)) return;
+
+    // the controller must have installed itself: its saved next is displayfx/EGL (or already jersey)
+    void* next = CtrlNextFor(kBase);
+    Dl_info di{};
+    if (!next || (next != jersey && (!dladdr(next, &di) || !di.dli_fname ||
+        !(std::strstr(di.dli_fname, "libdisplayfx") || std::strstr(di.dli_fname, "libEGL"))))) return;
+
+    __atomic_store_n(reinterpret_cast<void**>(kBase + kCtrlNext), jersey, __ATOMIC_RELEASE);
+    g_orig_swap.store(reinterpret_cast<EglSwap_t>(ctrl), std::memory_order_release);
+    LOGI("spliced libRJD2Kcontroller into swap chain");
 }
 
 static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t page) {
@@ -1215,6 +1259,10 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
 
     if (std::strstr(info->dlpi_name, "libjersey")) {
         g_jersey_base.store(static_cast<uintptr_t>(base), std::memory_order_release);
+    }
+
+    if (std::strstr(info->dlpi_name, "libRJD2Kcontroller.so")) {
+        g_ctrl_base.store(static_cast<uintptr_t>(base), std::memory_order_release);
     }
 
     if (std::strstr(info->dlpi_name, "libcourtstyle")) {
@@ -1298,6 +1346,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                 LOGI("hooked eglSwapBuffers (3-way chain) in %s", info->dlpi_name);
             }
             SpliceJersey(slot, page);
+            SpliceController(slot);
         } else if (std::strcmp(name, kWipeDrawSym) == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_WipeDraw),
                              reinterpret_cast<void**>(&g_origWipeDraw), page)) {
