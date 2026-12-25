@@ -229,7 +229,7 @@ inline void TitleCard_Draw() {
         c.dl->AddImageQuad((ImTextureID)(uintptr_t)g_titleTex.bgTex.id,
                            pTL, pTR, pBR, pBL,
                            uvTL, uvTR, uvBR, uvBL,
-                           IM_COL32(255, 255, 255, 215));
+                           IM_COL32(255, 255, 255, 255));
     }
 
     // 5. Crisp parallel inner edge slashes + stepped accent blocks on both seams
@@ -258,6 +258,10 @@ inline void TitleCard_Draw() {
     }
 
     const float rise = (1.0f - eIn) * 24.0f;
+
+    // Subtle dark readability backing directly behind center lockup (keeps curtain & bottom mesh fully visible)
+    c.dl->AddRectFilled(c.P(346.0f, 218.0f + rise), c.P(998.0f, 514.0f + rise),
+                        c.C(IM_COL32(8, 10, 14, 130)), 18.0f * c.s);
 
     // Wider beveled frosted NBA 2K27 pill with top inner highlight
     const float pillW = 286.0f, pillH = 64.0f, pillY = 236.0f + rise;

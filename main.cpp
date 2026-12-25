@@ -1087,8 +1087,10 @@ static bool install_swap_got_hook(void** got_slot, EglSwap_t replacement, uintpt
 
     Dl_info di{};
     const bool hasInfo = dladdr(prev, &di) && di.dli_fname;
-    const bool prevIsCourt = hasInfo && std::strstr(di.dli_fname, "libcourtstyle") != nullptr;
-    const bool prevIsShot  = hasInfo && std::strstr(di.dli_fname, "libshot") != nullptr;
+    const bool prevIsCourt  = hasInfo && std::strstr(di.dli_fname, "libcourtstyle") != nullptr;
+    const bool prevIsShot   = hasInfo && std::strstr(di.dli_fname, "libshot") != nullptr;
+    const bool prevIsJersey = hasInfo && std::strstr(di.dli_fname, "libjersey") != nullptr;
+    const bool prevIsCtrl   = hasInfo && std::strstr(di.dli_fname, "libRJD2Kcontroller") != nullptr;
 
     if (prevIsCourt) {
         g_court_swap.store(reinterpret_cast<EglSwap_t>(prev), std::memory_order_release);
@@ -1101,6 +1103,10 @@ static bool install_swap_got_hook(void** got_slot, EglSwap_t replacement, uintpt
     const uintptr_t cBase = g_court_base.load(std::memory_order_acquire);
     const bool courtReady = (courtFn != nullptr) && is_court_orig_safe(cBase, reinterpret_cast<void*>(replacement));
     if (g_swap_hooked.load(std::memory_order_acquire) && !prevIsShot) {
+        // Never overwrite an active libjersey / libRJD2Kcontroller hook with courtFn
+        if (prevIsJersey || prevIsCtrl) {
+            return false;
+        }
         // Already hooked: still splice libcourtstyle into g_orig_swap if it just became safe
         if (courtReady && g_orig_swap.load(std::memory_order_acquire) != courtFn) {
             g_orig_swap.store(courtFn, std::memory_order_release);
@@ -1111,9 +1117,9 @@ static bool install_swap_got_hook(void** got_slot, EglSwap_t replacement, uintpt
     void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(got_slot) & ~(page - 1));
     if (mprotect(start, page, PROT_READ | PROT_WRITE) != 0) return false;
 
-    // Prefer chaining pwipe -> courtstyle -> shot/egl whenever courtstyle is loaded and won't cycle back to us
+    // Chain cleanly without ever dropping libjersey.so or libRJD2Kcontroller.so if they sit on the GOT slot
     EglSwap_t next = reinterpret_cast<EglSwap_t>(prev);
-    if (courtReady) {
+    if (courtReady && !prevIsJersey && !prevIsCtrl) {
         next = courtFn;
     }
 

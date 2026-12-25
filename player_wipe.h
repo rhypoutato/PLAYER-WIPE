@@ -626,7 +626,7 @@ inline void DrawSlantedStatBox(
 
     char numBuf[16];
     std::snprintf(numBuf, sizeof(numBuf), "%d", val);
-    ImFont* numFont = g_wipeNarrowFont ? g_wipeNarrowFont : font;
+    ImFont* numFont = g_wipeDigitFont ? g_wipeDigitFont : (g_wipeNarrowFont ? g_wipeNarrowFont : font);
     const float numSz = 66.0f * scale;
     const float lblSz = 20.0f * scale;
     ImVec2 nSz = numFont->CalcTextSizeA(numSz, FLT_MAX, 0.0f, numBuf);
@@ -741,24 +741,24 @@ inline void Wipe_Draw(bool gameWipeActive = false) {
     // ---- LEFT SIDE CONTENT ----
     const float leftX = 76.0f * scale - (1.0f - slideIn) * 60.0f * scale;
 
-    // Top-left NBA 2K27 lockup (loads /sdcard/PatatasPortraits/logos/nba2k27.png if present, else crisp fallback)
+    // Top-left NBA 2K27 lockup (more breathable top padding so upper-left never crowds)
     const CachedTexture nbaBadge = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba2k27", "logo");
-    wipe_detail::DrawNba2k27Lockup(dl, font, nbaBadge, Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo"), leftX, 74.0f * scale, scale, cardA);
+    wipe_detail::DrawNba2k27Lockup(dl, font, nbaBadge, Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo"), leftX, 56.0f * scale, scale, cardA);
 
-    // Small team crest + bold team name (hidden if the team is unknown)
+    // Small team crest + bold team name with generous vertical gap below lockup
     if (std::strcmp(g_wipe.logoKey, "nba") != 0) {
-        const float teamY = 168.0f * scale;
+        const float teamY = 186.0f * scale;
         float teamTxtX = leftX;
         if (logo.id != 0) {
-            const float ls = 50.0f * scale;
-            wipe_detail::DrawLogo(dl, logo, leftX + ls * 0.5f, teamY + 26.0f * scale, ls, cardA);
+            const float ls = 48.0f * scale;
+            wipe_detail::DrawLogo(dl, logo, leftX + ls * 0.5f, teamY + 24.0f * scale, ls, cardA);
             teamTxtX += ls + 14.0f * scale;
         }
-        wipe_detail::DrawTextShadow(dl, g_wipeNameFont ? g_wipeNameFont : font, 48.0f * scale,
+        wipe_detail::DrawTextShadow(dl, g_wipeNameFont ? g_wipeNameFont : font, 44.0f * scale,
                                     ImVec2(teamTxtX, teamY), g_wipe.secondaryColor, cardA, g_wipe.teamName);
     }
 
-    // Style B: stacked condensed italic name (white FIRST / secondary LAST), shrunk to fit the left panel
+    // Style B: stacked condensed italic name (white FIRST / secondary LAST), cleanly spaced below team row
     ImFont* nameFont = g_wipeNameFont ? g_wipeNameFont : font;
     auto drawName = [&](float size, float y, ImU32 col, const char* text) {
         const float maxW = splitX - leftX;
@@ -766,12 +766,12 @@ inline void Wipe_Draw(bool gameWipeActive = false) {
         if (w > maxW) size *= maxW / w;
         wipe_detail::DrawTextShadow(dl, nameFont, size, ImVec2(leftX, y), col, cardA, text);
     };
-    drawName(84.0f * scale, 216.0f * scale, IM_COL32(255, 255, 255, 255), g_wipe.firstName);
-    drawName(120.0f * scale, 276.0f * scale, g_wipe.secondaryColor, g_wipe.lastName);
+    drawName(78.0f * scale, 246.0f * scale, IM_COL32(255, 255, 255, 255), g_wipe.firstName);
+    drawName(114.0f * scale, 314.0f * scale, g_wipe.secondaryColor, g_wipe.lastName);
 
     // Clean rounded dark pill for POS | #NUM
     if (g_wipe.posNum[0] != '\0') {
-        const float pTagY = 418.0f * scale;
+        const float pTagY = 444.0f * scale;
         const float pTagSz = 24.0f * scale;
         ImVec2 ptSz = font->CalcTextSizeA(pTagSz, FLT_MAX, 0.0f, g_wipe.posNum);
         dl->AddRectFilled(
@@ -785,7 +785,7 @@ inline void Wipe_Draw(bool gameWipeActive = false) {
     }
 
     // Three separate slanted secondary-bordered stat boxes with condensed bold numerals
-    const float boxY = 486.0f * scale;
+    const float boxY = 508.0f * scale;
     const float boxW = 136.0f * scale;
     const float boxH = 112.0f * scale;
     const float boxGap = 18.0f * scale;
@@ -812,12 +812,24 @@ inline void Wipe_Draw(bool gameWipeActive = false) {
                     wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), cardA * numAlpha), numStr);
     }
 
-    // Crisp player portrait cutout (covers giant jersey number cleanly when present)
+    // Darker-shade duplicate portrait behind main cutout (exact silhouette depth, zero extra GPU cost)
     if (portrait.id != 0) {
         const float pH = sh * 0.90f;
         const float pW = pH * (static_cast<float>(portrait.w) / static_cast<float>(portrait.h));
         const float px = rightCenterX - pW * 0.5f;
         const float py = sh - pH;
+
+        const float sH = pH * 1.07f;
+        const float sW = pW * 1.07f;
+        const float sx = px - 46.0f * scale - (sW - pW) * 0.5f;
+        const float sy = sh - sH;
+        dl->AddImage(
+            (ImTextureID)(uintptr_t)(portrait.id),
+            ImVec2(sx, sy),
+            ImVec2(sx + sW, sy + sH),
+            ImVec2(0, 0), ImVec2(1, 1),
+            wipe_detail::WithAlpha(IM_COL32(26, 32, 46, 255), cardA * 0.68f)
+        );
 
         dl->AddImage(
             (ImTextureID)(uintptr_t)(portrait.id),
