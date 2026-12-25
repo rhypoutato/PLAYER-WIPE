@@ -112,8 +112,8 @@ static GameEvent_t    g_origGameEndedVoid  = nullptr;
 static HalftimeDraw_t g_origHalftimeDraw   = nullptr;
 static GetTeam_t      g_getHomeTeam      = nullptr;
 static GetTeam_t      g_getAwayTeam      = nullptr;
-using GetQuarter_t = int (*)();
-static GetQuarter_t   g_getQuarter       = nullptr;
+using GetPeriodAndTime_t = void (*)(int*, float*);
+static GetPeriodAndTime_t g_getPeriodAndTime = nullptr;
 static double         g_sbLastClockTickAt = 0.0;
 static GetStarter_t   g_getStarter       = nullptr;
 static GetStarter_t   g_getTeamPlayer    = nullptr;
@@ -1862,9 +1862,15 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             }
             if (monoNow - g_sbLastRefreshAt >= 0.25) {
                 g_sbLastRefreshAt = monoNow;
-                if (g_getQuarter) {
-                    const int liveQ = g_getQuarter();
+                if (g_getPeriodAndTime) {
+                    int liveQ = 0;
+                    float liveT = -1.0f;
+                    g_getPeriodAndTime(&liveQ, &liveT);
                     if (liveQ >= 1 && liveQ <= 12) g_sb.quarter = liveQ;
+                    if (!g_sb.hasClock && liveT >= 0.0f && liveT <= 900.0f) {
+                        g_sb.clockSec = static_cast<int>(liveT + 0.5f);
+                        g_sb.hasClock = true;
+                    }
                 }
                 const void* curAway = g_getAwayTeam ? g_getAwayTeam() : nullptr;
                 const void* curHome = g_getHomeTeam ? g_getHomeTeam() : nullptr;
@@ -2132,20 +2138,17 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_localizeGet    = reinterpret_cast<LocalizeGet_t>(dlsym(h, "_ZN10VCLOCALIZE9GetStringE10string_crc"));
             g_getHomeTeam    = reinterpret_cast<GetTeam_t>(dlsym(h, "_Z20GameData_GetHomeTeamv"));
             g_getAwayTeam    = reinterpret_cast<GetTeam_t>(dlsym(h, "_Z20GameData_GetAwayTeamv"));
-            g_getQuarter     = reinterpret_cast<GetQuarter_t>(dlsym(h, "_Z14REF_GetQuarterv"));
-            if (!g_getQuarter) g_getQuarter = reinterpret_cast<GetQuarter_t>(dlsym(h, "_Z19GameData_GetQuarterv"));
-            if (!g_getQuarter) g_getQuarter = reinterpret_cast<GetQuarter_t>(dlsym(h, "_Z16REF_GetPeriodNumv"));
-            if (!g_getQuarter) g_getQuarter = reinterpret_cast<GetQuarter_t>(dlsym(h, "_Z22GameData_GetCurrentQtrv"));
+            g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
             g_getHomeScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetHomeTeamScorev"));
             g_getAwayScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetAwayTeamScorev"));
             g_getShotClock   = reinterpret_cast<GetShotClock_t>(dlsym(h, "_Z22CCH_GetTimeOnShotClockv"));
             g_inBonus        = reinterpret_cast<InBonus_t>(dlsym(h, "_Z40PresentationHelper_Game_InBonusSituationPK8TEAMDATA"));
             g_getPlayerFouls = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z34BoxScoreMenu_InGame_GetPlayerFoulsPK10PLAYERDATA"));
-            g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z17Def_GetPlayerDataP8AIPLAYER"));
-            if (!g_defGetPlayerData) g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z17Def_GetPlayerDataPK8AIPLAYER"));
-            if (!g_defGetPlayerData) g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z27PTPlayer_Game_GetPlayerDataP8AIPLAYER"));
-            if (!g_defGetPlayerData) g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z27PTPlayer_Game_GetPlayerDataPK8AIPLAYER"));
+            if (!g_getPlayerFouls) g_getPlayerFouls = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z29SubstituteMenu_GetPlayerFoulsPK10PLAYERDATA"));
+            g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z17Def_GetPlayerDataPK9AI_PLAYER"));
+            if (!g_defGetPlayerData) g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z27PTPlayer_Game_GetPlayerDataP9AI_PLAYER"));
+            if (!g_defGetPlayerData) g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z22PTPlayer_GetPlayerDataP9AI_PLAYER"));
             g_getTeamFouls   = reinterpret_cast<TeamStatInt_t>(dlsym(h, "_Z18AI_TeamStats_Fouls5_booli"));
             g_getTeamTO      = reinterpret_cast<TeamStatInt_t>(dlsym(h, "_Z30AI_TeamStats_TimeoutsRemaining5_booli"));
             LOGI("toast symbols: playerFouls=%d defGetPD=%d", g_getPlayerFouls ? 1 : 0, g_defGetPlayerData ? 1 : 0);

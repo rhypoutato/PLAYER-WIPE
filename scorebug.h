@@ -880,9 +880,9 @@ inline void Scorebug_Draw() {
             if (dElapsed < 0.32) slide = sb_detail::EaseOutCubic(static_cast<float>(dElapsed / 0.32));
             else if (dElapsed > g_sb.drawerDur - 0.30) slide = 1.0f - sb_detail::EaseInCubic(static_cast<float>((dElapsed - (g_sb.drawerDur - 0.30)) / 0.30));
 
-            const float fullW = std::min(364.0f * scale, std::max(200.0f * scale, coreX - 10.0f * scale));
+            const float fullW = std::min(404.0f * scale, std::max(220.0f * scale, coreX - 8.0f * scale));
             const float curW  = fullW * slide;
-            const float hdrH  = 26.0f * scale;
+            const float hdrH  = 30.0f * scale;
             const float dX0   = coreX - curW;
             const float dX1   = coreX;
             const float dY1   = coreY + coreH;
@@ -915,7 +915,7 @@ inline void Scorebug_Draw() {
 
             char abbrBuf[12];
             sb_detail::UpperCopy(abbrBuf, sizeof(abbrBuf), dt.abbrev);
-            const float aFs = 12.5f * scale;
+            const float aFs = 14.5f * scale;
             const float aW = wideFont->CalcTextSizeA(aFs, FLT_MAX, 0.0f, abbrBuf).x;
             dl->AddText(wideFont, aFs,
                         ImVec2(hdrX1 - 10.0f * scale - aW, dY0 - hdrH + (hdrH - aFs) * 0.5f),
@@ -933,7 +933,7 @@ inline void Scorebug_Draw() {
                 sb_detail::UpperCopy(hdrName, sizeof(hdrName), rawName);
             }
             const float hMaxW = std::max(40.0f, hdrW - aW - 28.0f * scale);
-            const float hFs = sb_detail::FitFontSize(condFont, 19.0f * scale, 13.0f * scale, hdrName, hMaxW);
+            const float hFs = sb_detail::FitFontSize(condFont, 22.0f * scale, 14.5f * scale, hdrName, hMaxW);
             char hdrDraw[64];
             sb_detail::TrimTextToWidth(condFont, hFs, hdrName, hMaxW, hdrDraw, sizeof(hdrDraw));
             dl->AddText(condFont, hFs, ImVec2(hdrX0 + 10.0f * scale, dY0 - hdrH + (hdrH - hFs) * 0.5f),
@@ -994,11 +994,34 @@ inline void Scorebug_Draw() {
                     char nmUp[48];
                     sb_detail::UpperCopy(nmUp, sizeof(nmUp), nmBuf);
                     const float maxNmW = std::max(36.0f, dX1 - 6.0f * scale - tx);
-                    const float nmFs = sb_detail::FitFontSize(condFont, 21.5f * scale, 13.5f * scale, nmUp, maxNmW);
+                    const float statsW = 122.0f * scale;
+                    const float divX   = dX1 - statsW - 6.0f * scale;
+                    const float nameMaxW = std::max(36.0f, divX - 6.0f * scale - tx);
+                    const float nmFs = sb_detail::FitFontSize(condFont, 21.5f * scale, 13.5f * scale, nmUp, nameMaxW);
                     char nmDraw[48];
-                    sb_detail::TrimTextToWidth(condFont, nmFs, nmUp, maxNmW, nmDraw, sizeof(nmDraw));
+                    sb_detail::TrimTextToWidth(condFont, nmFs, nmUp, nameMaxW, nmDraw, sizeof(nmDraw));
                     dl->AddText(condFont, nmFs, ImVec2(tx, ry + (pSz - nmFs) * 0.5f),
                                 sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), slide), nmDraw);
+
+                    // Subtle vertical divider + right-side quick stats (PTS / REB / AST)
+                    dl->AddLine(ImVec2(divX, ry + 3.0f * scale), ImVec2(divX, ry + pSz - 3.0f * scale),
+                                sb_detail::WithAlpha(IM_COL32(255, 255, 255, 42), slide), 1.0f);
+                    const char* sLbl[3] = { "PTS", "REB", "AST" };
+                    int sVal[3] = { p.pts, p.reb, p.ast };
+                    const float colW = statsW / 3.0f;
+                    const float lblFs = 10.0f * scale;
+                    const float valFs = 20.0f * scale;
+                    for (int c = 0; c < 3; ++c) {
+                        const float ccx = divX + 3.0f * scale + colW * (c + 0.5f);
+                        char vb[12];
+                        std::snprintf(vb, sizeof(vb), "%d", sVal[c]);
+                        sb_detail::DrawCenteredText(dl, condFont, lblFs,
+                                                    ImVec2(ccx, ry + 9.0f * scale),
+                                                    sb_detail::WithAlpha(lblCol, 0.88f * slide), sLbl[c]);
+                        sb_detail::DrawCenteredText(dl, condFont, valFs,
+                                                    ImVec2(ccx, ry + pSz - 12.0f * scale),
+                                                    sb_detail::WithAlpha(goldCol, slide), vb);
+                    }
                 }
             } else {
                 // Player Stats / Bio card (60x64 portrait + white labels / yellow values)
@@ -1022,23 +1045,12 @@ inline void Scorebug_Draw() {
                 std::snprintf(pmStr,  sizeof(pmStr),  "%+d", p.plusMinus);
                 const char* posStr = p.pos[0] ? p.pos : "--";
 
-                const char* l1k[] = { "POS:", "PTS:", "REB:", "AST:" };
+                const char* l1k[] = { "POS", "PTS", "REB", "AST" };
                 const char* l1v[] = { posStr, ptsStr, rebStr, astStr };
-                const char* l2k[] = { "FG:", "3PT:", "FT:", "+/-:" };
+                const char* l2k[] = { "FG", "3PT", "FT", "+/-" };
                 const char* l2v[] = { fgStr, tpStr, ftStr, pmStr };
 
-                float fs1 = 22.0f * scale;
-                const float w1 = sb_detail::MeasureKVWidth(condFont, fs1, l1k, l1v, 4, 6.0f * scale);
-                if (w1 > maxW && w1 > 1.0f) fs1 = std::max(13.0f * scale, fs1 * (maxW / w1));
-
-                float fs2 = 21.0f * scale;
-                const float w2 = sb_detail::MeasureKVWidth(condFont, fs2, l2k, l2v, 4, 6.0f * scale);
-                if (w2 > maxW && w2 > 1.0f) fs2 = std::max(13.0f * scale, fs2 * (maxW / w2));
-
-                const float yLine1 = dY0 + coreH * 0.31f - fs1 * 0.5f;
-                const float yLine2 = dY0 + coreH * 0.69f - fs2 * 0.5f;
-
-                const ImU32 lCol = sb_detail::WithAlpha(lblCol, slide);
+                const ImU32 lCol = sb_detail::WithAlpha(lblCol, 0.88f * slide);
                 const ImU32 vCol = sb_detail::WithAlpha(goldCol, slide);
                 const ImU32 pmCol = (p.plusMinus > 0)
                     ? sb_detail::WithAlpha(IM_COL32(74, 222, 128, 255), slide)
@@ -1046,12 +1058,23 @@ inline void Scorebug_Draw() {
                         ? sb_detail::WithAlpha(IM_COL32(248, 113, 113, 255), slide)
                         : vCol;
 
-                float cx = tx0;
-                for (int i = 0; i < 4; ++i)
-                    cx = sb_detail::DrawKV(dl, condFont, fs1, cx, yLine1, l1k[i], l1v[i], lCol, vCol, 6.0f * scale);
-                cx = tx0;
-                for (int i = 0; i < 4; ++i)
-                    cx = sb_detail::DrawKV(dl, condFont, fs2, cx, yLine2, l2k[i], l2v[i], lCol, (i == 3) ? pmCol : vCol, 6.0f * scale);
+                const float colW  = maxW / 4.0f;
+                const float lblFs = 10.5f * scale;
+                const float valFs = 23.5f * scale;
+                const float row1Y = dY0 + coreH * 0.25f;
+                const float row2Y = dY0 + coreH * 0.74f;
+                dl->AddLine(ImVec2(tx0, dY0 + coreH * 0.50f), ImVec2(dX1 - 8.0f * scale, dY0 + coreH * 0.50f),
+                            sb_detail::WithAlpha(IM_COL32(255, 255, 255, 26), slide), 1.0f);
+                for (int i = 0; i < 4; ++i) {
+                    const float ccx = tx0 + colW * (i + 0.5f);
+                    sb_detail::DrawCenteredText(dl, condFont, lblFs, ImVec2(ccx, row1Y - 9.0f * scale), lCol, l1k[i]);
+                    const float v1Fs = sb_detail::FitFontSize(condFont, valFs, 15.0f * scale, l1v[i], colW - 6.0f * scale);
+                    sb_detail::DrawCenteredText(dl, condFont, v1Fs, ImVec2(ccx, row1Y + 7.5f * scale), vCol, l1v[i]);
+
+                    sb_detail::DrawCenteredText(dl, condFont, lblFs, ImVec2(ccx, row2Y - 9.0f * scale), lCol, l2k[i]);
+                    const float v2Fs = sb_detail::FitFontSize(condFont, valFs, 15.0f * scale, l2v[i], colW - 6.0f * scale);
+                    sb_detail::DrawCenteredText(dl, condFont, v2Fs, ImVec2(ccx, row2Y + 7.5f * scale), (i == 3) ? pmCol : vCol, l2v[i]);
+                }
             }
 
             dl->PopClipRect();
@@ -1122,16 +1145,23 @@ inline void Scorebug_Draw() {
     const float xHScore = xClock + clockW;
     const float xHLogo  = xHScore + scoreW;
 
-    // -- Away Logo Panel (tinted slate/primary blend so bright & white logos stay crisp) --
-    const ImU32 awayLogoL = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(48, 56, 70, 255), 0.38f);
-    const ImU32 awayLogoR = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(72, 82, 98, 255), 0.45f);
+    // -- Away Logo Panel (rich team-tinted panel feathered smoothly into the score panel) --
+    const ImU32 awayScoreT = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(206, 214, 226, 255), 0.72f);
+    const ImU32 awayScoreB = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(174, 184, 198, 255), 0.72f);
+    const ImU32 awayLogoL  = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(18, 24, 34, 255), 0.34f);
+    const ImU32 awayLogoR  = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(146, 158, 176, 255), 0.32f);
     dl->AddRectFilledMultiColor(ImVec2(xALogo, coreY), ImVec2(xALogo + logoW, coreY + topH),
                                 awayLogoL, awayLogoR, awayLogoR, awayLogoL);
+    dl->AddRectFilledMultiColor(ImVec2(xALogo, coreY), ImVec2(xALogo + logoW, coreY + topH * 0.45f),
+                                IM_COL32(255, 255, 255, 28), IM_COL32(255, 255, 255, 16),
+                                IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 0));
     // -- Away Score Panel (soft cool team-tinted light slate instead of pure white) --
-    const ImU32 awayScoreT = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(204, 212, 224, 255), 0.72f);
-    const ImU32 awayScoreB = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(174, 184, 198, 255), 0.72f);
     dl->AddRectFilledMultiColor(ImVec2(xAScore, coreY), ImVec2(xAScore + scoreW, coreY + topH),
                                 awayScoreT, awayScoreT, awayScoreB, awayScoreB);
+    // Soft feather seam blending logo box into score box
+    dl->AddRectFilledMultiColor(ImVec2(xAScore - 1.0f, coreY), ImVec2(xAScore + 14.0f * scale, coreY + topH),
+                                sb_detail::WithAlpha(awayLogoR, 0.35f), sb_detail::WithAlpha(awayLogoR, 0.0f),
+                                sb_detail::WithAlpha(awayLogoR, 0.0f), sb_detail::WithAlpha(awayLogoR, 0.35f));
     const ImU32 aNumCol = (sb_detail::Luminance(g_sb.away.primary) < 0.55f)
         ? g_sb.away.primary : IM_COL32(12, 24, 42, 255);
     const double bElapsed = now - g_sb.burstStart;
@@ -1206,10 +1236,17 @@ inline void Scorebug_Draw() {
                                 g_sb.home.primary, g_sb.home.primary, homeDark, homeDark);
     const ImU32 hNumCol = (sb_detail::Luminance(g_sb.home.secondary) > 0.55f)
         ? g_sb.home.secondary : IM_COL32(255, 255, 255, 255);
-    // -- Home Logo Panel (82x55, darker team primary + 1.36x clipped logo) --
-    const ImU32 homeLogoDark = sb_detail::ScaleRgb(g_sb.home.primary, 0.52f);
+    // -- Home Logo Panel (darker primary feathered smoothly from score panel + glass sheen) --
+    const ImU32 homeLogoEdge = sb_detail::MixRgb(g_sb.home.primary, homeDark, 0.55f);
+    const ImU32 homeLogoDeep = sb_detail::ScaleRgb(g_sb.home.primary, 0.42f);
     dl->AddRectFilledMultiColor(ImVec2(xHLogo, coreY), ImVec2(xHLogo + logoW, coreY + topH),
-                                homeLogoDark, g_sb.home.primary, g_sb.home.primary, homeLogoDark);
+                                homeLogoEdge, homeLogoDeep, homeLogoDeep, homeLogoEdge);
+    dl->AddRectFilledMultiColor(ImVec2(xHLogo, coreY), ImVec2(xHLogo + logoW, coreY + topH * 0.45f),
+                                IM_COL32(255, 255, 255, 22), IM_COL32(255, 255, 255, 10),
+                                IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 0));
+    dl->AddRectFilledMultiColor(ImVec2(xHLogo - 12.0f * scale, coreY), ImVec2(xHLogo + 1.0f, coreY + topH),
+                                sb_detail::WithAlpha(homeLogoEdge, 0.0f), sb_detail::WithAlpha(homeLogoEdge, 0.32f),
+                                sb_detail::WithAlpha(homeLogoEdge, 0.32f), sb_detail::WithAlpha(homeLogoEdge, 0.0f));
     if (hFrame >= 0.0f)
         sb_detail::DrawScoreSweep(dl, xHScore, xHLogo + logoW, coreY, coreY + topH, xHLogo + logoW, halfW,
                                   g_sb.home.primary, hFrame, bEnd);
