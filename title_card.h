@@ -133,7 +133,6 @@ inline void TitleCard_Draw() {
 
     const float inT   = std::min(static_cast<float>(elapsed / 0.30), 1.0f);
     const float outT  = std::min(static_cast<float>((kTitleCardSec - elapsed) / 0.20), 1.0f);
-    const float eIn   = wipe_detail::EaseOutCubic(inT);
     const float alpha = std::max(0.0f, std::min(inT * 1.6f, outT));
 
     const LineupTeam& away = g_title.lineupData.away;

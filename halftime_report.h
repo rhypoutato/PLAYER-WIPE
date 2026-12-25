@@ -61,7 +61,6 @@ inline void DrawCompareBar(const lineup_detail::Canvas& c, const lineup_detail::
                            const char* label, int awayVal, int homeVal,
                            ImU32 awayCol, ImU32 homeCol) {
     const ImU32 kWhite = IM_COL32(255, 255, 255, 255);
-    const ImU32 kMuted = IM_COL32(168, 176, 190, 255);
     const ImU32 kTrack = IM_COL32(58, 65, 80, 255);
 
     const float numW = 34.0f;

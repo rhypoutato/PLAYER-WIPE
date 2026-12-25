@@ -180,6 +180,8 @@ inline void Wipe_Trigger(
     g_wipe.active         = true;
 }
 
+inline void Wipe_Dismiss() { g_wipe.active = false; }
+
 inline bool Wipe_IsActive(double now) {
     if (!g_wipe.active) return false;
     double elapsed = now - g_wipe.start;

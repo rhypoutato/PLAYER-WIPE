@@ -270,7 +270,6 @@ inline void EndQuarter_Draw() {
     const ImU32 homeText = LiftTextColor(homeCol);
     const ImU32 kWhite   = IM_COL32(255, 255, 255, 255);
     const ImU32 kInk     = IM_COL32(16, 18, 24, 255);
-    const ImU32 kMuted   = IM_COL32(158, 168, 184, 255);
 
     const float barTop  = 596.0f + slide;
     const float subTop  = 704.0f + slide;
