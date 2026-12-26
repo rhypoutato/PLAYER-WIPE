@@ -61,10 +61,13 @@ inline WipeState g_wipe = {
 };
 
 struct CachedTexture {
-    GLuint id    = 0;
-    int    w     = 0;
-    int    h     = 0;
-    bool   tried = false;
+    GLuint id       = 0;
+    int    w        = 0;
+    int    h        = 0;
+    bool   tried    = false;
+    float  visScale = 1.0f; // tight non-transparent span / canvas height
+    float  visOx    = 0.0f; // visible center X offset from canvas center (-0.5..0.5)
+    float  visOy    = 0.0f; // visible center Y offset from canvas center (-0.5..0.5)
 };
 
 inline std::unordered_map<std::string, CachedTexture> g_texCache;
@@ -138,6 +141,36 @@ inline CachedTexture Wipe_GetTexture(const char* dir, const char* dirAlt, const 
         tex.id = id;
         tex.w  = w;
         tex.h  = h;
+
+        // Compute tight alpha bounding box once at load time for logos so wide/tall
+        // crests equalize optically when drawn side-by-side (zero per-frame cost).
+        if (tag && (std::strcmp(tag, "logo") == 0 || std::strcmp(tag, "logo3d") == 0)) {
+            int minX = w, minY = h, maxX = -1, maxY = -1;
+            const int step = (w >= 256 && h >= 256) ? 2 : 1;
+            for (int y = 0; y < h; y += step) {
+                const unsigned char* row = pixels + static_cast<size_t>(y) * static_cast<size_t>(w) * 4;
+                for (int x = 0; x < w; x += step) {
+                    if (row[x * 4 + 3] > 20) {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            if (maxX > minX && maxY > minY) {
+                const float vw = static_cast<float>(maxX - minX + 1) / static_cast<float>(h);
+                const float vh = static_cast<float>(maxY - minY + 1) / static_cast<float>(h);
+                const float vSpan = std::max(vw, vh);
+                // Blend max span with geometric mean so neither wide scripts nor thin circles look tiny/huge
+                const float optSpan = 0.55f * vSpan + 0.45f * std::sqrt(std::max(0.01f, vw * vh));
+                tex.visScale = std::clamp(optSpan, 0.55f, 1.05f);
+                const float cxNorm = ((static_cast<float>(minX + maxX) * 0.5f) / static_cast<float>(w)) - 0.5f;
+                const float cyNorm = ((static_cast<float>(minY + maxY) * 0.5f) / static_cast<float>(h)) - 0.5f;
+                tex.visOx = std::clamp(cxNorm, -0.25f, 0.25f);
+                tex.visOy = std::clamp(cyNorm, -0.25f, 0.25f);
+            }
+        }
     }
     if (pixels) stbi_image_free(pixels);
 
@@ -496,6 +529,24 @@ inline void DrawLogo(ImDrawList* dl, const CachedTexture& logo, float cx, float 
         (ImTextureID)(uintptr_t)(logo.id),
         ImVec2(cx - w * 0.5f, cy - h * 0.5f),
         ImVec2(cx + w * 0.5f, cy + h * 0.5f),
+        ImVec2(0, 0), ImVec2(1, 1),
+        WithAlpha(IM_COL32(255, 255, 255, 255), alpha)
+    );
+}
+
+inline void DrawLogoNormalized(ImDrawList* dl, const CachedTexture& logo, float cx, float cy, float targetVisSize, float alpha) {
+    if (logo.id == 0 || logo.h <= 0) return;
+    const float vs = (logo.visScale > 0.25f) ? logo.visScale : 1.0f;
+    const float normMul = std::clamp(1.0f / vs, 0.85f, 1.38f);
+    const float drawH = targetVisSize * normMul;
+    const float aspect = static_cast<float>(logo.w) / static_cast<float>(logo.h);
+    const float drawW = drawH * aspect;
+    const float adjCx = cx - logo.visOx * drawW;
+    const float adjCy = cy - logo.visOy * drawH;
+    dl->AddImage(
+        (ImTextureID)(uintptr_t)(logo.id),
+        ImVec2(adjCx - drawW * 0.5f, adjCy - drawH * 0.5f),
+        ImVec2(adjCx + drawW * 0.5f, adjCy + drawH * 0.5f),
         ImVec2(0, 0), ImVec2(1, 1),
         WithAlpha(IM_COL32(255, 255, 255, 255), alpha)
     );

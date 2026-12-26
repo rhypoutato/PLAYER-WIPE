@@ -115,6 +115,10 @@ static GetTeam_t      g_getAwayTeam      = nullptr;
 using GetPeriodAndTime_t = void (*)(int*, float*);
 static GetPeriodAndTime_t g_getPeriodAndTime = nullptr;
 static double         g_sbLastClockTickAt = 0.0;
+static double         g_sbLastShotEvtAt   = 0.0;
+static double         g_sbLastFoulEvtAt   = -100.0;
+static std::atomic<int> g_sbAwayFoulsAtom{0};
+static std::atomic<int> g_sbHomeFoulsAtom{0};
 static GetStarter_t   g_getStarter       = nullptr;
 static GetStarter_t   g_getTeamPlayer    = nullptr;
 static GetScore_t     g_getHomeScore     = nullptr;
@@ -1128,17 +1132,21 @@ static void hooked_GameClockTick(int a, int b) {
 static void hooked_ShotClockTick(int sec) {
     if (g_origShotClockTick) g_origShotClockTick(sec);
     if (sec >= 0 && sec <= 35) {
+        const double now = MonotonicNowSec();
         pthread_mutex_lock(&g_wipeMutex);
-        g_sbPendingShot = sec;
+        g_sbPendingShot   = sec;
+        g_sbLastShotEvtAt = now;
         pthread_mutex_unlock(&g_wipeMutex);
     }
 }
 static void hooked_ShotClockReset(float sec) {
     if (g_origShotClockReset) g_origShotClockReset(sec);
-    const int sVal = static_cast<int>(sec + 0.5f);
+    const int sVal = static_cast<int>(std::ceil(std::max(0.0f, sec)));
     if (sVal >= 0 && sVal <= 35) {
+        const double now = MonotonicNowSec();
         pthread_mutex_lock(&g_wipeMutex);
-        g_sbPendingShot = sVal;
+        g_sbPendingShot   = sVal;
+        g_sbLastShotEvtAt = now;
         pthread_mutex_unlock(&g_wipeMutex);
     }
 }
@@ -1355,8 +1363,9 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
     };
 
     const int q = std::clamp(g_sb.quarter, 1, 4);
-    const int aBefore = g_sb.away.fouls;
-    const int hBefore = g_sb.home.fouls;
+    g_sbLastFoulEvtAt = now;
+    const int aBefore = g_sbAwayFoulsAtom.load(std::memory_order_relaxed);
+    const int hBefore = g_sbHomeFoulsAtom.load(std::memory_order_relaxed);
     int aNow = aBefore, hNow = hBefore;
     bool awayInc = false, homeInc = false;
     if (g_getTeamFouls) {
@@ -2041,12 +2050,17 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 if (sbTIsFoul) Scorebug_TriggerFoulToast(sbTLabel, sbTBadge, sbTPlayer, sbTPF, sbTTF, sbTInBonus, sbTCol, sbTDur);
                 else           Scorebug_TriggerViolToast(sbTLabel, sbTDur);
             }
-            if (g_getShotClock && monoNow - g_sbLastShotClkAt >= 0.10) {
+            // Let EVT_ShotClockTick/Reset win for 0.60s so polling never clobbers a fresh reset
+            if (g_getShotClock && (monoNow - g_sbLastShotClkAt) >= 0.12 &&
+                (monoNow - g_sbLastShotEvtAt) >= 0.60) {
                 g_sbLastShotClkAt = monoNow;
                 const float scf = g_getShotClock();
                 if (scf >= 0.0f && scf <= 35.0f) {
-                    g_sb.shotClock = static_cast<int>(scf + 0.5f);
-                    g_sb.hasShotClock = true;
+                    const int scCeil = static_cast<int>(std::ceil(scf));
+                    if (!(scCeil == 0 && g_sb.shotClock > 2)) {
+                        g_sb.shotClock = scCeil;
+                        g_sb.hasShotClock = true;
+                    }
                 }
             }
             if (g_getAwayScore && g_getHomeScore && monoNow - g_sbLastScoreAt >= 0.08) {
@@ -2231,12 +2245,16 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 } else {
                     RefreshSbTeamInfo(curAway, g_sb.away, false);
                     RefreshSbTeamInfo(curHome, g_sb.home, true);
-                    // Keep scorebug visible during free throws & dead-ball stops while live clock > 0;
-                    // only expire when clock is at 0 or stopped for >45s
+                    g_sbAwayFoulsAtom.store(g_sb.away.fouls, std::memory_order_relaxed);
+                    g_sbHomeFoulsAtom.store(g_sb.home.fouls, std::memory_order_relaxed);
+                    // Hide promptly in menus/loading screens (~12s idle), while extending to ~24s
+                    // ONLY during an active foul / free-throw sequence so FT setups never flicker off
+                    const bool inFtGrace = (g_sb.hasClock && g_sb.clockSec > 0 && (monoNow - g_sbLastFoulEvtAt) < 24.0);
+                    const double idleLimit = inFtGrace ? 24.0 : 12.0;
                     if (!g_sb.isPaused && !g_sb.inQuarterBreak && g_sbLastClockTickAt > 0.0 &&
-                        (((!g_sb.hasClock || g_sb.clockSec <= 0) && (monoNow - g_sbLastClockTickAt) > 10.0) ||
-                         (monoNow - g_sbLastClockTickAt) > 45.0)) {
+                        (monoNow - g_sbLastClockTickAt) > idleLimit) {
                         g_sb.inGame = false;
+                        g_insNextAutoAt = 0.0;
                     }
                 }
             }

@@ -301,6 +301,7 @@ static constexpr double kTipOffBarSec = 2.6;
 struct TipOffBarState {
     bool       active = false;
     double     start  = 0.0;
+    char       arenaCache[96] = "";
     LineupData data{};
 };
 
@@ -322,6 +323,12 @@ inline void TipOff_Trigger(const LineupData& data) {
     g_tipoff.data   = data;
     g_tipoff.start  = ImGui::GetTime();
     g_tipoff.active = true;
+    const char* arenaFull = title_detail::LookupArena(data.home.teamName, data.home.logoKey);
+    std::snprintf(g_tipoff.arenaCache, sizeof(g_tipoff.arenaCache), "%s",
+                  (arenaFull && arenaFull[0]) ? arenaFull : "NBA ARENA");
+    if (char* dash = std::strstr(g_tipoff.arenaCache, " - ")) *dash = '\0';
+    for (int i = 0; g_tipoff.arenaCache[i]; ++i)
+        g_tipoff.arenaCache[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(g_tipoff.arenaCache[i])));
 }
 
 namespace tipoff_detail {
@@ -489,13 +496,8 @@ inline void TipOff_Draw() {
             big.Text("2K27", midX, ctrTop + 18.0f, 80.0f, 2.0f, kWhite, 0.5f, ctrTopW - 28.0f, true);
         }
     }
-    const char* arenaFull = title_detail::LookupArena(home.teamName, home.logoKey);
-    char arenaBuf[96];
-    std::snprintf(arenaBuf, sizeof(arenaBuf), "%s", arenaFull && arenaFull[0] ? arenaFull : "NBA ARENA");
-    if (char* dash = std::strstr(arenaBuf, " - ")) *dash = '\0';
-    for (int i = 0; arenaBuf[i]; ++i)
-        arenaBuf[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(arenaBuf[i])));
-    c.Text(arenaBuf, midX, cyanTop - 32.0f, 22.0f, 2.0f, IM_COL32(226, 232, 240, 255), 0.5f, ctrTopW - 24.0f, true);
+    c.Text(g_tipoff.arenaCache[0] ? g_tipoff.arenaCache : "NBA ARENA",
+           midX, cyanTop - 32.0f, 22.0f, 2.0f, IM_COL32(226, 232, 240, 255), 0.5f, ctrTopW - 24.0f, true);
     big.Text("TIP-OFF", midX, cyanTop + 5.0f, 32.0f, 2.2f, kInk, 0.5f, ctrTopW - 36.0f, true);
 
     // City + bold upright mascot names on left (away) and right (home) wings
@@ -510,16 +512,14 @@ inline void TipOff_Draw() {
     if (hCity[0]) c.Text(hCity, hCx, barTop + 28.0f, 26.0f, 2.2f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
     big.Text(hMascot, hCx, barTop + 62.0f, 68.0f, 1.6f, kWhite, 0.5f, 410.0f, true);
 
-    // Much bigger overlapping 3D team logos breaking boldly above the bar
-    const float logoSz = 268.0f * c.s;
+    // Much bigger overlapping 3D team logos, auto-equalized visually, ZERO black circle behind them
+    const float logoSz = 246.0f * c.s;
     const ImVec2 lc = c.P(aCx, barTop - 64.0f);
     const ImVec2 rc = c.P(hCx, barTop - 64.0f);
     if (g_tipoffTex.awayLogo.id != 0) {
-        c.dl->AddCircleFilled(ImVec2(lc.x, lc.y + 5.0f * c.s), 98.0f * c.s, c.C(IM_COL32(0, 0, 0, 92)));
-        wipe_detail::DrawLogo(c.dl, g_tipoffTex.awayLogo, lc.x, lc.y, logoSz, alpha);
+        wipe_detail::DrawLogoNormalized(c.dl, g_tipoffTex.awayLogo, lc.x, lc.y, logoSz, alpha);
     }
     if (g_tipoffTex.homeLogo.id != 0) {
-        c.dl->AddCircleFilled(ImVec2(rc.x, rc.y + 5.0f * c.s), 98.0f * c.s, c.C(IM_COL32(0, 0, 0, 92)));
-        wipe_detail::DrawLogo(c.dl, g_tipoffTex.homeLogo, rc.x, rc.y, logoSz, alpha);
+        wipe_detail::DrawLogoNormalized(c.dl, g_tipoffTex.homeLogo, rc.x, rc.y, logoSz, alpha);
     }
 }
