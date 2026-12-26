@@ -209,6 +209,9 @@ static ViolPlayer_t      g_origEvtGTravel      = nullptr;
 static ViolPlayer_t      g_origEvtDblDribble   = nullptr;
 static ViolPlayer_t      g_origEvtGGoaltend    = nullptr;
 static ViolPlayer_t      g_origEvtGKickBall    = nullptr;
+static ViolPlayer_t      g_origEvtGOobPlayer   = nullptr;
+static ViolPlayer_t      g_origEvtOobPlayer    = nullptr;
+static ViolTeam_t        g_origEvtGOobTeam     = nullptr;
 
 static StateVoid_t       g_origQtrStartEnter   = nullptr;
 static StateExit_t       g_origQtrStartExit    = nullptr;
@@ -1436,6 +1439,18 @@ static void hooked_EvtGKickBall(void* p) {
     QueueSbViolToast("KICKED BALL", 2.5);
     if (g_origEvtGKickBall) g_origEvtGKickBall(p);
 }
+static void hooked_EvtGOobPlayer(void* p) {
+    QueueSbViolToast("OUT OF BOUNDS", 3.0);
+    if (g_origEvtGOobPlayer) g_origEvtGOobPlayer(p);
+}
+static void hooked_EvtOobPlayer(void* p) {
+    QueueSbViolToast("OUT OF BOUNDS", 3.0);
+    if (g_origEvtOobPlayer) g_origEvtOobPlayer(p);
+}
+static void hooked_EvtGOobTeam(void* t) {
+    QueueSbViolToast("OUT OF BOUNDS", 3.0);
+    if (g_origEvtGOobTeam) g_origEvtGOobTeam(t);
+}
 
 // Vtable replacements for _ZTV18SCOREBUG_MAIN_GAME (stops native top-right scorebug)
 static bool vtable_SbIsValidFalse(void* /*self*/) {
@@ -1945,9 +1960,9 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
     }
 
-    // Skip controller overlay only during full-screen static cards, never during short wipes/outros
+    // Skip controller overlay only during full-screen static cards (not wipes, outros, or floating quarter banner)
     const auto below = g_below_ctrl.load(std::memory_order_acquire);
-    const bool overlayUp = g_title.active || g_lineup.active || g_eq.active || g_ht.active;
+    const bool overlayUp = g_title.active || g_lineup.active || g_ht.active;
     EGLBoolean ok = (overlayUp && below) ? below(dpy, surface) : CallNextSwap(dpy, surface);
     t_inSwap = false;
     return ok;
@@ -2511,6 +2526,15 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origEvtGKickBall && std::strcmp(name, "_Z18EvtGame_KickedBallP9AI_PLAYER") == 0) {
             PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGKickBall),
                          reinterpret_cast<void**>(&g_origEvtGKickBall), page);
+        } else if (!g_origEvtGOobPlayer && std::strcmp(name, "_Z19EvtGame_OutOfBoundsP9AI_PLAYER") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGOobPlayer),
+                         reinterpret_cast<void**>(&g_origEvtGOobPlayer), page);
+        } else if (!g_origEvtOobPlayer && std::strcmp(name, "_Z15EVT_OutOfBoundsP9AI_PLAYER") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtOobPlayer),
+                         reinterpret_cast<void**>(&g_origEvtOobPlayer), page);
+        } else if (!g_origEvtGOobTeam && std::strcmp(name, "_Z19EvtGame_OutOfBoundsP7AI_TEAM") == 0) {
+            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGOobTeam),
+                         reinterpret_cast<void**>(&g_origEvtGOobTeam), page);
         }
     }
     return 0;

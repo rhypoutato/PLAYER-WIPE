@@ -183,15 +183,15 @@ inline void Halftime_Draw() {
         halftime_detail::SlantQuad(c, 152.0f - slideW, 198.0f - slideW, fullT, fullB, kSlope,
                                    wipe_detail::WithAlpha(halftime_detail::ScaleRgb(aBase, 1.24f), 0.34f));
         halftime_detail::SlantQuad(c, 224.0f - slideW, 250.0f - slideW, fullT, fullB, kSlope,
-                                   wipe_detail::WithAlpha(halftime_detail::ScaleRgb(aBase, 0.68f), 0.45f));
+                                   wipe_detail::WithAlpha(halftime_detail::ScaleRgb(aBase, 1.15f), 0.24f));
 
         halftime_detail::SlantQuad(c, rSeam - 18.0f, fullR + 120.0f, fullT, fullB, kSlope, hBase);
         halftime_detail::SlantQuad(c, 1084.0f + slideW, 1134.0f + slideW, fullT, fullB, kSlope,
-                                   IM_COL32(8, 9, 12, 230));
+                                   wipe_detail::WithAlpha(homeCol, 0.88f));
         halftime_detail::SlantQuad(c, 1152.0f + slideW, 1202.0f + slideW, fullT, fullB, kSlope,
                                    wipe_detail::WithAlpha(halftime_detail::ScaleRgb(hBase, 1.24f), 0.34f));
         halftime_detail::SlantQuad(c, 1218.0f + slideW, 1262.0f + slideW, fullT, fullB, kSlope,
-                                   wipe_detail::WithAlpha(halftime_detail::ScaleRgb(hBase, 0.70f), 0.45f));
+                                   wipe_detail::WithAlpha(halftime_detail::ScaleRgb(hBase, 1.15f), 0.24f));
 
         // Oversized subtle team logos inside wings (masked by center curtain panel)
         const float logoSz = 490.0f * c.s;
@@ -221,9 +221,7 @@ inline void Halftime_Draw() {
                                uvTL, uvTR, uvBR, uvBL,
                                IM_COL32(255, 255, 255, 255));
         }
-        // Darker readability band behind center lockup so text stays sharp over curtain folds
-        c.dl->AddRectFilled(c.P(340.0f, 224.0f), c.P(1004.0f, 526.0f),
-                            IM_COL32(8, 10, 14, 172), 16.0f * c.s);
+        // No black transparent container behind HALFTIME text (drop shadow keeps text crisp)
 
         // Clean parallel inner seam slashes + stepped notches
         halftime_detail::SlantQuad(c, lSeam - 16.0f, lSeam + 10.0f, fullT, fullB, kSlope, awayCol);

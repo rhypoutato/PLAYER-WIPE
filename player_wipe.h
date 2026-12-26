@@ -193,13 +193,38 @@ inline bool Wipe_IsActive(double now) {
 }
 
 // Loads from a dedicated subfolder (starting5/ or playerwipe/) first, then falls back to root PatatasPortraits/
+// Also tries hyphen<->underscore and stripped variants (fixes e.g. karl-anthony_towns / karl_anthony_towns)
 inline CachedTexture Wipe_GetPortrait(const char* subDir, const char* subDirAlt, const char* key, const char* tag) {
     if (!key || key[0] == '\0') return {};
-    if (subDir && subDir[0] != '\0') {
-        CachedTexture tex = Wipe_GetTexture(subDir, subDirAlt, key, tag);
+    auto tryKey = [&](const char* k) -> CachedTexture {
+        if (!k || k[0] == '\0') return {};
+        if (subDir && subDir[0] != '\0') {
+            CachedTexture tex = Wipe_GetTexture(subDir, subDirAlt, k, tag);
+            if (tex.id != 0) return tex;
+        }
+        return Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, k, "port");
+    };
+    CachedTexture tex = tryKey(key);
+    if (tex.id != 0) return tex;
+    if (std::strchr(key, '-') != nullptr) {
+        char under[64], stripped[64];
+        size_t u = 0, s = 0;
+        for (size_t i = 0; key[i] != '\0' && u + 1 < sizeof(under); ++i) {
+            if (key[i] == '-') {
+                under[u++] = '_';
+            } else {
+                under[u++] = key[i];
+                if (s + 1 < sizeof(stripped)) stripped[s++] = key[i];
+            }
+        }
+        under[u] = '\0';
+        stripped[s] = '\0';
+        tex = tryKey(under);
+        if (tex.id != 0) return tex;
+        tex = tryKey(stripped);
         if (tex.id != 0) return tex;
     }
-    return Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, key, "port");
+    return {};
 }
 
 inline CachedTexture Wipe_LoadTeamLogo(const char* logoKey, const char* teamName) {

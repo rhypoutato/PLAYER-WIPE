@@ -3,7 +3,7 @@
 // Flow: Titlecard (2.2s) -> Starting Five (2.6s away / 2.6s home) -> Pregame ritual -> Tip-off / Game
 #include "halftime_report.h"
 
-static constexpr double kTitleCardSec = 2.9;
+static constexpr double kTitleCardSec = 2.4;
 
 struct TitleCardState {
     bool       active = false;
@@ -172,13 +172,13 @@ inline void TitleCard_Draw() {
     const float fullB = (sz.y - c.oy) / c.s;
 
     // Parallel '/' slant matching the approved Title Card animation mockup:
-    // 1) Left & right slanted wings + logos slide in (0.00-0.55s) and hold
-    // 2) Delayed pleated monogram curtain reveals between wings (0.90-1.35s)
-    // 3) Containerless blended text slams in (1.32-1.67s)
+    // 1) Pleated monogram curtain is visible immediately from frame 0 (matches Halftime)
+    // 2) Left & right slanted wings + logos slide in (0.00-0.45s)
+    // 3) Containerless blended text slams in (0.35-0.70s)
     const float kSlope = -235.0f / 756.0f;
-    const float pWing  = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>(elapsed / 0.55), 0.0f, 1.0f));
-    const float pCurt  = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.90) / 0.45), 0.0f, 1.0f));
-    const float pTextR = std::clamp(static_cast<float>((elapsed - 1.32) / 0.35), 0.0f, 1.0f);
+    const float pWing  = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>(elapsed / 0.45), 0.0f, 1.0f));
+    const float pCurt  = 1.0f;
+    const float pTextR = std::clamp(static_cast<float>((elapsed - 0.35) / 0.35), 0.0f, 1.0f);
     const float pText  = wipe_detail::EaseOutCubic(pTextR);
 
     const float slideW = (1.0f - pWing) * 520.0f;
@@ -236,8 +236,8 @@ inline void TitleCard_Draw() {
                                pTL, pTR, pBR, pBL,
                                uvTL, uvTR, uvBR, uvBL,
                                wipe_detail::WithAlpha(IM_COL32(185, 190, 198, 255), alpha));
-            // Stronger dark scrim so containerless headline & subtitle read sharply
-            c.dl->AddConvexPolyFilled(centerPoly, 4, c.C(IM_COL32(6, 7, 10, 118)));
+            // Light scrim keeps monogram curtain crisp & visible while text pops
+            c.dl->AddConvexPolyFilled(centerPoly, 4, c.C(IM_COL32(6, 7, 10, 72)));
         }
     }
 

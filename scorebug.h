@@ -649,7 +649,7 @@ inline void Scorebug_DrawToast(ImDrawList* dl, float sw, float sh, double now) {
     }
 
     const float scale = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
-    const float margin = 24.0f * scale;
+    const float margin = 18.0f * scale;
 
     const float inDur  = 0.34f;
     const float outDur = 0.26f;
@@ -670,18 +670,18 @@ inline void Scorebug_DrawToast(ImDrawList* dl, float sw, float sh, double now) {
     ImFont* nameFont = g_wipeNameFont ? g_wipeNameFont : condFont;
 
     if (!g_sb.toastIsFoul) {
-        // ---- Violation Pill (~430 x 68 px, scaled up to match scorebug weight) ----
-        const float h = 68.0f * scale;
-        const float tagFs = 18.0f * scale;
-        const float valFs = 28.0f * scale;
+        // ---- Violation Pill (~540 x 86 px, readable mobile broadcast scale) ----
+        const float h = 86.0f * scale;
+        const float tagFs = 22.0f * scale;
+        const float valFs = 34.0f * scale;
         const char* tagStr = "VIOLATION";
         const float tagW = condFont->CalcTextSizeA(tagFs, FLT_MAX, 0.0f, tagStr).x;
         const float valW = nameFont->CalcTextSizeA(valFs, FLT_MAX, 0.0f, g_sb.toastLabel).x;
-        const float barW = 8.0f * scale;
-        const float padL = 18.0f * scale;
-        const float padR = 20.0f * scale;
-        const float gap  = 18.0f * scale;
-        const float w = std::max(430.0f * scale, barW + padL + tagW + gap + valW + padR);
+        const float barW = 10.0f * scale;
+        const float padL = 22.0f * scale;
+        const float padR = 24.0f * scale;
+        const float gap  = 20.0f * scale;
+        const float w = std::max(540.0f * scale, barW + padL + tagW + gap + valW + padR);
 
         const float x1Base = sw - margin;
         const float slideOff = (w + margin + 8.0f * scale) * (1.0f - slide);
@@ -715,12 +715,12 @@ inline void Scorebug_DrawToast(ImDrawList* dl, float sw, float sh, double now) {
         return;
     }
 
-    // ---- Player Foul Card (~420 x 82 px + 70 px portrait) ----
-    const float w = 420.0f * scale;
-    const float h = 82.0f * scale;
-    const float barW = 6.0f * scale;
-    const float portW = 70.0f * scale;
-    const float rad = 8.0f * scale;
+    // ---- Player Foul Card (~560 x 112 px + 100 px portrait) ----
+    const float w = 560.0f * scale;
+    const float h = 112.0f * scale;
+    const float barW = 9.0f * scale;
+    const float portW = 100.0f * scale;
+    const float rad = 9.0f * scale;
 
     const float slideOff = (w + margin + 8.0f * scale) * (1.0f - slide);
     const float x1 = sw - margin + slideOff;
@@ -763,20 +763,20 @@ inline void Scorebug_DrawToast(ImDrawList* dl, float sw, float sh, double now) {
     const float bodyW = bodyR - bodyL;
 
     // Top row: foul label + badge
-    const float badgeFs = 14.0f * scale;
+    const float badgeFs = 19.0f * scale;
     const char* badgeStr = g_sb.toastBadge[0] ? g_sb.toastBadge : "PF";
     const ImVec2 bsz = wideFont->CalcTextSizeA(badgeFs, FLT_MAX, 0.0f, badgeStr);
-    const float bPadX = 8.0f * scale;
-    const float bH = 24.0f * scale;
+    const float bPadX = 11.0f * scale;
+    const float bH = 31.0f * scale;
     const float bW = bsz.x + bPadX * 2.0f;
     const float bX0 = bodyR - bW;
-    const float bY0 = y0 + 13.0f * scale;
-    dl->AddRectFilled(ImVec2(bX0, bY0), ImVec2(bodyR, bY0 + bH), red, 5.0f * scale);
+    const float bY0 = y0 + 18.0f * scale;
+    dl->AddRectFilled(ImVec2(bX0, bY0), ImVec2(bodyR, bY0 + bH), red, 6.0f * scale);
     sb_detail::DrawCenteredText(dl, wideFont, badgeFs, ImVec2(bX0 + bW * 0.5f, bY0 + bH * 0.5f),
                                 sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), badgeStr);
 
-    const float lblFs = sb_detail::FitFontSize(nameFont, 20.0f * scale, 13.0f * scale,
-                                               g_sb.toastLabel, bodyW - bW - 10.0f * scale);
+    const float lblFs = sb_detail::FitFontSize(nameFont, 28.0f * scale, 18.0f * scale,
+                                               g_sb.toastLabel, bodyW - bW - 14.0f * scale);
     const ImVec2 lsz = nameFont->CalcTextSizeA(lblFs, FLT_MAX, 0.0f, g_sb.toastLabel);
     dl->AddText(nameFont, lblFs, ImVec2(bodyL, bY0 + (bH - lsz.y) * 0.5f),
                 sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), g_sb.toastLabel);
@@ -791,12 +791,12 @@ inline void Scorebug_DrawToast(ImDrawList* dl, float sw, float sh, double now) {
         std::snprintf(cntBuf, sizeof(cntBuf), "T%d", g_sb.toastTF);
 
     float cW = 0.0f;
-    const float subY0 = y0 + 46.0f * scale;
-    const float cH = 24.0f * scale;
+    const float subY0 = y0 + 62.0f * scale;
+    const float cH = 31.0f * scale;
     if (cntBuf[0]) {
-        const float cFs = 15.0f * scale;
+        const float cFs = 20.0f * scale;
         const ImVec2 csz = condFont->CalcTextSizeA(cFs, FLT_MAX, 0.0f, cntBuf);
-        cW = csz.x + 16.0f * scale;
+        cW = csz.x + 20.0f * scale;
         const float cX0 = bodyR - cW;
         dl->AddRectFilled(ImVec2(cX0, subY0), ImVec2(bodyR, subY0 + cH),
                           sb_detail::WithAlpha(IM_COL32(0, 0, 0, 120), alpha), 5.0f * scale);
@@ -814,7 +814,7 @@ inline void Scorebug_DrawToast(ImDrawList* dl, float sw, float sh, double now) {
     }
     if (nameBuf[0]) {
         const float maxNameW = bodyW - (cW > 0.0f ? (cW + 10.0f * scale) : 0.0f);
-        const float nFs = sb_detail::FitFontSize(condFont, 17.0f * scale, 12.0f * scale, nameBuf, maxNameW);
+        const float nFs = sb_detail::FitFontSize(condFont, 23.0f * scale, 16.0f * scale, nameBuf, maxNameW);
         const ImVec2 nsz = condFont->CalcTextSizeA(nFs, FLT_MAX, 0.0f, nameBuf);
         dl->AddText(condFont, nFs, ImVec2(bodyL, subY0 + (cH - nsz.y) * 0.5f),
                     sb_detail::WithAlpha(IM_COL32(226, 232, 240, 255), alpha), nameBuf);
@@ -823,10 +823,10 @@ inline void Scorebug_DrawToast(ImDrawList* dl, float sw, float sh, double now) {
     // Optional TEAM BONUS micro-tag right below the card
     if (g_sb.toastInBonus) {
         const char* bonusStr = "TEAM BONUS";
-        const float bpFs = 12.5f * scale;
+        const float bpFs = 16.0f * scale;
         const ImVec2 bpsz = wideFont->CalcTextSizeA(bpFs, FLT_MAX, 0.0f, bonusStr);
-        const float bpW = bpsz.x + 18.0f * scale;
-        const float bpH = 20.0f * scale;
+        const float bpW = bpsz.x + 22.0f * scale;
+        const float bpH = 26.0f * scale;
         const float bpY0 = y1 + 6.0f * scale;
         dl->AddRectFilled(ImVec2(x1 - bpW, bpY0), ImVec2(x1, bpY0 + bpH),
                           sb_detail::WithAlpha(IM_COL32(220, 38, 38, 255), alpha), 4.0f * scale);
@@ -1145,25 +1145,12 @@ inline void Scorebug_Draw() {
     const float xHScore = xClock + clockW;
     const float xHLogo  = xHScore + scoreW;
 
-    // -- Away Logo Panel (rich team-tinted panel feathered smoothly into the score panel) --
-    const ImU32 awayScoreT = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(206, 214, 226, 255), 0.72f);
-    const ImU32 awayScoreB = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(174, 184, 198, 255), 0.72f);
-    const ImU32 awayLogoL  = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(18, 24, 34, 255), 0.34f);
-    const ImU32 awayLogoR  = sb_detail::MixRgb(g_sb.away.primary, IM_COL32(146, 158, 176, 255), 0.32f);
-    dl->AddRectFilledMultiColor(ImVec2(xALogo, coreY), ImVec2(xALogo + logoW, coreY + topH),
-                                awayLogoL, awayLogoR, awayLogoR, awayLogoL);
-    dl->AddRectFilledMultiColor(ImVec2(xALogo, coreY), ImVec2(xALogo + logoW, coreY + topH * 0.45f),
-                                IM_COL32(255, 255, 255, 28), IM_COL32(255, 255, 255, 16),
-                                IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 0));
-    // -- Away Score Panel (soft cool team-tinted light slate instead of pure white) --
-    dl->AddRectFilledMultiColor(ImVec2(xAScore, coreY), ImVec2(xAScore + scoreW, coreY + topH),
-                                awayScoreT, awayScoreT, awayScoreB, awayScoreB);
-    // Soft feather seam blending logo box into score box
-    dl->AddRectFilledMultiColor(ImVec2(xAScore - 1.0f, coreY), ImVec2(xAScore + 14.0f * scale, coreY + topH),
-                                sb_detail::WithAlpha(awayLogoR, 0.35f), sb_detail::WithAlpha(awayLogoR, 0.0f),
-                                sb_detail::WithAlpha(awayLogoR, 0.0f), sb_detail::WithAlpha(awayLogoR, 0.35f));
-    const ImU32 aNumCol = (sb_detail::Luminance(g_sb.away.primary) < 0.55f)
-        ? g_sb.away.primary : IM_COL32(12, 24, 42, 255);
+    // -- Away Logo + Score Panel (single unified team primary color, matching home side) --
+    const ImU32 awayDark = sb_detail::ScaleRgb(g_sb.away.primary, 0.62f);
+    dl->AddRectFilledMultiColor(ImVec2(xALogo, coreY), ImVec2(xAScore + scoreW, coreY + topH),
+                                g_sb.away.primary, g_sb.away.primary, awayDark, awayDark);
+    const ImU32 aNumCol = (sb_detail::Luminance(g_sb.away.primary) > 0.68f)
+        ? IM_COL32(12, 24, 42, 255) : IM_COL32(255, 255, 255, 255);
     const double bElapsed = now - g_sb.burstStart;
     const bool  bLive  = bElapsed >= 0.0 && bElapsed < g_sb.burstDur;
     const float bEnd   = static_cast<float>(g_sb.burstDur * 30.0);
