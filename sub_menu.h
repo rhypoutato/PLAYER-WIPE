@@ -158,6 +158,7 @@ inline bool SubMenu_HandleTouch(float x, float y, int action, const SubMenuCallb
         if (wasDrag && dragged < 28.0f && inBench) {
             for (int i = 0; i < g_subMenu.benchCount; ++i) {
                 if (g_subMenu.bench[i].valid &&
+                    g_subMenu.bRowY1[i] > g_subMenu.bRowY0[i] &&
                     submenu_detail::Hit(x, y, g_subMenu.bRowX0[i], g_subMenu.bRowY0[i], g_subMenu.bRowX1[i], g_subMenu.bRowY1[i])) {
                     g_subMenu.selIn = (g_subMenu.selIn == i) ? -1 : i;
                     break;
@@ -303,12 +304,52 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
         SubMenu_DrawRow(dl, font, bold, g_subMenu.court[i], lx, ry, colW, rowH, s, g_subMenu.selOut == i, true, false);
         ry += rowH + rowGap;
     }
-    ry = ly + 18.0f * s;
-    const int bShow = std::min(g_subMenu.benchCount, 5);
-    for (int i = 0; i < bShow; ++i) {
-        g_subMenu.bRowX0[i] = rx; g_subMenu.bRowY0[i] = ry; g_subMenu.bRowX1[i] = rx + colW; g_subMenu.bRowY1[i] = ry + rowH;
-        SubMenu_DrawRow(dl, font, bold, g_subMenu.bench[i], rx, ry, colW, rowH, s, g_subMenu.selIn == i, false, true);
-        ry += rowH + rowGap;
+    // Scrollable, scissor-clipped BENCH column (fixes dead touch + exposes all rotation players)
+    const float benchTop = ly + 18.0f * s;
+    const float benchH   = kSubMaxCourt * rowH + (kSubMaxCourt - 1) * rowGap;
+    const float benchBot = benchTop + benchH;
+    g_subMenu.benchClipX0 = rx;
+    g_subMenu.benchClipY0 = benchTop;
+    g_subMenu.benchClipX1 = rx + colW;
+    g_subMenu.benchClipY1 = benchBot;
+
+    const float totalBenchH = (g_subMenu.benchCount > 0)
+        ? (g_subMenu.benchCount * rowH + (g_subMenu.benchCount - 1) * rowGap)
+        : 0.0f;
+    g_subMenu.benchMaxScroll = std::max(0.0f, totalBenchH - benchH);
+    g_subMenu.benchScrollY   = std::clamp(g_subMenu.benchScrollY, 0.0f, g_subMenu.benchMaxScroll);
+
+    const bool hasScroll = g_subMenu.benchMaxScroll > 1.0f;
+    const float bRowW    = hasScroll ? (colW - 6.0f * s) : colW;
+
+    dl->PushClipRect(ImVec2(rx, benchTop), ImVec2(rx + colW, benchBot), true);
+    ry = benchTop - g_subMenu.benchScrollY;
+    for (int i = 0; i < kSubMaxBench; ++i) {
+        if (i < g_subMenu.benchCount) {
+            g_subMenu.bRowX0[i] = rx;
+            g_subMenu.bRowY0[i] = std::max(ry, benchTop);
+            g_subMenu.bRowX1[i] = rx + bRowW;
+            g_subMenu.bRowY1[i] = std::min(ry + rowH, benchBot);
+            if (ry + rowH >= benchTop && ry <= benchBot) {
+                SubMenu_DrawRow(dl, font, bold, g_subMenu.bench[i], rx, ry, bRowW, rowH, s,
+                                g_subMenu.selIn == i, false, true);
+            }
+            ry += rowH + rowGap;
+        } else {
+            g_subMenu.bRowX0[i] = g_subMenu.bRowY0[i] = g_subMenu.bRowX1[i] = g_subMenu.bRowY1[i] = 0.0f;
+        }
+    }
+    dl->PopClipRect();
+
+    if (hasScroll) {
+        const float trackX = rx + colW - 3.5f * s;
+        dl->AddRectFilled(ImVec2(trackX, benchTop), ImVec2(trackX + 3.0f * s, benchBot),
+                          IM_COL32(255, 255, 255, 28), 1.5f * s);
+        const float thumbH = std::max(24.0f * s, benchH * (benchH / totalBenchH));
+        const float tFrac  = g_subMenu.benchScrollY / g_subMenu.benchMaxScroll;
+        const float thumbY = benchTop + (benchH - thumbH) * tFrac;
+        dl->AddRectFilled(ImVec2(trackX, thumbY), ImVec2(trackX + 3.0f * s, thumbY + thumbH),
+                          IM_COL32(255, 255, 255, 130), 1.5f * s);
     }
 
     // Footer
@@ -318,12 +359,16 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
         std::snprintf(status, sizeof(status), "#%d %s  ->  #%d %s",
                       g_subMenu.court[g_subMenu.selOut].jersey, g_subMenu.court[g_subMenu.selOut].lastName,
                       g_subMenu.bench[g_subMenu.selIn].jersey, g_subMenu.bench[g_subMenu.selIn].lastName);
+    } else if (now < g_subMenu.statusUntil && g_subMenu.statusMsg[0]) {
+        std::snprintf(status, sizeof(status), "%s", g_subMenu.statusMsg);
     } else if (g_subMenu.canSubNow) {
         std::snprintf(status, sizeof(status), "TAP OUT + IN  (LIVE SWAP)");
     } else {
         std::snprintf(status, sizeof(status), "TAP OUT + IN  (NEXT WHISTLE)");
     }
-    dl->AddText(font, 14.0f * s, ImVec2(lx + 4.0f * s, fy + 8.0f * s), IM_COL32(215, 222, 232, 255), status);
+    const ImU32 statusCol = (now < g_subMenu.statusUntil && g_subMenu.selOut < 0 && g_subMenu.selIn < 0)
+        ? IM_COL32(52, 211, 153, 255) : IM_COL32(215, 222, 232, 255);
+    dl->AddText(font, 14.0f * s, ImVec2(lx + 4.0f * s, fy + 8.0f * s), statusCol, status);
 
     g_subMenu.cfmX1 = x0 + cw - pad; g_subMenu.cfmX0 = g_subMenu.cfmX1 - 96.0f * s;
     g_subMenu.cfmY0 = fy; g_subMenu.cfmY1 = fy + 30.0f * s;
@@ -331,10 +376,14 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     g_subMenu.clrY0 = fy; g_subMenu.clrY1 = fy + 30.0f * s;
 
     dl->AddRectFilled(ImVec2(g_subMenu.clrX0, fy), ImVec2(g_subMenu.clrX1, fy + 30.0f * s), IM_COL32(34, 39, 49, 255), 5.0f * s);
-    dl->AddText(font, 13.5f * s, ImVec2(g_subMenu.clrX0 + 14.0f * s, fy + 8.0f * s), IM_COL32(205, 212, 224, 255), "CLEAR");
+    const ImVec2 clrSz = font->CalcTextSizeA(13.5f * s, FLT_MAX, 0.0f, "CLEAR");
+    dl->AddText(font, 13.5f * s, ImVec2(g_subMenu.clrX0 + (68.0f * s - clrSz.x) * 0.5f, fy + (30.0f * s - clrSz.y) * 0.5f),
+                IM_COL32(205, 212, 224, 255), "CLEAR");
 
     const bool ready = (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0);
     dl->AddRectFilled(ImVec2(g_subMenu.cfmX0, fy), ImVec2(g_subMenu.cfmX1, fy + 30.0f * s),
                       ready ? IM_COL32(224, 52, 62, 255) : IM_COL32(58, 64, 78, 255), 5.0f * s);
-    dl->AddText(bold, 13.5f * s, ImVec2(g_subMenu.cfmX0 + 17.0f * s, fy + 8.0f * s), IM_COL32(255, 255, 255, ready ? 255 : 150), "CONFIRM");
+    const ImVec2 cfmSz = bold->CalcTextSizeA(13.5f * s, FLT_MAX, 0.0f, "CONFIRM");
+    dl->AddText(bold, 13.5f * s, ImVec2(g_subMenu.cfmX0 + (96.0f * s - cfmSz.x) * 0.5f, fy + (30.0f * s - cfmSz.y) * 0.5f),
+                IM_COL32(255, 255, 255, ready ? 255 : 150), "CONFIRM");
 }
