@@ -1594,6 +1594,7 @@ static void SubFillRow(SubPlayerRow& row, const void* pd) {
     row.valid = true;
     std::snprintf(row.lastName, sizeof(row.lastName), "%s", slot.lastName[0] ? slot.lastName : "PLAYER");
     std::snprintf(row.portraitKey, sizeof(row.portraitKey), "%s", slot.portraitKey);
+    row.portraitId = slot.portraitId;
     std::snprintf(row.pos, sizeof(row.pos), "%s", slot.pos[0] ? slot.pos : "F");
     row.jersey = slot.jersey;
     if (g_getPlayerFouls) {
@@ -1614,7 +1615,7 @@ static void SubFillRow(SubPlayerRow& row, const void* pd) {
 
 static void SubMenu_RefreshCb(SubMenuState& st) {
     st.canSubNow = g_subAreAllowed ? g_subAreAllowed() : false;
-    if (g_subGetAuto) st.autoSubs = g_subGetAuto(st.teamIdx);
+    if (g_subGetAuto) st.autoSubs = g_subGetAuto(st.teamIdx == 0 ? 1 : 0);
     for (int i = 0; i < kSubMaxCourt; ++i) st.court[i] = {};
     for (int i = 0; i < kSubMaxBench; ++i) st.bench[i] = {};
     st.benchCount = 0;
@@ -1657,25 +1658,30 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
             if (cIdx < kSubMaxCourt) SubFillRow(st.court[cIdx++], pd);
             else if (bIdx < kSubMaxBench) SubFillRow(st.bench[bIdx++], pd);
         }
-        st.benchCount = bIdx;
-    }
-}
-
-static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const SubPlayerRow& inP, SubMenuState& st) {
+ static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const SubPlayerRow& inP, SubMenuState& st) {
     if (!outP.valid || !inP.valid || !g_subSetPending) return;
     const void* line5[5] = { nullptr, nullptr, nullptr, nullptr, nullptr };
+    bool replaced = false;
     for (int i = 0; i < 5; ++i) {
-        if (st.court[i].pd == outP.pd) line5[i] = inP.pd;
-        else                           line5[i] = st.court[i].pd;
+        if (!st.court[i].valid || !st.court[i].pd) return;
+        if (st.court[i].pd == outP.pd) { line5[i] = inP.pd; replaced = true; }
+        else                           { line5[i] = st.court[i].pd; }
     }
-    g_subSetPending(teamIdx, line5);
-    if (g_subAreAllowed && g_subAreAllowed() && g_subApplyPending) {
-        g_subApplyPending(teamIdx);
+    if (!replaced) return;
+    // In NBA 2K20 PLAYERDATA_TEAM: 0 = away, 1 = home. Our UI teamIdx 0 = home, 1 = away.
+    const int apiTeam = (teamIdx == 0) ? 1 : 0;
+    g_subSetPending(apiTeam, line5);
+    if (g_subApplyPending) g_subApplyPending(apiTeam);
+    st.canSubNow = g_subAreAllowed ? g_subAreAllowed() : false;
+    if (g_subSetAuto) g_subSetAuto(false, apiTeam); // keep CPU auto-sub from immediately undoing user sub
+}
+
+ g_subApplyPending(teamIdx);
     }
 }
 
 static void SubMenu_SetAutoSubsCb(int teamIdx, bool on) {
-    if (g_subSetAuto) g_subSetAuto(on, teamIdx);
+    if (g_subSetAuto) g_subSetAuto(on, teamIdx == 0 ? 1 : 0);
 }
 
 static const SubMenuCallbacks kSubCallbacks = {
@@ -2353,7 +2359,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         // Lead tracker / largest lead
                         char l1[64], l2[64];
                         if (g_insLeadSide == 0) std::snprintf(l1, sizeof(l1), "TIE GAME");
-                        else std::snprintf(l1, sizeof(l1), "LEAD CHANGES: %d", g_insLeadChanges);
+                        else if (g_insLeadChanges > 0) std::snprintf(l1, sizeof(l1), "LEAD CHANGES: %d", g_insLeadChanges);
+                        else std::snprintf(l1, sizeof(l1), "CURRENT LEAD: %s +%d", (g_sb.away.score >= g_sb.home.score) ? g_sb.away.abbrev : g_sb.home.abbrev, std::abs(g_sb.away.score - g_sb.home.score));
                         const int bigLead = std::max(g_insMaxAwayLead, g_insMaxHomeLead);
                         const char* bigTm = (g_insMaxAwayLead >= g_insMaxHomeLead) ? g_sb.away.abbrev : g_sb.home.abbrev;
                         std::snprintf(l2, sizeof(l2), "LARGEST LEAD: %s +%d", bigTm, bigLead);
@@ -2531,7 +2538,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                     if (!fired && kind == 2) {
                         char l1[64], l2[64];
                         if (g_insLeadSide == 0) std::snprintf(l1, sizeof(l1), "TIE GAME");
-                        else std::snprintf(l1, sizeof(l1), "LEAD CHANGES: %d", g_insLeadChanges);
+                        else if (g_insLeadChanges > 0) std::snprintf(l1, sizeof(l1), "LEAD CHANGES: %d", g_insLeadChanges);
+                        else std::snprintf(l1, sizeof(l1), "CURRENT LEAD: %s +%d", (g_sb.away.score >= g_sb.home.score) ? g_sb.away.abbrev : g_sb.home.abbrev, std::abs(g_sb.away.score - g_sb.home.score));
                         const int bigLead = std::max(g_insMaxAwayLead, g_insMaxHomeLead);
                         const char* bigTm = (g_insMaxAwayLead >= g_insMaxHomeLead) ? g_sb.away.abbrev : g_sb.home.abbrev;
                         std::snprintf(l2, sizeof(l2), "LARGEST LEAD: %s +%d", bigTm, bigLead);

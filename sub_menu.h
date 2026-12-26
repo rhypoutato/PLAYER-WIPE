@@ -14,6 +14,7 @@ struct SubPlayerRow {
     const void* pd = nullptr;
     char        lastName[32]{};
     char        portraitKey[64]{};
+    uint32_t portraitId = 0;
     char        pos[8]{};
     int         jersey = 0;
     int         fouls  = 0;
@@ -154,7 +155,7 @@ inline bool SubMenu_HandleTouch(float x, float y, int action, const SubMenuCallb
         g_subMenu.touchDown = false;
         g_subMenu.draggingBench = false;
         if (action == 3) return false;
-        if (wasDrag && dragged < 10.0f && inBench) {
+        if (wasDrag && dragged < 28.0f && inBench) {
             for (int i = 0; i < g_subMenu.benchCount; ++i) {
                 if (g_subMenu.bench[i].valid &&
                     submenu_detail::Hit(x, y, g_subMenu.bRowX0[i], g_subMenu.bRowY0[i], g_subMenu.bRowX1[i], g_subMenu.bRowY1[i])) {
@@ -183,7 +184,13 @@ inline void SubMenu_DrawRow(ImDrawList* dl, ImFont* font, ImFont* bold,
     const float pr = (h - 10.0f * s) * 0.5f;
     const float pcx = x0 + 8.0f * s + pr;
     const float pcy = y0 + h * 0.5f;
-    const CachedTexture tex = Wipe_GetPortrait(kPortraitDir, kPortraitDirAlt, p.portraitKey, "portrait");
+    CachedTexture tex = Wipe_GetPortrait(kStart5Dir, kStart5DirAlt, p.portraitKey, "ht");
+    if (tex.id == 0 && p.portraitId != 0) {
+        char idKey[16];
+        std::snprintf(idKey, sizeof(idKey), "%u", static_cast<unsigned>(p.portraitId));
+        tex = Wipe_GetPortrait(kStart5Dir, kStart5DirAlt, idKey, "htid");
+    }
+    if (tex.id == 0) tex = Wipe_GetPortrait(kPwipeDir, kPwipeDirAlt, p.portraitKey, "htw");
     if (tex.id != 0) {
         dl->AddImageRounded((ImTextureID)(uintptr_t)tex.id,
                             ImVec2(pcx - pr, pcy - pr), ImVec2(pcx + pr, pcy + pr),

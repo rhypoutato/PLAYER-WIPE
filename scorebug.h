@@ -744,196 +744,74 @@ inline void Scorebug_TriggerFoulToast(const char* callName, const char* badge,
 inline void Scorebug_DrawToast(ImDrawList* dl, float sw, float sh, double now) {
     if (!g_sb.toastActive || !g_sb.toastLabel[0]) return;
     const double elapsed = now - g_sb.toastStart;
-    if (elapsed < 0.0 || elapsed >= g_sb.toastDur) {
-        g_sb.toastActive = false;
-        return;
-    }
-
-    const float scale = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
-    const float margin = 18.0f * scale;
-
-    const float inDur  = 0.34f;
-    const float outDur = 0.26f;
-    float slide = 1.0f;
-    float alpha = 1.0f;
-    if (elapsed < inDur) {
-        const float u = static_cast<float>(elapsed / inDur);
-        slide = sb_detail::EaseOutCubic(u);
-        alpha = sb_detail::Clamp01(static_cast<float>(elapsed / 0.24));
-    } else if (elapsed > g_sb.toastDur - outDur) {
-        const float u = static_cast<float>((elapsed - (g_sb.toastDur - outDur)) / outDur);
+    if (elapsed < 0.0 || elapsed >= g_sb.toastDur) { g_sb.toastActive = false; return; }
+    const float s = std::clamp(std::min(sw / 1344.0f, sh / 756.0f), 0.55f, 2.20f);
+    const float margin = 20.0f * s;
+    const float topY   = margin + 34.0f * s + 10.0f * s;
+    float slide = 1.0f, alpha = 1.0f;
+    if (elapsed < 0.30) {
+        slide = sb_detail::EaseOutCubic(static_cast<float>(elapsed / 0.30));
+        alpha = sb_detail::Clamp01(static_cast<float>(elapsed / 0.20));
+    } else if (elapsed > g_sb.toastDur - 0.24) {
+        const float u = static_cast<float>((elapsed - (g_sb.toastDur - 0.24)) / 0.24);
         slide = 1.0f - sb_detail::EaseInCubic(u);
         alpha = sb_detail::Clamp01(1.0f - u);
     }
-
-    ImFont* wideFont = g_sbWideFont ? g_sbWideFont : ImGui::GetFont();
     ImFont* condFont = g_sbCondFont ? g_sbCondFont : ImGui::GetFont();
     ImFont* nameFont = g_wipeNameFont ? g_wipeNameFont : condFont;
-
+    ImFont* hudFont  = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : condFont;
     if (!g_sb.toastIsFoul) {
-        // ---- Violation Pill (~540 x 86 px, readable mobile broadcast scale) ----
-        const float h = 86.0f * scale;
-        const float tagFs = 22.0f * scale;
-        const float valFs = 34.0f * scale;
-        const char* tagStr = "VIOLATION";
-        const float tagW = condFont->CalcTextSizeA(tagFs, FLT_MAX, 0.0f, tagStr).x;
-        const float valW = nameFont->CalcTextSizeA(valFs, FLT_MAX, 0.0f, g_sb.toastLabel).x;
-        const float barW = 10.0f * scale;
-        const float padL = 22.0f * scale;
-        const float padR = 24.0f * scale;
-        const float gap  = 20.0f * scale;
-        const float w = std::max(540.0f * scale, barW + padL + tagW + gap + valW + padR);
-
-        const float x1Base = sw - margin;
-        const float slideOff = (w + margin + 8.0f * scale) * (1.0f - slide);
-        const float x1 = x1Base + slideOff;
-        const float x0 = x1 - w;
-        const float y0 = margin;
-        const float y1 = y0 + h;
-        const float rad = 7.0f * scale;
-
-        const ImU32 bgL = sb_detail::WithAlpha(IM_COL32(16, 19, 26, 245), alpha);
-        const ImU32 bgR = sb_detail::WithAlpha(IM_COL32(25, 29, 38, 245), alpha);
+        const float h = 72.0f * s, barW = 8.0f * s, padL = 18.0f * s, padR = 20.0f * s;
+        const float valW = nameFont->CalcTextSizeA(28.0f * s, FLT_MAX, 0.0f, g_sb.toastLabel).x;
+        const float w = std::clamp(barW + padL + std::max(valW, 180.0f * s) + padR, 290.0f * s, 440.0f * s);
+        const float x1 = sw - margin + (w + margin + 10.0f * s) * (1.0f - slide), x0 = x1 - w;
+        const float y0 = topY, y1 = y0 + h, rad = 9.0f * s;
         const ImU32 amber = sb_detail::WithAlpha(IM_COL32(245, 158, 11, 255), alpha);
-        const ImU32 border = sb_detail::WithAlpha(IM_COL32(255, 255, 255, 36), alpha);
-
-        dl->AddRectFilled(ImVec2(x0, y0 + 4.0f * scale), ImVec2(x1, y1 + 4.0f * scale),
-                          sb_detail::WithAlpha(IM_COL32(0, 0, 0, 120), alpha), rad);
-        dl->AddRectFilledMultiColor(ImVec2(x0 + rad * 0.4f, y0), ImVec2(x1 - rad * 0.4f, y1), bgL, bgR, bgR, bgL);
-        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), sb_detail::WithAlpha(IM_COL32(18, 21, 28, 242), alpha), rad);
+        dl->AddRectFilled(ImVec2(x0, y0 + 4.0f * s), ImVec2(x1, y1 + 4.0f * s), sb_detail::WithAlpha(IM_COL32(0, 0, 0, 130), alpha), rad);
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), sb_detail::WithAlpha(IM_COL32(16, 19, 26, 246), alpha), rad);
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + barW, y1), amber, rad, ImDrawFlags_RoundCornersLeft);
-        dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), border, rad, 0, 1.0f);
-
-        const float midY = (y0 + y1) * 0.5f;
-        const ImVec2 tsz = condFont->CalcTextSizeA(tagFs, FLT_MAX, 0.0f, tagStr);
-        dl->AddText(condFont, tagFs, ImVec2(x0 + barW + padL, midY - tsz.y * 0.5f), amber, tagStr);
-
-        const float fitValFs = sb_detail::FitFontSize(nameFont, valFs, 14.0f * scale, g_sb.toastLabel,
-                                                      w - barW - padL - tagW - gap - padR);
-        const ImVec2 vsz = nameFont->CalcTextSizeA(fitValFs, FLT_MAX, 0.0f, g_sb.toastLabel);
-        dl->AddText(nameFont, fitValFs, ImVec2(x1 - padR - vsz.x, midY - vsz.y * 0.5f),
-                    sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), g_sb.toastLabel);
+        dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), sb_detail::WithAlpha(IM_COL32(255, 255, 255, 58), alpha), rad, 0, 1.2f * s);
+        dl->AddText(condFont, 15.0f * s, ImVec2(x0 + barW + padL, y0 + 10.0f * s), amber, "VIOLATION");
+        const float fitFs = sb_detail::FitFontSize(nameFont, 28.0f * s, 14.0f * s, g_sb.toastLabel, w - barW - padL - padR);
+        dl->AddText(nameFont, fitFs, ImVec2(x0 + barW + padL, y0 + 30.0f * s), sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), g_sb.toastLabel);
         return;
     }
-
-    // ---- Player Foul Card (~560 x 112 px + 100 px portrait) ----
-    const float w = 560.0f * scale;
-    const float h = 112.0f * scale;
-    const float barW = 9.0f * scale;
-    const float portW = 100.0f * scale;
-    const float rad = 9.0f * scale;
-
-    const float slideOff = (w + margin + 8.0f * scale) * (1.0f - slide);
-    const float x1 = sw - margin + slideOff;
-    const float x0 = x1 - w;
-    const float y0 = margin;
-    const float y1 = y0 + h;
-
-    const ImU32 darkTeam = sb_detail::ScaleRgb(g_sb.toastTeamCol, 0.42f);
-    const ImU32 bgL = sb_detail::WithAlpha(darkTeam, 0.96f * alpha);
-    const ImU32 bgR = sb_detail::WithAlpha(IM_COL32(18, 22, 31, 246), alpha);
-    const ImU32 red = sb_detail::WithAlpha(IM_COL32(239, 68, 68, 255), alpha);
-    const ImU32 border = sb_detail::WithAlpha(IM_COL32(255, 255, 255, 38), alpha);
-
-    // Shadow
-    dl->AddRectFilled(ImVec2(x0, y0 + 5.0f * scale), ImVec2(x1, y1 + 5.0f * scale),
-                      sb_detail::WithAlpha(IM_COL32(0, 0, 0, 140), alpha), rad);
-
-    // Card background gradient clipped to rounded box
-    dl->PushClipRect(ImVec2(x0, y0), ImVec2(x1, y1), true);
-    dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, y1), bgL, bgR, bgR, bgL);
-    dl->PopClipRect();
-
-    // Red left accent bar
+    const float w = std::min(430.0f * s, sw * 0.36f), h = 152.0f * s, barW = 9.0f * s, rad = 10.0f * s;
+    const float x1 = sw - margin + (w + margin + 10.0f * s) * (1.0f - slide), x0 = x1 - w;
+    const float y0 = topY, y1 = y0 + h;
+    const ImU32 red = sb_detail::WithAlpha(IM_COL32(232, 42, 54, 255), alpha);
+    const ImU32 divCol = sb_detail::WithAlpha(IM_COL32(255, 255, 255, 42), alpha);
+    dl->AddRectFilled(ImVec2(x0, y0 + 5.0f * s), ImVec2(x1, y1 + 5.0f * s), sb_detail::WithAlpha(IM_COL32(0, 0, 0, 145), alpha), rad);
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), sb_detail::WithAlpha(IM_COL32(16, 19, 26, 246), alpha), rad);
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + barW, y1), red, rad, ImDrawFlags_RoundCornersLeft);
-
-    // Portrait slot
-    const ImVec2 p0(x0 + barW, y0);
-    const ImVec2 p1(x0 + barW + portW, y1);
-    sb_detail::DrawPortrait(dl, g_sb.toastPlayer, p0, p1, 0.0f,
-                            sb_detail::WithAlpha(IM_COL32(255, 255, 255, 36), alpha), false, alpha);
-    dl->AddLine(ImVec2(p1.x, y0), ImVec2(p1.x, y1),
-                sb_detail::WithAlpha(IM_COL32(255, 255, 255, 36), alpha), 1.0f);
-
-    // Hairline border
-    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), border, rad, 0, 1.0f);
-
-    // Body layout
-    const float bodyL = p1.x + 14.0f * scale;
-    const float bodyR = x1 - 14.0f * scale;
-    const float bodyW = bodyR - bodyL;
-
-    // Top row: foul label + badge
-    const float badgeFs = 19.0f * scale;
-    const char* badgeStr = g_sb.toastBadge[0] ? g_sb.toastBadge : "PF";
-    const ImVec2 bsz = wideFont->CalcTextSizeA(badgeFs, FLT_MAX, 0.0f, badgeStr);
-    const float bPadX = 11.0f * scale;
-    const float bH = 31.0f * scale;
-    const float bW = bsz.x + bPadX * 2.0f;
-    const float bX0 = bodyR - bW;
-    const float bY0 = y0 + 18.0f * scale;
-    dl->AddRectFilled(ImVec2(bX0, bY0), ImVec2(bodyR, bY0 + bH), red, 6.0f * scale);
-    sb_detail::DrawCenteredText(dl, wideFont, badgeFs, ImVec2(bX0 + bW * 0.5f, bY0 + bH * 0.5f),
-                                sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), badgeStr);
-
-    const float lblFs = sb_detail::FitFontSize(nameFont, 28.0f * scale, 18.0f * scale,
-                                               g_sb.toastLabel, bodyW - bW - 14.0f * scale);
-    const ImVec2 lsz = nameFont->CalcTextSizeA(lblFs, FLT_MAX, 0.0f, g_sb.toastLabel);
-    dl->AddText(nameFont, lblFs, ImVec2(bodyL, bY0 + (bH - lsz.y) * 0.5f),
-                sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), g_sb.toastLabel);
-
-    // Bottom row: #jersey LASTNAME + P<pf> | T<tf>
-    char cntBuf[28] = "";
-    if (g_sb.toastPF >= 0 && g_sb.toastTF >= 0)
-        std::snprintf(cntBuf, sizeof(cntBuf), "P%d | T%d", g_sb.toastPF, g_sb.toastTF);
-    else if (g_sb.toastPF >= 0)
-        std::snprintf(cntBuf, sizeof(cntBuf), "P%d", g_sb.toastPF);
-    else if (g_sb.toastTF >= 0)
-        std::snprintf(cntBuf, sizeof(cntBuf), "T%d", g_sb.toastTF);
-
-    float cW = 0.0f;
-    const float subY0 = y0 + 62.0f * scale;
-    const float cH = 31.0f * scale;
-    if (cntBuf[0]) {
-        const float cFs = 20.0f * scale;
-        const ImVec2 csz = condFont->CalcTextSizeA(cFs, FLT_MAX, 0.0f, cntBuf);
-        cW = csz.x + 20.0f * scale;
-        const float cX0 = bodyR - cW;
-        dl->AddRectFilled(ImVec2(cX0, subY0), ImVec2(bodyR, subY0 + cH),
-                          sb_detail::WithAlpha(IM_COL32(0, 0, 0, 120), alpha), 5.0f * scale);
-        dl->AddRect(ImVec2(cX0, subY0), ImVec2(bodyR, subY0 + cH),
-                    sb_detail::WithAlpha(IM_COL32(255, 255, 255, 36), alpha), 5.0f * scale, 0, 1.0f);
-        sb_detail::DrawCenteredText(dl, condFont, cFs, ImVec2(cX0 + cW * 0.5f, subY0 + cH * 0.5f),
-                                    sb_detail::WithAlpha(IM_COL32(253, 230, 138, 255), alpha), cntBuf);
-    }
-
-    char nameBuf[64] = "";
-    if (g_sb.toastPlayer.valid && g_sb.toastPlayer.lastName[0]) {
-        std::snprintf(nameBuf, sizeof(nameBuf), "#%d %s", g_sb.toastPlayer.jersey, g_sb.toastPlayer.lastName);
-    } else if (g_sb.toastPlayer.lastName[0]) {
-        std::snprintf(nameBuf, sizeof(nameBuf), "%s", g_sb.toastPlayer.lastName);
-    }
-    if (nameBuf[0]) {
-        const float maxNameW = bodyW - (cW > 0.0f ? (cW + 10.0f * scale) : 0.0f);
-        const float nFs = sb_detail::FitFontSize(condFont, 23.0f * scale, 16.0f * scale, nameBuf, maxNameW);
-        const ImVec2 nsz = condFont->CalcTextSizeA(nFs, FLT_MAX, 0.0f, nameBuf);
-        dl->AddText(condFont, nFs, ImVec2(bodyL, subY0 + (cH - nsz.y) * 0.5f),
-                    sb_detail::WithAlpha(IM_COL32(226, 232, 240, 255), alpha), nameBuf);
-    }
-
-    // Optional TEAM BONUS micro-tag right below the card
-    if (g_sb.toastInBonus) {
-        const char* bonusStr = "TEAM BONUS";
-        const float bpFs = 16.0f * scale;
-        const ImVec2 bpsz = wideFont->CalcTextSizeA(bpFs, FLT_MAX, 0.0f, bonusStr);
-        const float bpW = bpsz.x + 22.0f * scale;
-        const float bpH = 26.0f * scale;
-        const float bpY0 = y1 + 6.0f * scale;
-        dl->AddRectFilled(ImVec2(x1 - bpW, bpY0), ImVec2(x1, bpY0 + bpH),
-                          sb_detail::WithAlpha(IM_COL32(220, 38, 38, 255), alpha), 4.0f * scale);
-        sb_detail::DrawCenteredText(dl, wideFont, bpFs, ImVec2(x1 - bpW * 0.5f, bpY0 + bpH * 0.5f),
-                                    sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), bonusStr);
-    }
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), sb_detail::WithAlpha(IM_COL32(255, 255, 255, 58), alpha), rad, 0, 1.2f * s);
+    dl->AddText(nameFont, 21.0f * s, ImVec2(x0 + barW + 16.0f * s, y0 + 10.0f * s), red, g_sb.toastLabel);
+    dl->AddLine(ImVec2(x0 + barW + 14.0f * s, y0 + 38.0f * s), ImVec2(x1 - 14.0f * s, y0 + 38.0f * s), divCol, 1.0f);
+    const float pr = 29.0f * s, pcx = x0 + barW + 16.0f * s + pr, pcy = y0 + 74.0f * s;
+    sb_detail::DrawPortrait(dl, g_sb.toastPlayer, ImVec2(pcx - pr, pcy - pr), ImVec2(pcx + pr, pcy + pr), pr, sb_detail::WithAlpha(IM_COL32(255, 255, 255, 90), alpha), false, alpha);
+    const float tx = pcx + pr + 14.0f * s, maxTw = x1 - 14.0f * s - tx;
+    char pName[48];
+    if (g_sb.toastPlayer.firstName[0] && g_sb.toastPlayer.lastName[0]) std::snprintf(pName, sizeof(pName), "%c. %s", g_sb.toastPlayer.firstName[0], g_sb.toastPlayer.lastName);
+    else if (g_sb.toastPlayer.lastName[0]) std::snprintf(pName, sizeof(pName), "%s", g_sb.toastPlayer.lastName);
+    else std::snprintf(pName, sizeof(pName), "PLAYER");
+    dl->AddText(nameFont, sb_detail::FitFontSize(nameFont, 27.0f * s, 16.0f * s, pName, maxTw), ImVec2(tx, y0 + 47.0f * s), sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), pName);
+    char subLine[48];
+    if (g_sb.toastPlayer.jersey > 0) std::snprintf(subLine, sizeof(subLine), "#%d  %s", g_sb.toastPlayer.jersey, g_sb.toastPlayer.pos[0] ? g_sb.toastPlayer.pos : "");
+    else std::snprintf(subLine, sizeof(subLine), "%s", g_sb.toastPlayer.pos[0] ? g_sb.toastPlayer.pos : "FOUL");
+    dl->AddText(hudFont, 15.0f * s, ImVec2(tx, y0 + 78.0f * s), sb_detail::WithAlpha(IM_COL32(198, 208, 224, 255), alpha), subLine);
+    const float footY = y0 + 110.0f * s, midX = (x0 + barW + x1) * 0.5f;
+    dl->AddLine(ImVec2(x0 + barW + 14.0f * s, footY), ImVec2(x1 - 14.0f * s, footY), divCol, 1.0f);
+    dl->AddLine(ImVec2(midX, footY + 7.0f * s), ImVec2(midX, y1 - 8.0f * s), divCol, 1.0f);
+    char pfBuf[32], tfBuf[32];
+    if (g_sb.toastPF >= 0) std::snprintf(pfBuf, sizeof(pfBuf), "PERSONAL FOUL: %d", g_sb.toastPF); else std::snprintf(pfBuf, sizeof(pfBuf), "PERSONAL FOUL: -");
+    if (g_sb.toastTF >= 0) std::snprintf(tfBuf, sizeof(tfBuf), "TEAM FOUL: %d", g_sb.toastTF); else std::snprintf(tfBuf, sizeof(tfBuf), "TEAM FOUL: -");
+    const float halfW = (x1 - (x0 + barW)) * 0.5f - 10.0f * s;
+    const float pfFs = sb_detail::FitFontSize(condFont, 18.0f * s, 11.0f * s, pfBuf, halfW);
+    const float tfFs = sb_detail::FitFontSize(condFont, 18.0f * s, 11.0f * s, tfBuf, halfW);
+    const ImVec2 pfSz = condFont->CalcTextSizeA(pfFs, FLT_MAX, 0.0f, pfBuf), tfSz = condFont->CalcTextSizeA(tfFs, FLT_MAX, 0.0f, tfBuf);
+    const float fy = (footY + y1) * 0.5f;
+    dl->AddText(condFont, pfFs, ImVec2((x0 + barW + midX - pfSz.x) * 0.5f, fy - pfSz.y * 0.5f), sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), pfBuf);
+    dl->AddText(condFont, tfFs, ImVec2((midX + x1 - tfSz.x) * 0.5f, fy - tfSz.y * 0.5f), g_sb.toastInBonus ? sb_detail::WithAlpha(IM_COL32(245, 197, 24, 255), alpha) : sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), tfBuf);
 }
 
 inline void Scorebug_Draw() {
