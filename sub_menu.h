@@ -2,13 +2,15 @@
 // Compact 2K27 Quick-Sub Card (top-left SUBS pill during live gameplay)
 // Flat 2D ImGui matching approved mockup. Zero blur, zero FBOs.
 #include <algorithm>
+#include <cmath>
+#include <vector>
 #include <cstdio>
 #include <cstring>
 #include "imgui.h"
 #include "player_wipe.h"
 
 static constexpr int kSubMaxCourt = 5;
-static constexpr int kSubMaxBench = 10;
+// Bench is dynamically sized via std::vector (no player limit)
 
 struct SubPlayerRow {
     const void* pd = nullptr;
@@ -44,14 +46,14 @@ struct SubMenuState {
     int  benchCount = 0;
     bool canSubNow = false;
     SubPlayerRow court[kSubMaxCourt]{};
-    SubPlayerRow bench[kSubMaxBench]{};
+    std::vector<SubPlayerRow> bench;
     // Cached hit-boxes in screen pixels
     float pillX0 = 0, pillY0 = 0, pillX1 = 0, pillY1 = 0;
     float panX0  = 0, panY0  = 0, panX1  = 0, panY1  = 0;
     float closeX0 = 0, closeY0 = 0, closeX1 = 0, closeY1 = 0;
     float autoX0  = 0, autoY0  = 0, autoX1  = 0, autoY1  = 0;
     float cRowX0[kSubMaxCourt]{}, cRowY0[kSubMaxCourt]{}, cRowX1[kSubMaxCourt]{}, cRowY1[kSubMaxCourt]{};
-    float bRowX0[kSubMaxBench]{}, bRowY0[kSubMaxBench]{}, bRowX1[kSubMaxBench]{}, bRowY1[kSubMaxBench]{};
+    std::vector<float> bRowX0, bRowY0, bRowX1, bRowY1;
     float cfmX0 = 0, cfmY0 = 0, cfmX1 = 0, cfmY1 = 0;
     float clrX0 = 0, clrY0 = 0, clrX1 = 0, clrY1 = 0;
     double lastRefreshAt = 0.0;
@@ -125,7 +127,7 @@ inline bool SubMenu_HandleTouch(float x, float y, int action, const SubMenuCallb
                 return true;
             }
             if (submenu_detail::Hit(x, y, g_subMenu.cfmX0, g_subMenu.cfmY0, g_subMenu.cfmX1, g_subMenu.cfmY1)) {
-                if (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0 && cb.applySwap) {
+                if (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0 && g_subMenu.selIn < static_cast<int>(g_subMenu.bench.size()) && cb.applySwap) {
                     cb.applySwap(g_subMenu.teamIdx, g_subMenu.court[g_subMenu.selOut], g_subMenu.bench[g_subMenu.selIn], g_subMenu);
                     std::snprintf(g_subMenu.statusMsg, sizeof(g_subMenu.statusMsg),
                                   g_subMenu.canSubNow ? "SUB APPLIED" : "QUEUED FOR NEXT WHISTLE");
@@ -159,7 +161,7 @@ inline bool SubMenu_HandleTouch(float x, float y, int action, const SubMenuCallb
         g_subMenu.draggingBench = false;
         if (action == 3) return false;
         if (wasDrag && dragged < 28.0f && inBench) {
-            for (int i = 0; i < g_subMenu.benchCount; ++i) {
+            for (int i = 0; i < static_cast<int>(g_subMenu.bench.size()) && i < static_cast<int>(g_subMenu.bRowY0.size()); ++i) {
                 if (g_subMenu.bench[i].valid &&
                     g_subMenu.bRowY1[i] > g_subMenu.bRowY0[i] &&
                     submenu_detail::Hit(x, y, g_subMenu.bRowX0[i], g_subMenu.bRowY0[i], g_subMenu.bRowX1[i], g_subMenu.bRowY1[i])) {
@@ -314,7 +316,8 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     const float lx = x0 + pad, rx = lx + colW + gap;
     const float ly = y0 + 48.0f * s;
     dl->AddText(font, 12.5f * s, ImVec2(lx + 4.0f * s, ly), IM_COL32(180, 190, 206, 255), "ON COURT (5)");
-    dl->AddText(font, 12.5f * s, ImVec2(rx + 4.0f * s, ly), IM_COL32(180, 190, 206, 255), "BENCH");
+    char bHdr[24]; std::snprintf(bHdr, sizeof(bHdr), "BENCH (%d)", static_cast<int>(g_subMenu.bench.size()));
+    dl->AddText(font, 12.5f * s, ImVec2(rx + 4.0f * s, ly), IM_COL32(180, 190, 206, 255), bHdr);
 
     const float rowH = 44.0f * s, rowGap = 5.0f * s;
     float ry = ly + 18.0f * s;
@@ -333,8 +336,10 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     g_subMenu.benchClipX1 = rx + colW;
     g_subMenu.benchClipY1 = benchBot;
 
-    const float totalBenchH = (g_subMenu.benchCount > 0)
-        ? (g_subMenu.benchCount * rowH + (g_subMenu.benchCount - 1) * rowGap)
+    const int benchN = static_cast<int>(g_subMenu.bench.size());
+    g_subMenu.benchCount = benchN;
+    const float totalBenchH = (benchN > 0)
+        ? (benchN * rowH + (benchN - 1) * rowGap)
         : 0.0f;
     g_subMenu.benchMaxScroll = std::max(0.0f, totalBenchH - benchH);
     g_subMenu.benchScrollY   = std::clamp(g_subMenu.benchScrollY, 0.0f, g_subMenu.benchMaxScroll);
@@ -344,20 +349,24 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
 
     dl->PushClipRect(ImVec2(rx, benchTop), ImVec2(rx + colW, benchBot), true);
     ry = benchTop - g_subMenu.benchScrollY;
-    for (int i = 0; i < kSubMaxBench; ++i) {
-        if (i < g_subMenu.benchCount) {
-            g_subMenu.bRowX0[i] = rx;
-            g_subMenu.bRowY0[i] = std::max(ry, benchTop);
-            g_subMenu.bRowX1[i] = rx + bRowW;
-            g_subMenu.bRowY1[i] = std::min(ry + rowH, benchBot);
-            if (ry + rowH >= benchTop && ry <= benchBot) {
-                SubMenu_DrawRow(dl, font, bold, g_subMenu.bench[i], rx, ry, bRowW, rowH, s,
-                                g_subMenu.selIn == i, false, true);
-            }
-            ry += rowH + rowGap;
-        } else {
-            g_subMenu.bRowX0[i] = g_subMenu.bRowY0[i] = g_subMenu.bRowX1[i] = g_subMenu.bRowY1[i] = 0.0f;
+    const int bTotal = static_cast<int>(g_subMenu.bench.size());
+    g_subMenu.benchCount = bTotal;
+    if (static_cast<int>(g_subMenu.bRowX0.size()) != bTotal) {
+        g_subMenu.bRowX0.assign(bTotal, 0.0f);
+        g_subMenu.bRowY0.assign(bTotal, 0.0f);
+        g_subMenu.bRowX1.assign(bTotal, 0.0f);
+        g_subMenu.bRowY1.assign(bTotal, 0.0f);
+    }
+    for (int i = 0; i < bTotal; ++i) {
+        g_subMenu.bRowX0[i] = rx;
+        g_subMenu.bRowY0[i] = std::max(ry, benchTop);
+        g_subMenu.bRowX1[i] = rx + bRowW;
+        g_subMenu.bRowY1[i] = std::min(ry + rowH, benchBot);
+        if (ry + rowH >= benchTop && ry <= benchBot) {
+            SubMenu_DrawRow(dl, font, bold, g_subMenu.bench[i], rx, ry, bRowW, rowH, s,
+                            g_subMenu.selIn == i, false, true);
         }
+        ry += rowH + rowGap;
     }
     dl->PopClipRect();
 
@@ -377,7 +386,7 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     char status[64];
     if (now < g_subMenu.highlightUntil && g_subMenu.highlightName[0] && g_subMenu.selOut < 0 && g_subMenu.selIn < 0) {
         std::snprintf(status, sizeof(status), "LINEUP UPDATED • %s IN", g_subMenu.highlightName);
-    } else if (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0) {
+    } else if (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0 && g_subMenu.selIn < static_cast<int>(g_subMenu.bench.size())) {
         std::snprintf(status, sizeof(status), "#%d %s  ->  #%d %s",
                       g_subMenu.court[g_subMenu.selOut].jersey, g_subMenu.court[g_subMenu.selOut].lastName,
                       g_subMenu.bench[g_subMenu.selIn].jersey, g_subMenu.bench[g_subMenu.selIn].lastName);

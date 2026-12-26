@@ -295,10 +295,14 @@ static bool         g_sbPendingQtrBrk  = false;
 static int          g_sbPendingQtr     = 1;
 static int          g_sbPendingClock   = -1;
 static int          g_sbPendingShot    = -1;
-static bool         g_sbSubPending     = false;
-static bool         g_sbSubIsAway      = true;
-static SbPlayerSlot g_sbPendingSubIn   = {};
-static SbPlayerSlot g_sbPendingSubOut  = {};
+static std::atomic<bool> g_deadBallFlag{false};
+struct PendingSbSubEvt {
+    bool         isAway = true;
+    SbPlayerSlot inP    = {};
+    SbPlayerSlot outP   = {};
+};
+static PendingSbSubEvt g_sbSubQueue[4]  = {};
+static int             g_sbSubQueueCnt  = 0;
 static bool         g_sbPillPending    = false;
 static SbPillMode   g_sbPendingPillMode = SB_PILL_NONE;
 static char         g_sbPendingPillTxt[64] = "";
@@ -1153,6 +1157,32 @@ static void hooked_ShotClockReset(float sec) {
         pthread_mutex_unlock(&g_wipeMutex);
     }
 }
+static inline void PushPendingSbSub(bool isAway, const SbPlayerSlot& sOut, const SbPlayerSlot& sIn) {
+    pthread_mutex_lock(&g_wipeMutex);
+    if (g_sbSubQueueCnt < 4) {
+        g_sbSubQueue[g_sbSubQueueCnt++] = { isAway, sIn, sOut };
+    }
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+static inline bool ResolveIsAwayTeam(const void* aiTeam, const void* pIn, const void* pOut) {
+    const void* homeT = g_getHomeTeam ? g_getHomeTeam() : nullptr;
+    const void* awayT = g_getAwayTeam ? g_getAwayTeam() : nullptr;
+    if (aiTeam) {
+        if (homeT && aiTeam == homeT) return false;
+        if (awayT && aiTeam == awayT) return true;
+    }
+    const void* pTeam = FindTeamForPlayer(pIn ? pIn : pOut);
+    if (pTeam) {
+        if (homeT && pTeam == homeT) return false;
+        if (awayT && pTeam == awayT) return true;
+    }
+    if (pOut) {
+        const void* pTeam2 = FindTeamForPlayer(pOut);
+        if (homeT && pTeam2 == homeT) return false;
+        if (awayT && pTeam2 == awayT) return true;
+    }
+    return true;
+}
 static void hooked_PerformSubstitution(void* aiTeam, const void* p1, const void* p2) {
     if (g_origPerformSub) g_origPerformSub(aiTeam, p1, p2);
     if (!IsPlausiblePtr(p1) && !IsPlausiblePtr(p2)) return;
@@ -1160,20 +1190,11 @@ static void hooked_PerformSubstitution(void* aiTeam, const void* p1, const void*
     FillSbPlayerSlot(p1, sOut);
     FillSbPlayerSlot(p2, sIn);
     if (!sIn.valid && !sOut.valid) return;
-    bool isAway = true;
-    if (g_getHomeTeam && g_getTeamByIndex) {
-        const void* homeT = g_getHomeTeam();
-        const void* pTeam = FindTeamForPlayer(sIn.valid ? p2 : p1);
-        if (homeT && pTeam == homeT) isAway = false;
-    }
-    pthread_mutex_lock(&g_wipeMutex);
-    g_sbSubPending    = true;
-    g_sbSubIsAway     = isAway;
-    g_sbPendingSubOut = sOut;
-    g_sbPendingSubIn  = sIn;
-    pthread_mutex_unlock(&g_wipeMutex);
+    const bool isAway = ResolveIsAwayTeam(aiTeam, sIn.valid ? p2 : nullptr, sOut.valid ? p1 : nullptr);
+    PushPendingSbSub(isAway, sOut, sIn);
 }
 static void hooked_TimeoutCalled(void* aiTeam, int a, int b, int c, int d) {
+    g_deadBallFlag.store(true);
     if (g_origTimeoutCalled) g_origTimeoutCalled(aiTeam, a, b, c, d);
     QueueSbPill(SB_PILL_TIMEOUT, "TIMEOUT - FULL", 8.0);
 }
@@ -1187,34 +1208,42 @@ static void QueueSbViolToast(const char* callName, double dur);
 static void QueueSbFoulToast(const char* callName, const char* badge, void* foulerAiOrPd, double dur, void* altPtr = nullptr);
 
 static void hooked_ViolShotClock() {
+    g_deadBallFlag.store(true);
     if (g_origViolShotClock) g_origViolShotClock();
     QueueSbViolToast("SHOT CLOCK", 3.0);
 }
 static void hooked_ViolBackcourt() {
+    g_deadBallFlag.store(true);
     if (g_origViolBackcourt) g_origViolBackcourt();
     QueueSbViolToast("BACKCOURT", 3.0);
 }
 static void hooked_ViolThreeSec(void* p) {
+    g_deadBallFlag.store(true);
     if (g_origViolThreeSec) g_origViolThreeSec(p);
     QueueSbViolToast("3-SECOND", 3.0);
 }
 static void hooked_ViolFiveSec(void* p) {
+    g_deadBallFlag.store(true);
     if (g_origViolFiveSec) g_origViolFiveSec(p);
     QueueSbViolToast("5-SECOND", 3.0);
 }
 static void hooked_ViolEightSec() {
+    g_deadBallFlag.store(true);
     if (g_origViolEightSec) g_origViolEightSec();
     QueueSbViolToast("8-SECOND", 3.0);
 }
 static void hooked_ViolDefInKey(void* p) {
+    g_deadBallFlag.store(true);
     if (g_origViolDefInKey) g_origViolDefInKey(p);
     QueueSbViolToast("DEF 3 SECONDS", 3.0);
 }
 static void hooked_ViolCloselyGuarded(void* p) {
+    g_deadBallFlag.store(true);
     if (g_origViolCloselyG) g_origViolCloselyG(p);
     QueueSbViolToast("5-SECOND", 3.0);
 }
 static void hooked_Viol5sBackToBasket(void* p) {
+    g_deadBallFlag.store(true);
     if (g_origViol5sBack) g_origViol5sBack(p);
     QueueSbViolToast("5-SEC BACK", 3.0);
 }
@@ -1225,44 +1254,41 @@ static void hooked_HistSingleSub(const void* pOut, const void* pIn) {
     FillSbPlayerSlot(pOut, sOut);
     FillSbPlayerSlot(pIn, sIn);
     if (!sIn.valid && !sOut.valid) return;
-    bool isAway = true;
-    if (g_getHomeTeam && g_getTeamByIndex) {
-        const void* homeT = g_getHomeTeam();
-        const void* pTeam = FindTeamForPlayer(sIn.valid ? pIn : pOut);
-        if (homeT && pTeam == homeT) isAway = false;
-    }
-    pthread_mutex_lock(&g_wipeMutex);
-    g_sbSubPending    = true;
-    g_sbSubIsAway     = isAway;
-    g_sbPendingSubOut = sOut;
-    g_sbPendingSubIn  = sIn;
-    pthread_mutex_unlock(&g_wipeMutex);
+    const bool isAway = ResolveIsAwayTeam(nullptr, sIn.valid ? pIn : nullptr, sOut.valid ? pOut : nullptr);
+    PushPendingSbSub(isAway, sOut, sIn);
 }
 static void hooked_EvtGShotClock(void* t) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGShotClock) g_origEvtGShotClock(t);
     QueueSbViolToast("SHOT CLOCK", 3.0);
 }
 static void hooked_EvtGBackcourt() {
+    g_deadBallFlag.store(true);
     if (g_origEvtGBackcourt) g_origEvtGBackcourt();
     QueueSbViolToast("BACKCOURT", 3.0);
 }
 static void hooked_EvtGThreeSec(void* p) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGThreeSec) g_origEvtGThreeSec(p);
     QueueSbViolToast("3-SECOND", 3.0);
 }
 static void hooked_EvtGFiveSec(void* p) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGFiveSec) g_origEvtGFiveSec(p);
     QueueSbViolToast("5-SECOND", 3.0);
 }
 static void hooked_EvtGEightSec() {
+    g_deadBallFlag.store(true);
     if (g_origEvtGEightSec) g_origEvtGEightSec();
     QueueSbViolToast("8-SECOND", 3.0);
 }
 static void hooked_EvtGDefInKey(void* p) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGDefInKey) g_origEvtGDefInKey(p);
     QueueSbViolToast("DEF 3 SECONDS", 3.0);
 }
 static void hooked_EvtGTimeout(void* t) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGTimeout) g_origEvtGTimeout(t);
     QueueSbPill(SB_PILL_TIMEOUT, "TIMEOUT - FULL", 8.0);
 }
@@ -1273,6 +1299,7 @@ static void hooked_EvtGTimeoutEnd() {
     pthread_mutex_unlock(&g_wipeMutex);
 }
 static void hooked_RefTimeout(void* t, int type, int reason, bool b) {
+    g_deadBallFlag.store(true);
     if (g_origRefTimeout) g_origRefTimeout(t, type, reason, b);
     QueueSbPill(SB_PILL_TIMEOUT, type == 0 ? "TIMEOUT - 20 SEC" : "TIMEOUT - FULL", 8.0);
 }
@@ -1475,70 +1502,87 @@ static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur)
     QueueSbPill(mode, buf, dur);
 }
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
     QueueSbFoulToast("SHOOTING FOUL", "PF", b, 3.6, a);
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
     QueueSbFoulToast("BLOCKING FOUL", "PF", b, 3.6, a);
 }
 static void hooked_EvtGChargeFoul(void* a, void* b) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
     QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);
 }
 static void hooked_EvtGCharge(void* a, void* b) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGCharge) g_origEvtGCharge(a, b);
     QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);
 }
 static void hooked_EvtGReachFoul(void* a, void* b) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
     QueueSbFoulToast("REACHING FOUL", "PF", b, 3.4, a);
 }
 static void hooked_EvtGLooseFoul(void* a, void* b) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
     QueueSbFoulToast("LOOSE BALL FOUL", "PF", b, 3.4, a);
 }
 static void hooked_EvtGOverBack(void* a, void* b) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
     QueueSbFoulToast("OVER THE BACK", "PF", b, 3.6, a);
 }
 static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
     QueueSbFoulToast("INTENTIONAL FOUL", "TECH", b, 3.8, a);
 }
 static void hooked_EvtGTechFoul(void* a) {
+    g_deadBallFlag.store(true);
     if (g_origEvtGTechFoul) g_origEvtGTechFoul(a);
     QueueSbFoulToast("TECHNICAL FOUL", "TECH", a, 4.0);
 }
 static void hooked_EvtDefOffball(void* a, void* b) {
+    g_deadBallFlag.store(true);
     if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
     QueueSbFoulToast("OFF-BALL FOUL", "PF", b, 3.4, a);
 }
 static void hooked_EvtGTravel(void* p) {
+    g_deadBallFlag.store(true);
     QueueSbViolToast("TRAVELING", 2.8);
     if (g_origEvtGTravel) g_origEvtGTravel(p);
 }
 static void hooked_EvtDblDribble(void* p) {
+    g_deadBallFlag.store(true);
     QueueSbViolToast("DOUBLE DRIBBLE", 2.8);
     if (g_origEvtDblDribble) g_origEvtDblDribble(p);
 }
 static void hooked_EvtGGoaltend(void* p) {
+    g_deadBallFlag.store(true);
     QueueSbViolToast("GOALTENDING", 2.8);
     if (g_origEvtGGoaltend) g_origEvtGGoaltend(p);
 }
 static void hooked_EvtGKickBall(void* p) {
+    g_deadBallFlag.store(true);
     QueueSbViolToast("KICKED BALL", 2.5);
     if (g_origEvtGKickBall) g_origEvtGKickBall(p);
 }
 static void hooked_EvtGBallOob(bool a, int b) {
+    g_deadBallFlag.store(true);
     QueueSbViolToast("OUT OF BOUNDS", 3.0);
     if (g_origEvtGBallOob) g_origEvtGBallOob(a, b);
 }
 static void hooked_EvtBallOob(void* ball, bool a, int b) {
+    g_deadBallFlag.store(true);
     QueueSbViolToast("OUT OF BOUNDS", 3.0);
     if (g_origEvtBallOob) g_origEvtBallOob(ball, a, b);
 }
 static void hooked_EvtHandlerOob(void* player, uint32_t flags) {
+    g_deadBallFlag.store(true);
     QueueSbViolToast("OUT OF BOUNDS", 3.0);
     if (g_origEvtHandlerOob) g_origEvtHandlerOob(player, flags);
 }
@@ -1617,7 +1661,7 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
     st.canSubNow = g_subAreAllowed ? g_subAreAllowed() : false;
     if (g_subGetAuto) st.autoSubs = g_subGetAuto(st.teamIdx == 0 ? 1 : 0);
     for (int i = 0; i < kSubMaxCourt; ++i) st.court[i] = {};
-    for (int i = 0; i < kSubMaxBench; ++i) st.bench[i] = {};
+    st.bench.clear();
     st.benchCount = 0;
 
     // Primary: use verified team roster pointer (tb[0xe1] count, roster[0..count-1]) + g_getStarter for on-court 5
@@ -1634,7 +1678,6 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
         const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
         const int total = std::clamp(static_cast<int>(tb[0xe1]), 0, 20);
         const void* const* roster = reinterpret_cast<const void* const*>(tb);
-        int bIdx = 0;
         for (int i = 0; i < total; ++i) {
             const void* rp = roster[i];
             if (!IsPlausiblePtr(rp) || !IsMapped(rp, 0x194)) continue;
@@ -1644,81 +1687,129 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
             }
             if (onCourt) continue;
             if (cIdx < kSubMaxCourt) SubFillRow(st.court[cIdx++], rp);
-            else if (bIdx < kSubMaxBench) SubFillRow(st.bench[bIdx++], rp);
+            else {
+                SubPlayerRow br{};
+                SubFillRow(br, rp);
+                if (br.valid) st.bench.push_back(br);
+            }
         }
-        st.benchCount = bIdx;
+        st.benchCount = static_cast<int>(st.bench.size());
     }
     // Fallback: SubstituteMenu lineup getters if team pointer had no players
     if (!st.court[0].valid && g_subGetCount && g_subGetByIdx) {
-        const int n0 = std::clamp(g_subGetCount(st.teamIdx), 0, 15);
-        int cIdx = 0, bIdx = 0;
+        const int n0 = std::max(0, g_subGetCount(st.teamIdx));
+        int cIdx = 0;
         for (int i = 0; i < n0; ++i) {
             const void* pd = g_subGetByIdx(st.teamIdx, i);
             if (!IsPlausiblePtr(pd) || !IsMapped(pd, 0x194)) continue;
             if (cIdx < kSubMaxCourt) SubFillRow(st.court[cIdx++], pd);
-            else if (bIdx < kSubMaxBench) SubFillRow(st.bench[bIdx++], pd);
+            else {
+                SubPlayerRow br{};
+                SubFillRow(br, pd);
+                if (br.valid) st.bench.push_back(br);
+            }
         }
-        st.benchCount = bIdx;
+        st.benchCount = static_cast<int>(st.bench.size());
     }
 }
 
-struct PendingSubQueue {
-    bool        active  = false;
+struct PendingSubEntry {
     int         teamIdx = 0;
     int         apiTeam = 1;
-    const void* line5[5]{};
     const void* outPd   = nullptr;
     const void* inPd    = nullptr;
     char        inName[32]{};
 };
-static PendingSubQueue g_pendingSub = {};
+static std::vector<PendingSubEntry> g_pendingSubs;
 
 static void SubMenu_FlushPendingWhistleSub() {
-    if (!g_pendingSub.active || !g_subSetPending) return;
-    if (!g_subAreAllowed || !g_subAreAllowed()) return; // wait until whistle / dead ball
-    for (int i = 0; i < 5; ++i) {
-        if (!g_pendingSub.line5[i]) { g_pendingSub.active = false; return; }
+    if (g_pendingSubs.empty() || !g_subSetPending) return;
+    const bool deadBall = g_deadBallFlag.exchange(false);
+    const bool allowed  = g_subAreAllowed ? g_subAreAllowed() : false;
+    if (!deadBall && !allowed) return; // fire on next dead ball (OOB/foul/violation/timeout) OR whistle
+
+    for (int apiTeam = 0; apiTeam <= 1; ++apiTeam) {
+        const void* team = (apiTeam == 1) ? (g_getHomeTeam ? g_getHomeTeam() : nullptr)
+                                          : (g_getAwayTeam ? g_getAwayTeam() : nullptr);
+        if (!IsPlausiblePtr(team) || !g_getStarter) continue;
+        const void* line5[5]{};
+        bool ok5 = true;
+        for (int i = 0; i < 5; ++i) {
+            line5[i] = g_getStarter(team, i);
+            if (!IsPlausiblePtr(line5[i])) { ok5 = false; break; }
+        }
+        if (!ok5) continue;
+        bool anyChange = false;
+        const void* lastInPd = nullptr;
+        char lastInName[32]{};
+        for (const auto& q : g_pendingSubs) {
+            if (q.apiTeam != apiTeam) continue;
+            for (int i = 0; i < 5; ++i) {
+                if (line5[i] == q.outPd && q.inPd) {
+                    line5[i] = q.inPd;
+                    anyChange = true;
+                    lastInPd = q.inPd;
+                    std::snprintf(lastInName, sizeof(lastInName), "%s", q.inName);
+                    break;
+                }
+            }
+        }
+        if (anyChange) {
+            if (g_subSetAuto) g_subSetAuto(false, apiTeam);
+            g_subSetPending(apiTeam, line5);
+            if (g_subApplyPending) g_subApplyPending(apiTeam);
+            if (lastInPd) {
+                g_subMenu.highlightInPd = lastInPd;
+                std::snprintf(g_subMenu.highlightName, sizeof(g_subMenu.highlightName), "%s", lastInName);
+                g_subMenu.highlightUntil = ImGui::GetTime() + 6.0;
+            }
+            g_subMenu.lastRefreshAt = 0.0;
+            LOGI("dead-ball sub applied: %s IN (apiTeam=%d, deadBall=%d, allowed=%d)",
+                 lastInName, apiTeam, deadBall ? 1 : 0, allowed ? 1 : 0);
+        }
     }
-    if (g_subSetAuto) g_subSetAuto(false, g_pendingSub.apiTeam);
-    g_subSetPending(g_pendingSub.apiTeam, g_pendingSub.line5);
-    if (g_subApplyPending) g_subApplyPending(g_pendingSub.apiTeam);
-    // Flag newly checked-in player with red glow outline on SUBS card
-    g_subMenu.highlightInPd = g_pendingSub.inPd;
-    std::snprintf(g_subMenu.highlightName, sizeof(g_subMenu.highlightName), "%s", g_pendingSub.inName);
-    g_subMenu.highlightUntil = ImGui::GetTime() + 6.0;
-    g_subMenu.lastRefreshAt  = 0.0; // force immediate lineup refresh
-    g_pendingSub.active      = false;
-    LOGI("whistle sub applied: %s IN (apiTeam=%d)", g_pendingSub.inName, g_pendingSub.apiTeam);
+    g_pendingSubs.clear();
 }
 
 static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const SubPlayerRow& inP, SubMenuState& st) {
     if (!outP.valid || !inP.valid || !g_subSetPending) return;
-    const void* line5[5] = { nullptr, nullptr, nullptr, nullptr, nullptr };
-    bool replaced = false;
-    for (int i = 0; i < 5; ++i) {
-        if (!st.court[i].valid || !st.court[i].pd) return;
-        if (st.court[i].pd == outP.pd) { line5[i] = inP.pd; replaced = true; }
-        else                           { line5[i] = st.court[i].pd; }
-    }
-    if (!replaced) return;
     // In NBA 2K20 PLAYERDATA_TEAM: 0 = away, 1 = home. Our UI teamIdx 0 = home, 1 = away.
     const int apiTeam = (teamIdx == 0) ? 1 : 0;
     if (g_subSetAuto) g_subSetAuto(false, apiTeam); // keep CPU auto-sub from undoing user sub
-    g_pendingSub.active  = true;
-    g_pendingSub.teamIdx = teamIdx;
-    g_pendingSub.apiTeam = apiTeam;
-    for (int i = 0; i < 5; ++i) g_pendingSub.line5[i] = line5[i];
-    g_pendingSub.outPd   = outP.pd;
-    g_pendingSub.inPd    = inP.pd;
-    std::snprintf(g_pendingSub.inName, sizeof(g_pendingSub.inName), "%s", inP.lastName);
+
+    PendingSubEntry entry{};
+    entry.teamIdx = teamIdx;
+    entry.apiTeam = apiTeam;
+    entry.outPd   = outP.pd;
+    entry.inPd    = inP.pd;
+    std::snprintf(entry.inName, sizeof(entry.inName), "%s", inP.lastName);
+    g_pendingSubs.push_back(entry);
+
+    // Build preview 5-man lineup to register pending swap with the engine immediately
+    const void* line5[5]{};
+    bool ok5 = true;
+    for (int i = 0; i < 5; ++i) {
+        if (!st.court[i].valid || !st.court[i].pd) { ok5 = false; break; }
+        line5[i] = st.court[i].pd;
+    }
+    if (ok5) {
+        for (const auto& q : g_pendingSubs) {
+            if (q.apiTeam != apiTeam) continue;
+            for (int i = 0; i < 5; ++i) {
+                if (line5[i] == q.outPd && q.inPd) { line5[i] = q.inPd; break; }
+            }
+        }
+        g_subSetPending(apiTeam, line5);
+    }
+
     st.canSubNow = g_subAreAllowed ? g_subAreAllowed() : false;
-    // Register pending players immediately; if dead ball now, apply immediately, else flush at whistle
-    g_subSetPending(apiTeam, line5);
     if (st.canSubNow) {
         SubMenu_FlushPendingWhistleSub();
+    } else {
+        LOGI("dead-ball sub queued (%zu pending): %s -> %s (apiTeam=%d)",
+             g_pendingSubs.size(), outP.lastName, inP.lastName, apiTeam);
     }
 }
-
 
 static void SubMenu_SetAutoSubsCb(int teamIdx, bool on) {
     if (g_subSetAuto) g_subSetAuto(on, teamIdx == 0 ? 1 : 0);
@@ -2207,11 +2298,10 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     if (g_sbPendingQtr > 0) g_sb.quarter = g_sbPendingQtr;
     if (g_sbPendingClock >= 0) { g_sb.clockSec = g_sbPendingClock; g_sb.hasClock = true; g_sbPendingClock = -1; }
     if (g_sbPendingShot >= 0)  { g_sb.shotClock = g_sbPendingShot; g_sb.hasShotClock = true; g_sbPendingShot = -1; }
-    const bool doSbSub       = g_sbSubPending;
-    const bool sbSubAway     = g_sbSubIsAway;
-    const SbPlayerSlot sbSubIn  = g_sbPendingSubIn;
-    const SbPlayerSlot sbSubOut = g_sbPendingSubOut;
-    g_sbSubPending = false;
+    PendingSbSubEvt localSubs[4];
+    int localSubCnt = 0;
+    for (int qi = 0; qi < g_sbSubQueueCnt && qi < 4; ++qi) localSubs[localSubCnt++] = g_sbSubQueue[qi];
+    g_sbSubQueueCnt = 0;
     const bool doSbPill      = g_sbPillPending;
     const SbPillMode sbPMode = g_sbPendingPillMode;
     char sbPTxt[64];
@@ -2291,7 +2381,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         // Update & draw Prime-style Scorebug underneath fullscreen wipes/reports
         g_sb.suppressHud = g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_wipe.active;
         if (g_sb.inGame) {
-            if (doSbSub) Scorebug_TriggerSub(sbSubAway, sbSubIn, sbSubOut);
+            for (int qi = 0; qi < localSubCnt; ++qi) Scorebug_TriggerSub(localSubs[qi].isAway, localSubs[qi].inP, localSubs[qi].outP);
             if (doSbToDismiss) Scorebug_DismissTimeoutPill();
     if (doSbToastDismiss) Scorebug_DismissToast();
     if (g_sbResetScores) {
