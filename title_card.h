@@ -3,7 +3,7 @@
 // Flow: Titlecard (2.2s) -> Starting Five (2.6s away / 2.6s home) -> Pregame ritual -> Tip-off / Game
 #include "halftime_report.h"
 
-static constexpr double kTitleCardSec = 2.4;
+static constexpr double kTitleCardSec = 2.9;
 
 struct TitleCardState {
     bool       active = false;
@@ -172,13 +172,13 @@ inline void TitleCard_Draw() {
     const float fullB = (sz.y - c.oy) / c.s;
 
     // Parallel '/' slant matching the approved Title Card animation mockup:
-    // 1) Left & right slanted wings + logos slide in (0.00-0.55s)
-    // 2) Pleated monogram curtain reveals between wings (0.45-0.85s)
-    // 3) Containerless blended text slams in (0.85-1.20s)
+    // 1) Left & right slanted wings + logos slide in (0.00-0.55s) and hold
+    // 2) Delayed pleated monogram curtain reveals between wings (0.90-1.35s)
+    // 3) Containerless blended text slams in (1.32-1.67s)
     const float kSlope = -235.0f / 756.0f;
     const float pWing  = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>(elapsed / 0.55), 0.0f, 1.0f));
-    const float pCurt  = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.45) / 0.40), 0.0f, 1.0f));
-    const float pTextR = std::clamp(static_cast<float>((elapsed - 0.85) / 0.35), 0.0f, 1.0f);
+    const float pCurt  = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.90) / 0.45), 0.0f, 1.0f));
+    const float pTextR = std::clamp(static_cast<float>((elapsed - 1.32) / 0.35), 0.0f, 1.0f);
     const float pText  = wipe_detail::EaseOutCubic(pTextR);
 
     const float slideW = (1.0f - pWing) * 520.0f;
@@ -236,8 +236,8 @@ inline void TitleCard_Draw() {
                                pTL, pTR, pBR, pBL,
                                uvTL, uvTR, uvBR, uvBL,
                                wipe_detail::WithAlpha(IM_COL32(185, 190, 198, 255), alpha));
-            // Extra subtle dark scrim so containerless text pops cleanly
-            c.dl->AddConvexPolyFilled(centerPoly, 4, c.C(IM_COL32(6, 7, 10, 52)));
+            // Stronger dark scrim so containerless headline & subtitle read sharply
+            c.dl->AddConvexPolyFilled(centerPoly, 4, c.C(IM_COL32(6, 7, 10, 118)));
         }
     }
 
@@ -273,8 +273,8 @@ inline void TitleCard_Draw() {
         report_detail::MakeMascot(home.teamName, home.logoKey, homeMascot, sizeof(homeMascot));
         std::snprintf(matchup, sizeof(matchup), "%s @ %s", awayMascot, homeMascot);
         lineup_detail::Canvas shBig = tBig;
-        shBig.alpha = textA * 0.72f;
-        shBig.Text(matchup, 675.0f, 326.0f - yOff, 114.0f * scalePop, 0.6f, IM_COL32(0, 0, 0, 255), 0.5f, 700.0f, true);
+        shBig.alpha = textA * 0.90f;
+        shBig.Text(matchup, 674.0f, 325.0f - yOff, 114.0f * scalePop, 0.6f, IM_COL32(0, 0, 0, 255), 0.5f, 700.0f, true);
         tBig.Text(matchup, 672.0f, 322.0f - yOff, 114.0f * scalePop, 0.6f, kWhite, 0.5f, 700.0f, true);
 
         // Thin split dual-tone team divider bar

@@ -88,16 +88,20 @@ struct Canvas {
         if (maxW > 0.0f && w > maxW) { const float k = maxW / w; size *= k; space *= k; w = maxW; }
         float cx = x - w * align;
         const ImU32 cc = C(col);
+        auto snap = [](ImVec2 v) { return ImVec2(std::floor(v.x + 0.5f), std::floor(v.y + 0.5f)); };
+        const float boldOff = (size >= 24.0f) ? (size * 0.020f) : 0.0f;
         if (space == 0.0f) {
-            dl->AddText(font, size * s, P(cx, y), cc, text);
-            if (bold) dl->AddText(font, size * s, P(cx + size * 0.032f, y), cc, text);
+            const ImVec2 pt = snap(P(cx, y));
+            dl->AddText(font, size * s, pt, cc, text);
+            if (bold && boldOff > 0.0f) dl->AddText(font, size * s, snap(P(cx + boldOff, y)), cc, text);
             return;
         }
         for (const char* p = text; *p;) {
             const char* e = p + 1;
             while ((*e & 0xC0) == 0x80) ++e;
-            dl->AddText(font, size * s, P(cx, y), cc, p, e);
-            if (bold) dl->AddText(font, size * s, P(cx + size * 0.032f, y), cc, p, e);
+            const ImVec2 pt = snap(P(cx, y));
+            dl->AddText(font, size * s, pt, cc, p, e);
+            if (bold && boldOff > 0.0f) dl->AddText(font, size * s, snap(P(cx + boldOff, y)), cc, p, e);
             cx += font->CalcTextSizeA(size, FLT_MAX, 0.0f, p, e).x + space;
             p = e;
         }

@@ -221,9 +221,9 @@ inline void Halftime_Draw() {
                                uvTL, uvTR, uvBR, uvBL,
                                IM_COL32(255, 255, 255, 255));
         }
-        // Subtle dark readability band behind center lockup only (keeps curtain & bottom mesh super clear)
+        // Darker readability band behind center lockup so text stays sharp over curtain folds
         c.dl->AddRectFilled(c.P(340.0f, 224.0f), c.P(1004.0f, 526.0f),
-                            IM_COL32(8, 10, 14, 130), 16.0f * c.s);
+                            IM_COL32(8, 10, 14, 172), 16.0f * c.s);
 
         // Clean parallel inner seam slashes + stepped notches
         halftime_detail::SlantQuad(c, lSeam - 16.0f, lSeam + 10.0f, fullT, fullB, kSlope, awayCol);
@@ -252,7 +252,8 @@ inline void Halftime_Draw() {
                       wipe_detail::WithAlpha(kWhite, 0.32f), 1.5f * c.s);
         hud.Text("HALFTIME REPORT", pL + 245.0f, pY + 12.0f, 17.0f, 1.1f, kWhite, 0.5f, 178.0f, false);
 
-        // Massive clean HALFTIME headline (zero slash cutting over text!)
+        // Massive clean HALFTIME headline with crisp drop shadow
+        big.Text("HALFTIME", 675.0f, 297.0f + rise, 134.0f, 1.5f, IM_COL32(0, 0, 0, 220), 0.5f, 640.0f, true);
         big.Text("HALFTIME", 672.0f, 294.0f + rise, 134.0f, 1.5f, kWhite, 0.5f, 640.0f, true);
 
         // Dual-tone team divider bar

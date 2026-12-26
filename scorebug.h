@@ -434,7 +434,7 @@ inline void DrawScoreSweep(ImDrawList* dl, float cx0, float cx1, float y0, float
 inline void DrawTeamLogo(ImDrawList* dl, const CachedTexture& tex, ImVec2 p0, ImVec2 p1,
                          float outerX, float halfW, bool mirror, ImU32 top, float frame, float end) {
     if (frame < 0.0f) {
-        DrawZoomedLogo(dl, tex, p0, p1, 1.36f, 0.46f, 1.0f);
+        DrawZoomedLogo(dl, tex, p0, p1, 1.12f, 0.50f, 1.0f);
         return;
     }
     const float h     = p1.y - p0.y;
@@ -451,7 +451,7 @@ inline void DrawTeamLogo(ImDrawList* dl, const CachedTexture& tex, ImVec2 p0, Im
     const float big   = (0.96f + (0.59f - 0.96f) * pale) * rise;
     dl->PushClipRect(ImVec2(mirror ? outerX - halfW : outerX, p0.y),
                      ImVec2(mirror ? outerX : outerX + halfW, p1.y), true);
-    DrawZoomedLogo(dl, tex, q0, q1, mix(1.0f, 1.36f), mix(0.50f, 0.46f), mix(big, 1.0f));
+    DrawZoomedLogo(dl, tex, q0, q1, mix(1.0f, 1.12f), mix(0.50f, 0.50f), mix(big, 1.0f));
     dl->PopClipRect();
 }
 
@@ -462,7 +462,7 @@ inline void DrawScoreTransition(ImDrawList* dl, ImFont* wideFont,
                                 float scale) {
     char sBuf[16];
     std::snprintf(sBuf, sizeof(sBuf), "%d", std::max(0, score));
-    const float fs = FitFontSize(wideFont, 54.0f * scale, 28.0f * scale, sBuf, w - 10.0f * scale);
+    const float fs = FitFontSize(wideFont, 60.0f * scale, 30.0f * scale, sBuf, w - 10.0f * scale);
     const ImVec2 center(x0 + w * 0.5f, y0 + h * 0.50f);
     const float step = h * (34.0f / 120.0f);
 
@@ -670,18 +670,18 @@ inline void Scorebug_DrawToast(ImDrawList* dl, float sw, float sh, double now) {
     ImFont* nameFont = g_wipeNameFont ? g_wipeNameFont : condFont;
 
     if (!g_sb.toastIsFoul) {
-        // ---- Violation Pill (~310 x 50 px) ----
-        const float h = 50.0f * scale;
-        const float tagFs = 14.0f * scale;
-        const float valFs = 21.0f * scale;
+        // ---- Violation Pill (~430 x 68 px, scaled up to match scorebug weight) ----
+        const float h = 68.0f * scale;
+        const float tagFs = 18.0f * scale;
+        const float valFs = 28.0f * scale;
         const char* tagStr = "VIOLATION";
         const float tagW = condFont->CalcTextSizeA(tagFs, FLT_MAX, 0.0f, tagStr).x;
         const float valW = nameFont->CalcTextSizeA(valFs, FLT_MAX, 0.0f, g_sb.toastLabel).x;
-        const float barW = 6.0f * scale;
-        const float padL = 14.0f * scale;
-        const float padR = 16.0f * scale;
-        const float gap  = 14.0f * scale;
-        const float w = std::max(310.0f * scale, barW + padL + tagW + gap + valW + padR);
+        const float barW = 8.0f * scale;
+        const float padL = 18.0f * scale;
+        const float padR = 20.0f * scale;
+        const float gap  = 18.0f * scale;
+        const float w = std::max(430.0f * scale, barW + padL + tagW + gap + valW + padR);
 
         const float x1Base = sw - margin;
         const float slideOff = (w + margin + 8.0f * scale) * (1.0f - slide);
@@ -851,13 +851,13 @@ inline void Scorebug_Draw() {
     // Scale relative to 1920x1080 reference (exact 1:1 540x78 proportions)
     const float scale = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
 
-    const float logoW   = 92.0f * scale;
-    const float scoreW  = 156.0f * scale;
-    const float clockW  = 124.0f * scale;
-    const float topH    = 62.0f * scale;
-    const float subH    = 26.0f * scale;
-    const float coreW   = logoW + scoreW + clockW + scoreW + logoW; // 620
-    const float coreH   = topH + subH;                              // 88
+    const float logoW   = 112.0f * scale;
+    const float scoreW  = 166.0f * scale;
+    const float clockW  = 134.0f * scale;
+    const float topH    = 74.0f * scale;
+    const float subH    = 30.0f * scale;
+    const float coreW   = logoW + scoreW + clockW + scoreW + logoW; // 690
+    const float coreH   = topH + subH;                              // 104
     const float rad     = 4.5f * scale;
     const float botMarg = 28.0f * scale;
 
@@ -1197,7 +1197,7 @@ inline void Scorebug_Draw() {
     char clkBuf[16];
     if (g_sb.hasClock) sb_detail::FormatClock(g_sb.clockSec, clkBuf, sizeof(clkBuf));
     else std::snprintf(clkBuf, sizeof(clkBuf), "0:00");
-    const float clkFs = sb_detail::FitFontSize(wideFont, 30.0f * scale, 20.0f * scale, clkBuf, clockW - 12.0f * scale);
+    const float clkFs = sb_detail::FitFontSize(wideFont, 34.0f * scale, 22.0f * scale, clkBuf, clockW - 12.0f * scale);
     sb_detail::DrawCenteredText(dl, wideFont, clkFs,
                                 ImVec2(xClock + clockW * 0.5f, coreY + topH * 0.34f),
                                 IM_COL32(13, 17, 23, 255), clkBuf);
@@ -1208,10 +1208,10 @@ inline void Scorebug_Draw() {
     if (g_sb.hasShotClock) std::snprintf(scBuf, sizeof(scBuf), "%d", std::clamp(g_sb.shotClock, 0, 24));
     else std::snprintf(scBuf, sizeof(scBuf), "24");
 
-    const float qFs    = 22.0f * scale;
+    const float qFs    = 24.0f * scale;
     const float qTextW = condFont->CalcTextSizeA(qFs, FLT_MAX, 0.0f, qBuf).x;
-    const float scBoxW = 38.0f * scale;
-    const float scBoxH = 21.0f * scale;
+    const float scBoxW = 42.0f * scale;
+    const float scBoxH = 24.0f * scale;
     const float qGap   = 6.0f * scale;
     const float qRowW  = qTextW + qGap + scBoxW;
     const float qStart = xClock + (clockW - qRowW) * 0.5f;
@@ -1226,7 +1226,7 @@ inline void Scorebug_Draw() {
                       scLow ? IM_COL32(220, 38, 38, 255) : IM_COL32(28, 34, 43, 255), 2.0f * scale);
     dl->AddRect(ImVec2(scX0, scY0), ImVec2(scX0 + scBoxW, scY0 + scBoxH),
                 scLow ? IM_COL32(252, 165, 165, 255) : IM_COL32(13, 17, 23, 255), 2.0f * scale, 0, 1.2f);
-    const float scFs = sb_detail::FitFontSize(wideFont, 14.5f * scale, 10.0f * scale, scBuf, scBoxW - 6.0f * scale);
+    const float scFs = sb_detail::FitFontSize(wideFont, 16.0f * scale, 11.0f * scale, scBuf, scBoxW - 6.0f * scale);
     sb_detail::DrawCenteredText(dl, wideFont, scFs, ImVec2(scX0 + scBoxW * 0.5f, qRowY),
                                 IM_COL32(255, 255, 255, 255), scBuf);
 
@@ -1278,7 +1278,7 @@ inline void Scorebug_Draw() {
     ImFont* abbrFont = g_wipeNameFont ? g_wipeNameFont : condFont;
     auto drawThickAbbrev = [&](float cx, float cy, const char* txt) {
         const float maxW = logoW - 4.0f * scale;
-        const float fs = sb_detail::FitFontSize(abbrFont, 31.0f * scale, 22.0f * scale, txt, maxW);
+        const float fs = sb_detail::FitFontSize(abbrFont, 34.0f * scale, 24.0f * scale, txt, maxW);
         const ImVec2 sz = abbrFont->CalcTextSizeA(fs, FLT_MAX, 0.0f, txt);
         const float tx = cx - sz.x * 0.5f;
         const float ty = cy - sz.y * 0.52f;

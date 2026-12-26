@@ -294,6 +294,12 @@ static SbPlayerSlot g_sbToastPlayer     = {};
 static bool         g_sbTimeoutDismiss = false;
 static int          g_sbPrevAwayScore  = -1;
 static int          g_sbPrevHomeScore  = -1;
+static int          g_sbPendAwayScore  = -1;
+static double       g_sbPendAwayAt     = 0.0;
+static int          g_sbPendHomeScore  = -1;
+static double       g_sbPendHomeAt     = 0.0;
+static double       g_sbLastScoreAt    = -100.0;
+static double       g_sbLastShotClkAt  = -100.0;
 static double       g_sbLastRefreshAt  = -100.0;
 static double         g_lastWipeCallSec   = -100.0;
 static double         g_lastIntroStartSec = -100.0;
@@ -1559,6 +1565,10 @@ static uintptr_t hooked_QuarterStart(int quarter) {
     if (quarter == 1) {
         g_sbPrevAwayScore = 0;
         g_sbPrevHomeScore = 0;
+        g_sbPendAwayScore = -1;
+        g_sbPendHomeScore = -1;
+        g_sbPendAwayAt    = 0.0;
+        g_sbPendHomeAt    = 0.0;
         for (int i = 0; i < 4; ++i) { g_qAway[i] = 0; g_qHome[i] = 0; g_qFilled[i] = false; }
         g_prevAwayScore = 0;
         g_prevHomeScore = 0;
@@ -1606,8 +1616,13 @@ static void InitImGui(int width, int height) {
 
     ImFontConfig fontCfg;
     fontCfg.FontDataOwnedByAtlas = false;
-    fontCfg.OversampleH = 1;
-    fontCfg.OversampleV = 1;
+    fontCfg.OversampleH = 2;
+    fontCfg.OversampleV = 2;
+    fontCfg.PixelSnapH  = true;
+
+    ImFontConfig displayCfg = fontCfg;
+    displayCfg.OversampleH = 2;
+    displayCfg.OversampleV = 1;
 
     ImFont* hudFont = io.Fonts->AddFontFromMemoryTTF(
         const_cast<unsigned char*>(g_hudFontData),
@@ -1627,14 +1642,14 @@ static void InitImGui(int width, int height) {
     g_wipeNarrowFont = narrowFont ? narrowFont : hudFont;
 
     g_wipeNameFont = io.Fonts->AddFontFromMemoryTTF(
-        const_cast<unsigned char*>(g_nameFontData), static_cast<int>(g_nameFontDataSize), 128.0f, &fontCfg);
+        const_cast<unsigned char*>(g_nameFontData), static_cast<int>(g_nameFontDataSize), 128.0f, &displayCfg);
 
     static const ImWchar kDigitRanges[] = { '0', '9', 0 }; // must outlive the atlas build
     g_wipeDigitFont = io.Fonts->AddFontFromMemoryTTF(
-        const_cast<unsigned char*>(g_digitFontData), static_cast<int>(g_digitFontDataSize), 192.0f, &fontCfg, kDigitRanges);
+        const_cast<unsigned char*>(g_digitFontData), static_cast<int>(g_digitFontDataSize), 192.0f, &displayCfg, kDigitRanges);
 
     g_sbWideFont = io.Fonts->AddFontFromMemoryTTF(
-        const_cast<unsigned char*>(g_eurostileFontData), static_cast<int>(g_eurostileFontDataSize), 96.0f, &fontCfg);
+        const_cast<unsigned char*>(g_eurostileFontData), static_cast<int>(g_eurostileFontDataSize), 96.0f, &displayCfg);
     g_sbCondFont = io.Fonts->AddFontFromMemoryTTF(
         const_cast<unsigned char*>(g_barlowCondFontData), static_cast<int>(g_barlowCondFontDataSize), 64.0f, &fontCfg);
 
@@ -1823,14 +1838,16 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 if (sbTIsFoul) Scorebug_TriggerFoulToast(sbTLabel, sbTBadge, sbTPlayer, sbTPF, sbTTF, sbTInBonus, sbTCol, sbTDur);
                 else           Scorebug_TriggerViolToast(sbTLabel, sbTDur);
             }
-            if (g_getShotClock) {
+            if (g_getShotClock && monoNow - g_sbLastShotClkAt >= 0.10) {
+                g_sbLastShotClkAt = monoNow;
                 const float scf = g_getShotClock();
                 if (scf >= 0.0f && scf <= 35.0f) {
                     g_sb.shotClock = static_cast<int>(scf + 0.5f);
                     g_sb.hasShotClock = true;
                 }
             }
-            if (g_getAwayScore && g_getHomeScore) {
+            if (g_getAwayScore && g_getHomeScore && monoNow - g_sbLastScoreAt >= 0.08) {
+                g_sbLastScoreAt = monoNow;
                 const int aNow = g_getAwayScore();
                 const int hNow = g_getHomeScore();
                 auto maybeShowScorerBio = [&](bool isAway, int ptsAdded) {
@@ -1843,26 +1860,42 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         }
                     }
                 };
-                if (aNow >= 0 && aNow < 300) {
-                    if (g_sbPrevAwayScore >= 0 && aNow > g_sbPrevAwayScore && aNow - g_sbPrevAwayScore <= 4) {
-                        const int delta = aNow - g_sbPrevAwayScore;
-                        Scorebug_TriggerBurst(1, delta, g_sbPrevAwayScore);
-                        maybeShowScorerBio(true, delta);
+                auto applyScoreDebounced = [&](int rawVal, int& prevVal, int& dstScore,
+                                               int& pendVal, double& pendAt, int side, bool isAway) {
+                    if (rawVal < 0 || rawVal >= 300) return;
+                    if (prevVal < 0) {
+                        dstScore = rawVal;
+                        prevVal  = rawVal;
+                        pendVal  = -1;
+                        return;
                     }
-                    g_sb.away.score   = aNow;
-                    g_sbPrevAwayScore = aNow;
-                }
-                if (hNow >= 0 && hNow < 300) {
-                    if (g_sbPrevHomeScore >= 0 && hNow > g_sbPrevHomeScore && hNow - g_sbPrevHomeScore <= 4) {
-                        const int delta = hNow - g_sbPrevHomeScore;
-                        Scorebug_TriggerBurst(2, delta, g_sbPrevHomeScore);
-                        maybeShowScorerBio(false, delta);
+                    if (rawVal == prevVal) {
+                        pendVal = -1;
+                        return;
                     }
-                    g_sb.home.score   = hNow;
-                    g_sbPrevHomeScore = hNow;
-                }
+                    if (rawVal != pendVal) {
+                        pendVal = rawVal;
+                        pendAt  = monoNow;
+                        return;
+                    }
+                    // Reject transient spikes to 0 when game is already scored, and confirm changes
+                    const double holdNeed = (rawVal == 0 && prevVal > 0) ? 0.65 : 0.24;
+                    if ((monoNow - pendAt) < holdNeed) return;
+                    if (rawVal > prevVal && rawVal - prevVal <= 4) {
+                        const int delta = rawVal - prevVal;
+                        Scorebug_TriggerBurst(side, delta, prevVal);
+                        maybeShowScorerBio(isAway, delta);
+                    }
+                    dstScore = rawVal;
+                    prevVal  = rawVal;
+                    pendVal  = -1;
+                };
+                applyScoreDebounced(aNow, g_sbPrevAwayScore, g_sb.away.score,
+                                    g_sbPendAwayScore, g_sbPendAwayAt, 1, true);
+                applyScoreDebounced(hNow, g_sbPrevHomeScore, g_sb.home.score,
+                                    g_sbPendHomeScore, g_sbPendHomeAt, 2, false);
             }
-            if (monoNow - g_sbLastRefreshAt >= 0.25) {
+            if (monoNow - g_sbLastRefreshAt >= 0.50) {
                 g_sbLastRefreshAt = monoNow;
                 if (g_getPeriodAndTime) {
                     int liveQ = 0;
@@ -1898,12 +1931,23 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (kDebugMode) DrawDebugBar();
 
         ImGui::Render();
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        ImDrawData* drawData = ImGui::GetDrawData();
+        if (drawData && drawData->CmdListsCount > 0) {
+            GLint prevFbo = 0;
+            GLboolean prevColorMask[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+            glGetBooleanv(GL_COLOR_WRITEMASK, prevColorMask);
+            if (prevFbo != 0) glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            ImGui_ImplOpenGL3_RenderDrawData(drawData);
+            glColorMask(prevColorMask[0], prevColorMask[1], prevColorMask[2], prevColorMask[3]);
+            if (prevFbo != 0) glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
+        }
     }
 
-    // the controller draws after us, on top of our screens: skip it while one is up
+    // Skip controller overlay only during full-screen static cards, never during short wipes/outros
     const auto below = g_below_ctrl.load(std::memory_order_acquire);
-    const bool overlayUp = g_wipe.active || g_title.active || g_lineup.active || g_eq.active || g_ht.active;
+    const bool overlayUp = g_title.active || g_lineup.active || g_eq.active || g_ht.active;
     EGLBoolean ok = (overlayUp && below) ? below(dpy, surface) : CallNextSwap(dpy, surface);
     t_inSwap = false;
     return ok;
