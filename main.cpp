@@ -1690,15 +1690,40 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
     if (g_fnInputGetType(ev) != AINPUT_EVENT_TYPE_MOTION) return rc;
     if (!g_modMenu.gearShown && !g_modMenu.open && !g_subMenu.pillShown && !g_subMenu.open) return rc;
 
-    const int32_t actionMasked = g_fnMotionGetAction(ev) & AMOTION_EVENT_ACTION_MASK;
+    const int32_t rawAction    = g_fnMotionGetAction(ev);
+    const int32_t actionMasked = rawAction & AMOTION_EVENT_ACTION_MASK;
+    const size_t  pIdx         = static_cast<size_t>((rawAction & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
     int a = -1;
     if (actionMasked == AMOTION_EVENT_ACTION_DOWN || actionMasked == AMOTION_EVENT_ACTION_POINTER_DOWN) a = 0;
     else if (actionMasked == AMOTION_EVENT_ACTION_UP || actionMasked == AMOTION_EVENT_ACTION_POINTER_UP || actionMasked == AMOTION_EVENT_ACTION_CANCEL) a = 1;
     else if (actionMasked == AMOTION_EVENT_ACTION_MOVE) a = 2;
     if (a < 0) return rc;
 
-    const float x = g_fnMotionGetX(ev, 0);
-    const float y = g_fnMotionGetY ? g_fnMotionGetY(ev, 0) : (g_fnMotionGetRawY ? g_fnMotionGetRawY(ev, 0) : 0.0f);
+    const size_t useIdx = (a == 2) ? 0 : pIdx;
+    float x = g_fnMotionGetX(ev, useIdx);
+    float y = g_fnMotionGetY ? g_fnMotionGetY(ev, useIdx) : (g_fnMotionGetRawY ? g_fnMotionGetRawY(ev, useIdx) : 0.0f);
+
+    // Auto-scale touch coords when physical screen > EGL render buffer (e.g. 1080p screen, 720p game render)
+    static bool  s_physChecked = false;
+    static float s_physW = 0.0f, s_physH = 0.0f;
+    if (!s_physChecked) {
+        s_physChecked = true;
+        FILE* fp = std::fopen("/sys/class/graphics/fb0/virtual_size", "r");
+        if (fp) {
+            int fw = 0, fh = 0;
+            if (std::fscanf(fp, "%d,%d", &fw, &fh) == 2 && fw > 0 && fh > 0) {
+                s_physW = static_cast<float>(fw > fh ? fw : fh);
+                s_physH = static_cast<float>(fw > fh ? fh : fw);
+            }
+            std::fclose(fp);
+        }
+        LOGI("touch phys=%.0fx%.0f", s_physW, s_physH);
+    }
+    const ImVec2 dsz = ImGui::GetIO().DisplaySize;
+    if (s_physW > 1.0f && s_physH > 1.0f && dsz.x > 1.0f && dsz.y > 1.0f && s_physW > dsz.x * 1.05f) {
+        x *= (dsz.x / s_physW);
+        y *= (dsz.y / s_physH);
+    }
 
     bool eat = false;
     if (ModMenu_HandleTouch(x, y, a)) eat = true;
@@ -2810,12 +2835,21 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_subApplyPending = reinterpret_cast<SubPendingPlayers_t>(dlsym(h, "_Z54CoachsClipboard_Substitutions_SubstitutePendingPlayersi"));
             g_subGetAuto      = reinterpret_cast<GetAutoSubs_t>(dlsym(h, "_Z47CoachsClipboard_Substitutions_GetAutoSubsActive15PLAYERDATA_TEAM"));
             g_subSetAuto      = reinterpret_cast<SetAutoSubs_t>(dlsym(h, "_Z47CoachsClipboard_Substitutions_SetAutoSubsActive5_bool15PLAYERDATA_TEAM"));
-            g_fnAInputFinish    = reinterpret_cast<AInputQueue_finishEvent_t>(dlsym(RTLD_DEFAULT, "AInputQueue_finishEvent"));
-            g_fnInputGetType    = reinterpret_cast<AInputEvent_getType_t>(dlsym(RTLD_DEFAULT, "AInputEvent_getType"));
-            g_fnMotionGetAction = reinterpret_cast<AMotionEvent_getAction_t>(dlsym(RTLD_DEFAULT, "AMotionEvent_getAction"));
-            g_fnMotionGetX      = reinterpret_cast<AMotionEvent_getCoord_t>(dlsym(RTLD_DEFAULT, "AMotionEvent_getX"));
-            g_fnMotionGetY      = reinterpret_cast<AMotionEvent_getY_t>(dlsym(RTLD_DEFAULT, "AMotionEvent_getY"));
-            g_fnMotionGetRawY   = reinterpret_cast<AMotionEvent_getCoord_t>(dlsym(RTLD_DEFAULT, "AMotionEvent_getRawY"));
+            void* hAndroid = dlopen("libandroid.so", RTLD_NOLOAD);
+            if (!hAndroid) hAndroid = dlopen("libandroid.so", RTLD_LAZY);
+            auto resolveAndroid = [&](const char* sym) -> void* {
+                void* p = hAndroid ? dlsym(hAndroid, sym) : nullptr;
+                return p ? p : dlsym(RTLD_DEFAULT, sym);
+            };
+            g_fnAInputFinish    = reinterpret_cast<AInputQueue_finishEvent_t>(resolveAndroid("AInputQueue_finishEvent"));
+            g_fnInputGetType    = reinterpret_cast<AInputEvent_getType_t>(resolveAndroid("AInputEvent_getType"));
+            g_fnMotionGetAction = reinterpret_cast<AMotionEvent_getAction_t>(resolveAndroid("AMotionEvent_getAction"));
+            g_fnMotionGetX      = reinterpret_cast<AMotionEvent_getCoord_t>(resolveAndroid("AMotionEvent_getX"));
+            g_fnMotionGetY      = reinterpret_cast<AMotionEvent_getY_t>(resolveAndroid("AMotionEvent_getY"));
+            g_fnMotionGetRawY   = reinterpret_cast<AMotionEvent_getCoord_t>(resolveAndroid("AMotionEvent_getRawY"));
+            LOGI("input syms: getType=%d getAct=%d getX=%d getY=%d rawY=%d fin=%d",
+                 g_fnInputGetType ? 1 : 0, g_fnMotionGetAction ? 1 : 0, g_fnMotionGetX ? 1 : 0,
+                 g_fnMotionGetY ? 1 : 0, g_fnMotionGetRawY ? 1 : 0, g_fnAInputFinish ? 1 : 0);
             LOGI("toast symbols: playerFouls=%d defGetPD=%d", g_getPlayerFouls ? 1 : 0, g_defGetPlayerData ? 1 : 0);
             LOGI("lineup symbols=%d", (g_getHomeTeam && g_getAwayTeam && g_getStarter && g_getHomeScore && g_getAwayScore) ? 1 : 0);
             LOGI("localize=%d", (g_vcLocalize && g_localizeGet) ? 1 : 0);
@@ -2931,13 +2965,17 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
 
     const char* strtab = nullptr;
     const ElfW(Sym)* symtab = nullptr;
-    const ElfW(Rela)* plt = nullptr;
-    size_t pltSize = 0;
+    const ElfW(Rela)* plt  = nullptr;
+    size_t pltSize         = 0;
+    const ElfW(Rela)* rela = nullptr;
+    size_t relaSize        = 0;
     for (; dyn->d_tag != DT_NULL; ++dyn) {
-        if (dyn->d_tag == DT_STRTAB)   strtab = reinterpret_cast<const char*>(base + dyn->d_un.d_ptr);
-        if (dyn->d_tag == DT_SYMTAB)   symtab = reinterpret_cast<const ElfW(Sym)*>(base + dyn->d_un.d_ptr);
-        if (dyn->d_tag == DT_JMPREL)   plt = reinterpret_cast<const ElfW(Rela)*>(base + dyn->d_un.d_ptr);
-        if (dyn->d_tag == DT_PLTRELSZ) pltSize = dyn->d_un.d_val;
+        if (dyn->d_tag == DT_STRTAB)   strtab   = reinterpret_cast<const char*>(base + dyn->d_un.d_ptr);
+        if (dyn->d_tag == DT_SYMTAB)   symtab   = reinterpret_cast<const ElfW(Sym)*>(base + dyn->d_un.d_ptr);
+        if (dyn->d_tag == DT_JMPREL)   plt      = reinterpret_cast<const ElfW(Rela)*>(base + dyn->d_un.d_ptr);
+        if (dyn->d_tag == DT_PLTRELSZ) pltSize  = dyn->d_un.d_val;
+        if (dyn->d_tag == DT_RELA)     rela     = reinterpret_cast<const ElfW(Rela)*>(base + dyn->d_un.d_ptr);
+        if (dyn->d_tag == DT_RELASZ)   relaSize = dyn->d_un.d_val;
     }
     if (!strtab || !symtab || !plt) return 0;
 
@@ -3153,7 +3191,22 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                              reinterpret_cast<void**>(&g_origEvtHandlerOob), page)) LOGI("hooked EVT_BallHandlerOutOfBounds");
         } else if (!g_origAInputGetEvent && std::strcmp(name, "AInputQueue_getEvent") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_AInputQueue_getEvent),
-                             reinterpret_cast<void**>(&g_origAInputGetEvent), page)) LOGI("hooked AInputQueue_getEvent");
+                             reinterpret_cast<void**>(&g_origAInputGetEvent), page)) LOGI("hooked AInputQueue_getEvent (PLT)");
+        }
+    }
+    if (!g_origAInputGetEvent && rela && relaSize > 0) {
+        for (size_t i = 0; i < relaSize / sizeof(ElfW(Rela)); ++i) {
+            const uint32_t symIdx = ELF64_R_SYM(rela[i].r_info);
+            if (!symIdx) continue;
+            const char* name = strtab + symtab[symIdx].st_name;
+            if (std::strcmp(name, "AInputQueue_getEvent") == 0) {
+                void** slot = reinterpret_cast<void**>(base + rela[i].r_offset);
+                if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_AInputQueue_getEvent),
+                                 reinterpret_cast<void**>(&g_origAInputGetEvent), page)) {
+                    LOGI("hooked AInputQueue_getEvent (RELA)");
+                    break;
+                }
+            }
         }
     }
     return 0;
