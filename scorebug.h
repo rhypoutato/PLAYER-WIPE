@@ -21,6 +21,12 @@ enum SbDrawerMode {
     SB_DRAWER_INSIGHT = 3
 };
 
+enum ScorebugStyle {
+    SB_STYLE_2K27  = 0,
+    SB_STYLE_NBC   = 1,
+    SB_STYLE_PRIME = 2
+};
+
 enum SbPillMode {
     SB_PILL_NONE    = 0,
     SB_PILL_VIOL    = 1,
@@ -69,7 +75,8 @@ struct ScorebugState {
     int        clockSec       = 0;
     int        shotClock      = 24;
     bool       hasClock       = false;
-    bool       hasShotClock   = false;
+    bool          hasShotClock   = false;
+    ScorebugStyle style          = SB_STYLE_2K27;
 
     SbTeamInfo away           = {};
     SbTeamInfo home           = {};
@@ -122,6 +129,67 @@ struct ScorebugState {
 inline ScorebugState g_sb = {};
 
 namespace sb_detail {
+
+
+// Exact 30-team palettes ported from Messi2K Scorebug Patcher (NBC Peacock & Prime Video V2)
+inline bool LookupBroadcastPalette(const char* abbr, int style, ImU32& outPri, ImU32& outSec) {
+    if (!abbr || !abbr[0]) return false;
+    char a[8]{};
+    for (int i = 0; i < 4 && abbr[i]; ++i) a[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(abbr[i])));
+    struct Entry { const char* k; float r1, g1, b1, r2, g2, b2; };
+    static const Entry kNbc[30] = {
+        {"ATL", 0.72f,0.06f,0.14f, 0.08f,0.09f,0.12f}, {"BOS", 0.02f,0.42f,0.20f, 0.92f,0.93f,0.95f},
+        {"BKN", 0.08f,0.09f,0.11f, 0.92f,0.93f,0.95f}, {"CHA", 0.04f,0.46f,0.54f, 0.30f,0.14f,0.48f},
+        {"CHI", 0.74f,0.08f,0.18f, 0.09f,0.10f,0.12f}, {"CLE", 0.48f,0.07f,0.16f, 0.94f,0.72f,0.16f},
+        {"DAL", 0.04f,0.32f,0.72f, 0.70f,0.74f,0.80f}, {"DEN", 0.06f,0.14f,0.32f, 0.95f,0.75f,0.16f},
+        {"DET", 0.04f,0.28f,0.68f, 0.78f,0.10f,0.20f}, {"GSW", 0.08f,0.26f,0.62f, 0.96f,0.78f,0.16f},
+        {"HOU", 0.64f,0.06f,0.14f, 0.09f,0.10f,0.12f}, {"IND", 0.05f,0.16f,0.36f, 0.96f,0.78f,0.12f},
+        {"LAC", 0.06f,0.20f,0.56f, 0.78f,0.10f,0.20f}, {"LAL", 0.34f,0.14f,0.52f, 0.96f,0.76f,0.14f},
+        {"MEM", 0.06f,0.16f,0.34f, 0.44f,0.64f,0.86f}, {"MIA", 0.58f,0.08f,0.12f, 0.09f,0.10f,0.12f},
+        {"MIL", 0.03f,0.28f,0.16f, 0.88f,0.84f,0.72f}, {"MIN", 0.05f,0.15f,0.30f, 0.48f,0.74f,0.92f},
+        {"NOP", 0.05f,0.16f,0.36f, 0.82f,0.65f,0.28f}, {"NYK", 0.04f,0.28f,0.64f, 0.94f,0.42f,0.12f},
+        {"OKC", 0.04f,0.16f,0.38f, 0.38f,0.66f,0.92f}, {"ORL", 0.05f,0.16f,0.38f, 0.78f,0.10f,0.20f},
+        {"PHI", 0.06f,0.16f,0.38f, 0.80f,0.10f,0.18f}, {"PHX", 0.22f,0.08f,0.38f, 0.85f,0.36f,0.08f},
+        {"POR", 0.08f,0.09f,0.11f, 0.78f,0.10f,0.16f}, {"SAC", 0.34f,0.16f,0.56f, 0.74f,0.76f,0.80f},
+        {"SAS", 0.13f,0.14f,0.17f, 0.72f,0.75f,0.80f}, {"TOR", 0.66f,0.06f,0.16f, 0.09f,0.10f,0.12f},
+        {"UTA", 0.26f,0.08f,0.44f, 0.32f,0.78f,0.28f}, {"WAS", 0.04f,0.16f,0.38f, 0.92f,0.40f,0.08f}
+    };
+    for (int i = 0; i < 30; ++i) {
+        if (std::strcmp(a, kNbc[i].k) == 0) {
+            float r1 = kNbc[i].r1, g1 = kNbc[i].g1, b1 = kNbc[i].b1;
+            float r2 = kNbc[i].r2, g2 = kNbc[i].g2, b2 = kNbc[i].b2;
+            // Prime Video V2 uses light silver panels for SAS & BKN so dark logos pop
+            if (style == SB_STYLE_PRIME) {
+                if (std::strcmp(a, "BKN") == 0) { r1=0.68f; g1=0.70f; b1=0.73f; r2=0.10f; g2=0.11f; b2=0.13f; }
+                else if (std::strcmp(a, "SAS") == 0) { r1=0.66f; g1=0.68f; b1=0.72f; r2=0.14f; g2=0.15f; b2=0.18f; }
+                else if (std::strcmp(a, "POR") == 0) { r1=0.58f; g1=0.08f; b1=0.12f; r2=0.09f; g2=0.10f; b2=0.12f; }
+            }
+            outPri = IM_COL32((int)(r1 * 255.0f), (int)(g1 * 255.0f), (int)(b1 * 255.0f), 255);
+            outSec = IM_COL32((int)(r2 * 255.0f), (int)(g2 * 255.0f), (int)(b2 * 255.0f), 255);
+            return true;
+        }
+    }
+    return false;
+}
+
+inline void DrawPeacockFeathers(ImDrawList* dl, ImVec2 center, float s) {
+    // 6-feather frosted Peacock fan matching Messi2K NBC shader
+    static const float kAng[6] = { -1.14f, -0.68f, -0.23f, 0.23f, 0.68f, 1.14f };
+    static const ImU32 kCol[6] = {
+        IM_COL32(252, 211,  77, 232),
+        IM_COL32(249, 115,  22, 232),
+        IM_COL32(239,  68,  68, 232),
+        IM_COL32(168,  85, 247, 232),
+        IM_COL32( 59, 130, 246, 232),
+        IM_COL32( 34, 197,  94, 232)
+    };
+    for (int i = 0; i < 6; ++i) {
+        const float a = kAng[i] - 1.570796f;
+        const ImVec2 tip(center.x + std::cos(a) * 14.0f * s, center.y + std::sin(a) * 11.0f * s);
+        dl->AddCircleFilled(tip, 4.6f * s, kCol[i], 12);
+        dl->AddCircle(tip, 4.6f * s, IM_COL32(255, 255, 255, 165), 12, 1.0f);
+    }
+}
 
 inline float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 inline float EaseOutCubic(float t) {
@@ -744,74 +812,200 @@ inline void Scorebug_TriggerFoulToast(const char* callName, const char* badge,
 inline void Scorebug_DrawToast(ImDrawList* dl, float sw, float sh, double now) {
     if (!g_sb.toastActive || !g_sb.toastLabel[0]) return;
     const double elapsed = now - g_sb.toastStart;
-    if (elapsed < 0.0 || elapsed >= g_sb.toastDur) { g_sb.toastActive = false; return; }
-    const float s = std::clamp(std::min(sw / 1344.0f, sh / 756.0f), 0.55f, 2.20f);
-    const float margin = 20.0f * s;
-    const float topY   = margin + 34.0f * s + 10.0f * s;
-    float slide = 1.0f, alpha = 1.0f;
-    if (elapsed < 0.30) {
-        slide = sb_detail::EaseOutCubic(static_cast<float>(elapsed / 0.30));
-        alpha = sb_detail::Clamp01(static_cast<float>(elapsed / 0.20));
-    } else if (elapsed > g_sb.toastDur - 0.24) {
-        const float u = static_cast<float>((elapsed - (g_sb.toastDur - 0.24)) / 0.24);
+    if (elapsed < 0.0 || elapsed >= g_sb.toastDur) {
+        g_sb.toastActive = false;
+        return;
+    }
+
+    const float scale = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
+    const float margin = 18.0f * scale;
+
+    const float inDur  = 0.34f;
+    const float outDur = 0.26f;
+    float slide = 1.0f;
+    float alpha = 1.0f;
+    if (elapsed < inDur) {
+        const float u = static_cast<float>(elapsed / inDur);
+        slide = sb_detail::EaseOutCubic(u);
+        alpha = sb_detail::Clamp01(static_cast<float>(elapsed / 0.24));
+    } else if (elapsed > g_sb.toastDur - outDur) {
+        const float u = static_cast<float>((elapsed - (g_sb.toastDur - outDur)) / outDur);
         slide = 1.0f - sb_detail::EaseInCubic(u);
         alpha = sb_detail::Clamp01(1.0f - u);
     }
+
+    ImFont* wideFont = g_sbWideFont ? g_sbWideFont : ImGui::GetFont();
     ImFont* condFont = g_sbCondFont ? g_sbCondFont : ImGui::GetFont();
     ImFont* nameFont = g_wipeNameFont ? g_wipeNameFont : condFont;
-    ImFont* hudFont  = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : condFont;
+
+    const float subsPillClearY = margin + 52.0f * std::clamp(std::min(sw / 1344.0f, sh / 756.0f), 0.55f, 2.20f);
+    const ImU32 themeBarCol = (g_sb.style == SB_STYLE_NBC)   ? IM_COL32(245, 158, 11, 255)
+                            : (g_sb.style == SB_STYLE_PRIME) ? IM_COL32(59, 130, 246, 255)
+                                                             : IM_COL32(239, 68, 68, 255);
     if (!g_sb.toastIsFoul) {
-        const float h = 72.0f * s, barW = 8.0f * s, padL = 18.0f * s, padR = 20.0f * s;
-        const float valW = nameFont->CalcTextSizeA(28.0f * s, FLT_MAX, 0.0f, g_sb.toastLabel).x;
-        const float w = std::clamp(barW + padL + std::max(valW, 180.0f * s) + padR, 290.0f * s, 440.0f * s);
-        const float x1 = sw - margin + (w + margin + 10.0f * s) * (1.0f - slide), x0 = x1 - w;
-        const float y0 = topY, y1 = y0 + h, rad = 9.0f * s;
-        const ImU32 amber = sb_detail::WithAlpha(IM_COL32(245, 158, 11, 255), alpha);
-        dl->AddRectFilled(ImVec2(x0, y0 + 4.0f * s), ImVec2(x1, y1 + 4.0f * s), sb_detail::WithAlpha(IM_COL32(0, 0, 0, 130), alpha), rad);
-        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), sb_detail::WithAlpha(IM_COL32(16, 19, 26, 246), alpha), rad);
+        // ---- Violation Pill (below upper-right SUBS pill, zero overlap) ----
+        const float h = 82.0f * scale;
+        const float tagFs = 22.0f * scale;
+        const float valFs = 34.0f * scale;
+        const char* tagStr = "VIOLATION";
+        const float tagW = condFont->CalcTextSizeA(tagFs, FLT_MAX, 0.0f, tagStr).x;
+        const float valW = nameFont->CalcTextSizeA(valFs, FLT_MAX, 0.0f, g_sb.toastLabel).x;
+        const float barW = 10.0f * scale;
+        const float padL = 22.0f * scale;
+        const float padR = 24.0f * scale;
+        const float gap  = 20.0f * scale;
+        const float w = std::max(540.0f * scale, barW + padL + tagW + gap + valW + padR);
+
+        const float x1Base = sw - margin;
+        const float slideOff = (w + margin + 8.0f * scale) * (1.0f - slide);
+        const float x1 = x1Base + slideOff;
+        const float x0 = x1 - w;
+        const float y0 = subsPillClearY;
+        const float y1 = y0 + h;
+        const float rad = 7.0f * scale;
+
+        const ImU32 bgL = sb_detail::WithAlpha(IM_COL32(16, 19, 26, 245), alpha);
+        const ImU32 bgR = sb_detail::WithAlpha(IM_COL32(25, 29, 38, 245), alpha);
+        const ImU32 amber = sb_detail::WithAlpha(themeBarCol, alpha);
+        const ImU32 border = sb_detail::WithAlpha(IM_COL32(255, 255, 255, 36), alpha);
+
+        dl->AddRectFilled(ImVec2(x0, y0 + 4.0f * scale), ImVec2(x1, y1 + 4.0f * scale),
+                          sb_detail::WithAlpha(IM_COL32(0, 0, 0, 120), alpha), rad);
+        dl->AddRectFilledMultiColor(ImVec2(x0 + rad * 0.4f, y0), ImVec2(x1 - rad * 0.4f, y1), bgL, bgR, bgR, bgL);
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), sb_detail::WithAlpha(IM_COL32(18, 21, 28, 242), alpha), rad);
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + barW, y1), amber, rad, ImDrawFlags_RoundCornersLeft);
-        dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), sb_detail::WithAlpha(IM_COL32(255, 255, 255, 58), alpha), rad, 0, 1.2f * s);
-        dl->AddText(condFont, 15.0f * s, ImVec2(x0 + barW + padL, y0 + 10.0f * s), amber, "VIOLATION");
-        const float fitFs = sb_detail::FitFontSize(nameFont, 28.0f * s, 14.0f * s, g_sb.toastLabel, w - barW - padL - padR);
-        dl->AddText(nameFont, fitFs, ImVec2(x0 + barW + padL, y0 + 30.0f * s), sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), g_sb.toastLabel);
+        dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), border, rad, 0, 1.0f);
+
+        const float midY = (y0 + y1) * 0.5f;
+        const ImVec2 tsz = condFont->CalcTextSizeA(tagFs, FLT_MAX, 0.0f, tagStr);
+        dl->AddText(condFont, tagFs, ImVec2(x0 + barW + padL, midY - tsz.y * 0.5f), amber, tagStr);
+
+        const float fitValFs = sb_detail::FitFontSize(nameFont, valFs, 14.0f * scale, g_sb.toastLabel,
+                                                      w - barW - padL - tagW - gap - padR);
+        const ImVec2 vsz = nameFont->CalcTextSizeA(fitValFs, FLT_MAX, 0.0f, g_sb.toastLabel);
+        dl->AddText(nameFont, fitValFs, ImVec2(x1 - padR - vsz.x, midY - vsz.y * 0.5f),
+                    sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), g_sb.toastLabel);
         return;
     }
-    const float w = std::min(430.0f * s, sw * 0.36f), h = 152.0f * s, barW = 9.0f * s, rad = 10.0f * s;
-    const float x1 = sw - margin + (w + margin + 10.0f * s) * (1.0f - slide), x0 = x1 - w;
-    const float y0 = topY, y1 = y0 + h;
-    const ImU32 red = sb_detail::WithAlpha(IM_COL32(232, 42, 54, 255), alpha);
-    const ImU32 divCol = sb_detail::WithAlpha(IM_COL32(255, 255, 255, 42), alpha);
-    dl->AddRectFilled(ImVec2(x0, y0 + 5.0f * s), ImVec2(x1, y1 + 5.0f * s), sb_detail::WithAlpha(IM_COL32(0, 0, 0, 145), alpha), rad);
-    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), sb_detail::WithAlpha(IM_COL32(16, 19, 26, 246), alpha), rad);
+
+    // ---- Player Foul Card (~560 x 112 px + 100 px portrait) ----
+    const float w = 560.0f * scale;
+    const float h = 112.0f * scale;
+    const float barW = 9.0f * scale;
+    const float portW = 100.0f * scale;
+    const float rad = 9.0f * scale;
+
+    const float slideOff = (w + margin + 8.0f * scale) * (1.0f - slide);
+    const float x1 = sw - margin + slideOff;
+    const float x0 = x1 - w;
+    const float y0 = subsPillClearY;
+    const float y1 = y0 + h;
+
+    const ImU32 darkTeam = sb_detail::ScaleRgb(g_sb.toastTeamCol, 0.42f);
+    const ImU32 bgL = sb_detail::WithAlpha(darkTeam, 0.96f * alpha);
+    const ImU32 bgR = sb_detail::WithAlpha(IM_COL32(18, 22, 31, 246), alpha);
+    const ImU32 red = sb_detail::WithAlpha(IM_COL32(239, 68, 68, 255), alpha);
+    const ImU32 border = sb_detail::WithAlpha(IM_COL32(255, 255, 255, 38), alpha);
+
+    // Shadow
+    dl->AddRectFilled(ImVec2(x0, y0 + 5.0f * scale), ImVec2(x1, y1 + 5.0f * scale),
+                      sb_detail::WithAlpha(IM_COL32(0, 0, 0, 140), alpha), rad);
+
+    // Card background gradient clipped to rounded box
+    dl->PushClipRect(ImVec2(x0, y0), ImVec2(x1, y1), true);
+    dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, y1), bgL, bgR, bgR, bgL);
+    dl->PopClipRect();
+
+    // Red left accent bar
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + barW, y1), red, rad, ImDrawFlags_RoundCornersLeft);
-    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), sb_detail::WithAlpha(IM_COL32(255, 255, 255, 58), alpha), rad, 0, 1.2f * s);
-    dl->AddText(nameFont, 21.0f * s, ImVec2(x0 + barW + 16.0f * s, y0 + 10.0f * s), red, g_sb.toastLabel);
-    dl->AddLine(ImVec2(x0 + barW + 14.0f * s, y0 + 38.0f * s), ImVec2(x1 - 14.0f * s, y0 + 38.0f * s), divCol, 1.0f);
-    const float pr = 29.0f * s, pcx = x0 + barW + 16.0f * s + pr, pcy = y0 + 74.0f * s;
-    sb_detail::DrawPortrait(dl, g_sb.toastPlayer, ImVec2(pcx - pr, pcy - pr), ImVec2(pcx + pr, pcy + pr), pr, sb_detail::WithAlpha(IM_COL32(255, 255, 255, 90), alpha), false, alpha);
-    const float tx = pcx + pr + 14.0f * s, maxTw = x1 - 14.0f * s - tx;
-    char pName[48];
-    if (g_sb.toastPlayer.firstName[0] && g_sb.toastPlayer.lastName[0]) std::snprintf(pName, sizeof(pName), "%c. %s", g_sb.toastPlayer.firstName[0], g_sb.toastPlayer.lastName);
-    else if (g_sb.toastPlayer.lastName[0]) std::snprintf(pName, sizeof(pName), "%s", g_sb.toastPlayer.lastName);
-    else std::snprintf(pName, sizeof(pName), "PLAYER");
-    dl->AddText(nameFont, sb_detail::FitFontSize(nameFont, 27.0f * s, 16.0f * s, pName, maxTw), ImVec2(tx, y0 + 47.0f * s), sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), pName);
-    char subLine[48];
-    if (g_sb.toastPlayer.jersey > 0) std::snprintf(subLine, sizeof(subLine), "#%d  %s", g_sb.toastPlayer.jersey, g_sb.toastPlayer.pos[0] ? g_sb.toastPlayer.pos : "");
-    else std::snprintf(subLine, sizeof(subLine), "%s", g_sb.toastPlayer.pos[0] ? g_sb.toastPlayer.pos : "FOUL");
-    dl->AddText(hudFont, 15.0f * s, ImVec2(tx, y0 + 78.0f * s), sb_detail::WithAlpha(IM_COL32(198, 208, 224, 255), alpha), subLine);
-    const float footY = y0 + 110.0f * s, midX = (x0 + barW + x1) * 0.5f;
-    dl->AddLine(ImVec2(x0 + barW + 14.0f * s, footY), ImVec2(x1 - 14.0f * s, footY), divCol, 1.0f);
-    dl->AddLine(ImVec2(midX, footY + 7.0f * s), ImVec2(midX, y1 - 8.0f * s), divCol, 1.0f);
-    char pfBuf[32], tfBuf[32];
-    if (g_sb.toastPF >= 0) std::snprintf(pfBuf, sizeof(pfBuf), "PERSONAL FOUL: %d", g_sb.toastPF); else std::snprintf(pfBuf, sizeof(pfBuf), "PERSONAL FOUL: -");
-    if (g_sb.toastTF >= 0) std::snprintf(tfBuf, sizeof(tfBuf), "TEAM FOUL: %d", g_sb.toastTF); else std::snprintf(tfBuf, sizeof(tfBuf), "TEAM FOUL: -");
-    const float halfW = (x1 - (x0 + barW)) * 0.5f - 10.0f * s;
-    const float pfFs = sb_detail::FitFontSize(condFont, 18.0f * s, 11.0f * s, pfBuf, halfW);
-    const float tfFs = sb_detail::FitFontSize(condFont, 18.0f * s, 11.0f * s, tfBuf, halfW);
-    const ImVec2 pfSz = condFont->CalcTextSizeA(pfFs, FLT_MAX, 0.0f, pfBuf), tfSz = condFont->CalcTextSizeA(tfFs, FLT_MAX, 0.0f, tfBuf);
-    const float fy = (footY + y1) * 0.5f;
-    dl->AddText(condFont, pfFs, ImVec2((x0 + barW + midX - pfSz.x) * 0.5f, fy - pfSz.y * 0.5f), sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), pfBuf);
-    dl->AddText(condFont, tfFs, ImVec2((midX + x1 - tfSz.x) * 0.5f, fy - tfSz.y * 0.5f), g_sb.toastInBonus ? sb_detail::WithAlpha(IM_COL32(245, 197, 24, 255), alpha) : sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), tfBuf);
+
+    // Portrait slot
+    const ImVec2 p0(x0 + barW, y0);
+    const ImVec2 p1(x0 + barW + portW, y1);
+    sb_detail::DrawPortrait(dl, g_sb.toastPlayer, p0, p1, 0.0f,
+                            sb_detail::WithAlpha(IM_COL32(255, 255, 255, 36), alpha), false, alpha);
+    dl->AddLine(ImVec2(p1.x, y0), ImVec2(p1.x, y1),
+                sb_detail::WithAlpha(IM_COL32(255, 255, 255, 36), alpha), 1.0f);
+
+    // Hairline border
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), border, rad, 0, 1.0f);
+
+    // Body layout
+    const float bodyL = p1.x + 14.0f * scale;
+    const float bodyR = x1 - 14.0f * scale;
+    const float bodyW = bodyR - bodyL;
+
+    // Top row: foul label + badge
+    const float badgeFs = 19.0f * scale;
+    const char* badgeStr = g_sb.toastBadge[0] ? g_sb.toastBadge : "PF";
+    const ImVec2 bsz = wideFont->CalcTextSizeA(badgeFs, FLT_MAX, 0.0f, badgeStr);
+    const float bPadX = 11.0f * scale;
+    const float bH = 31.0f * scale;
+    const float bW = bsz.x + bPadX * 2.0f;
+    const float bX0 = bodyR - bW;
+    const float bY0 = y0 + 18.0f * scale;
+    dl->AddRectFilled(ImVec2(bX0, bY0), ImVec2(bodyR, bY0 + bH), red, 6.0f * scale);
+    sb_detail::DrawCenteredText(dl, wideFont, badgeFs, ImVec2(bX0 + bW * 0.5f, bY0 + bH * 0.5f),
+                                sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), badgeStr);
+
+    const float lblFs = sb_detail::FitFontSize(nameFont, 28.0f * scale, 18.0f * scale,
+                                               g_sb.toastLabel, bodyW - bW - 14.0f * scale);
+    const ImVec2 lsz = nameFont->CalcTextSizeA(lblFs, FLT_MAX, 0.0f, g_sb.toastLabel);
+    dl->AddText(nameFont, lblFs, ImVec2(bodyL, bY0 + (bH - lsz.y) * 0.5f),
+                sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), g_sb.toastLabel);
+
+    // Bottom row: #jersey LASTNAME + P<pf> | T<tf>
+    char cntBuf[28] = "";
+    if (g_sb.toastPF >= 0 && g_sb.toastTF >= 0)
+        std::snprintf(cntBuf, sizeof(cntBuf), "P%d | T%d", g_sb.toastPF, g_sb.toastTF);
+    else if (g_sb.toastPF >= 0)
+        std::snprintf(cntBuf, sizeof(cntBuf), "P%d", g_sb.toastPF);
+    else if (g_sb.toastTF >= 0)
+        std::snprintf(cntBuf, sizeof(cntBuf), "T%d", g_sb.toastTF);
+
+    float cW = 0.0f;
+    const float subY0 = y0 + 62.0f * scale;
+    const float cH = 31.0f * scale;
+    if (cntBuf[0]) {
+        const float cFs = 20.0f * scale;
+        const ImVec2 csz = condFont->CalcTextSizeA(cFs, FLT_MAX, 0.0f, cntBuf);
+        cW = csz.x + 20.0f * scale;
+        const float cX0 = bodyR - cW;
+        dl->AddRectFilled(ImVec2(cX0, subY0), ImVec2(bodyR, subY0 + cH),
+                          sb_detail::WithAlpha(IM_COL32(0, 0, 0, 120), alpha), 5.0f * scale);
+        dl->AddRect(ImVec2(cX0, subY0), ImVec2(bodyR, subY0 + cH),
+                    sb_detail::WithAlpha(IM_COL32(255, 255, 255, 36), alpha), 5.0f * scale, 0, 1.0f);
+        sb_detail::DrawCenteredText(dl, condFont, cFs, ImVec2(cX0 + cW * 0.5f, subY0 + cH * 0.5f),
+                                    sb_detail::WithAlpha(IM_COL32(253, 230, 138, 255), alpha), cntBuf);
+    }
+
+    char nameBuf[64] = "";
+    if (g_sb.toastPlayer.valid && g_sb.toastPlayer.lastName[0]) {
+        std::snprintf(nameBuf, sizeof(nameBuf), "#%d %s", g_sb.toastPlayer.jersey, g_sb.toastPlayer.lastName);
+    } else if (g_sb.toastPlayer.lastName[0]) {
+        std::snprintf(nameBuf, sizeof(nameBuf), "%s", g_sb.toastPlayer.lastName);
+    }
+    if (nameBuf[0]) {
+        const float maxNameW = bodyW - (cW > 0.0f ? (cW + 10.0f * scale) : 0.0f);
+        const float nFs = sb_detail::FitFontSize(condFont, 23.0f * scale, 16.0f * scale, nameBuf, maxNameW);
+        const ImVec2 nsz = condFont->CalcTextSizeA(nFs, FLT_MAX, 0.0f, nameBuf);
+        dl->AddText(condFont, nFs, ImVec2(bodyL, subY0 + (cH - nsz.y) * 0.5f),
+                    sb_detail::WithAlpha(IM_COL32(226, 232, 240, 255), alpha), nameBuf);
+    }
+
+    // Optional TEAM BONUS micro-tag right below the card
+    if (g_sb.toastInBonus) {
+        const char* bonusStr = "TEAM BONUS";
+        const float bpFs = 16.0f * scale;
+        const ImVec2 bpsz = wideFont->CalcTextSizeA(bpFs, FLT_MAX, 0.0f, bonusStr);
+        const float bpW = bpsz.x + 22.0f * scale;
+        const float bpH = 26.0f * scale;
+        const float bpY0 = y1 + 6.0f * scale;
+        dl->AddRectFilled(ImVec2(x1 - bpW, bpY0), ImVec2(x1, bpY0 + bpH),
+                          sb_detail::WithAlpha(IM_COL32(220, 38, 38, 255), alpha), 4.0f * scale);
+        sb_detail::DrawCenteredText(dl, wideFont, bpFs, ImVec2(x1 - bpW * 0.5f, bpY0 + bpH * 0.5f),
+                                    sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha), bonusStr);
+    }
 }
 
 inline void Scorebug_Draw() {
@@ -1163,11 +1357,21 @@ inline void Scorebug_Draw() {
     const float xHScore = xClock + clockW;
     const float xHLogo  = xHScore + scoreW;
 
-    // -- Away Logo + Score Panel (single unified team primary color, matching home side) --
-    const ImU32 awayDark = sb_detail::ScaleRgb(g_sb.away.primary, 0.62f);
+    // Apply broadcast-specific 30-team palette when NBC Peacock or Prime Video V2 style is active
+    ImU32 awayPri = g_sb.away.primary, awaySec = g_sb.away.secondary;
+    ImU32 homePri = g_sb.home.primary, homeSec = g_sb.home.secondary;
+    if (g_sb.style == SB_STYLE_NBC || g_sb.style == SB_STYLE_PRIME) {
+        sb_detail::LookupBroadcastPalette(g_sb.away.abbrev, g_sb.style, awayPri, awaySec);
+        sb_detail::LookupBroadcastPalette(g_sb.home.abbrev, g_sb.style, homePri, homeSec);
+    }
+    const bool isNbc   = (g_sb.style == SB_STYLE_NBC);
+    const bool isPrime = (g_sb.style == SB_STYLE_PRIME);
+
+    // -- Away Logo + Score Panel --
+    const ImU32 awayDark = sb_detail::ScaleRgb(awayPri, isPrime ? 0.76f : 0.62f);
     dl->AddRectFilledMultiColor(ImVec2(xALogo, coreY), ImVec2(xAScore + scoreW, coreY + topH),
-                                g_sb.away.primary, g_sb.away.primary, awayDark, awayDark);
-    const ImU32 aNumCol = (sb_detail::Luminance(g_sb.away.primary) > 0.68f)
+                                awayPri, awayPri, awayDark, awayDark);
+    const ImU32 aNumCol = (sb_detail::Luminance(awayPri) > 0.62f)
         ? IM_COL32(12, 24, 42, 255) : IM_COL32(255, 255, 255, 255);
     const double bElapsed = now - g_sb.burstStart;
     const bool  bLive  = bElapsed >= 0.0 && bElapsed < g_sb.burstDur;
@@ -1192,10 +1396,35 @@ inline void Scorebug_Draw() {
         sb_detail::DrawThreeHand(dl, wideFont, xAScore + scoreW * 0.5f, coreY + topH, topH,
                                  g_sb.away.primary, g_sb.away.secondary, false, aFrame);
 
-    // -- Center Clock Panel (108x55, cool off-white) --
-    dl->AddRectFilledMultiColor(ImVec2(xClock, coreY), ImVec2(xClock + clockW, coreY + topH),
-                                IM_COL32(239, 242, 246, 255), IM_COL32(239, 242, 246, 255),
-                                IM_COL32(216, 221, 228, 255), IM_COL32(216, 221, 228, 255));
+    // NBC circular logo medallion rims (matches Messi2K NBC design)
+    if (isNbc) {
+        const float mRad = std::min(logoW, topH) * 0.45f;
+        const ImVec2 aC(xALogo + logoW * 0.5f, coreY + topH * 0.5f);
+        const ImVec2 hC(xHLogo + logoW * 0.5f, coreY + topH * 0.5f);
+        dl->AddCircleFilled(aC, mRad, sb_detail::ScaleRgb(awayPri, 0.55f), 28);
+        dl->AddCircle(aC, mRad, IM_COL32(224, 230, 235, 160), 28, 1.8f * scale);
+        dl->AddCircleFilled(hC, mRad, sb_detail::ScaleRgb(homePri, 0.55f), 28);
+        dl->AddCircle(hC, mRad, IM_COL32(224, 230, 235, 160), 28, 1.8f * scale);
+    }
+
+    // -- Center Clock Panel (style-aware: 2K27 off-white | NBC dark charcoal + Peacock | Prime floating pill) --
+    if (isNbc) {
+        dl->AddRectFilledMultiColor(ImVec2(xClock, coreY), ImVec2(xClock + clockW, coreY + topH),
+                                    IM_COL32(41, 44, 51, 255), IM_COL32(41, 44, 51, 255),
+                                    IM_COL32(20, 22, 28, 255), IM_COL32(20, 22, 28, 255));
+        sb_detail::DrawPeacockFeathers(dl, ImVec2(xClock + clockW * 0.5f, coreY - 2.0f * scale), scale);
+    } else if (isPrime) {
+        const float py0 = coreY - 8.0f * scale;
+        dl->AddRectFilled(ImVec2(xClock - 6.0f * scale, py0), ImVec2(xClock + clockW + 6.0f * scale, coreY + topH),
+                          IM_COL32(18, 20, 25, 255), 6.0f * scale, ImDrawFlags_RoundCornersTop);
+        dl->AddRectFilledMultiColor(ImVec2(xClock + 10.0f * scale, py0 + 2.0f * scale), ImVec2(xClock + clockW - 10.0f * scale, coreY + topH * 0.56f),
+                                    IM_COL32(248, 250, 252, 255), IM_COL32(248, 250, 252, 255),
+                                    IM_COL32(220, 224, 232, 255), IM_COL32(220, 224, 232, 255));
+    } else {
+        dl->AddRectFilledMultiColor(ImVec2(xClock, coreY), ImVec2(xClock + clockW, coreY + topH),
+                                    IM_COL32(239, 242, 246, 255), IM_COL32(239, 242, 246, 255),
+                                    IM_COL32(216, 221, 228, 255), IM_COL32(216, 221, 228, 255));
+    }
     dl->AddLine(ImVec2(xClock, coreY), ImVec2(xClock, coreY + topH), IM_COL32(0, 0, 0, 42), 1.0f);
     dl->AddLine(ImVec2(xHScore, coreY), ImVec2(xHScore, coreY + topH), IM_COL32(0, 0, 0, 42), 1.0f);
 
@@ -1205,7 +1434,7 @@ inline void Scorebug_Draw() {
     const float clkFs = sb_detail::FitFontSize(wideFont, 34.0f * scale, 22.0f * scale, clkBuf, clockW - 12.0f * scale);
     sb_detail::DrawCenteredText(dl, wideFont, clkFs,
                                 ImVec2(xClock + clockW * 0.5f, coreY + topH * 0.34f),
-                                IM_COL32(13, 17, 23, 255), clkBuf);
+                                isNbc ? IM_COL32(248, 250, 252, 255) : IM_COL32(13, 17, 23, 255), clkBuf);
 
     char qBuf[12];
     sb_detail::FormatQuarter(g_sb.quarter, qBuf, sizeof(qBuf));
@@ -1222,28 +1451,29 @@ inline void Scorebug_Draw() {
     const float qStart = xClock + (clockW - qRowW) * 0.5f;
     const float qRowY  = coreY + topH * 0.74f;
     sb_detail::DrawCenteredText(dl, condFont, qFs, ImVec2(qStart + qTextW * 0.5f, qRowY),
-                                IM_COL32(17, 24, 39, 255), qBuf);
+                                (isNbc || isPrime) ? IM_COL32(232, 238, 246, 255) : IM_COL32(17, 24, 39, 255), qBuf);
 
     const bool scLow = g_sb.hasShotClock && g_sb.shotClock <= 5;
     const float scX0 = qStart + qTextW + qGap;
     const float scY0 = qRowY - scBoxH * 0.5f;
     dl->AddRectFilled(ImVec2(scX0, scY0), ImVec2(scX0 + scBoxW, scY0 + scBoxH),
-                      scLow ? IM_COL32(220, 38, 38, 255) : IM_COL32(28, 34, 43, 255), 2.0f * scale);
+                      scLow ? IM_COL32(220, 38, 38, 255) : (isNbc ? IM_COL32(246, 248, 252, 255) : IM_COL32(28, 34, 43, 255)), isNbc ? 4.0f * scale : 2.0f * scale);
     dl->AddRect(ImVec2(scX0, scY0), ImVec2(scX0 + scBoxW, scY0 + scBoxH),
                 scLow ? IM_COL32(252, 165, 165, 255) : IM_COL32(13, 17, 23, 255), 2.0f * scale, 0, 1.2f);
     const float scFs = sb_detail::FitFontSize(wideFont, 16.0f * scale, 11.0f * scale, scBuf, scBoxW - 6.0f * scale);
     sb_detail::DrawCenteredText(dl, wideFont, scFs, ImVec2(scX0 + scBoxW * 0.5f, qRowY),
-                                IM_COL32(255, 255, 255, 255), scBuf);
+                                (isNbc && !scLow) ? IM_COL32(20, 24, 32, 255) : IM_COL32(255, 255, 255, 255), scBuf);
 
     // -- Home Score Panel (134x55, team primary gradient + cream/white score) --
-    const ImU32 homeDark = sb_detail::ScaleRgb(g_sb.home.primary, 0.62f);
+    const ImU32 homeDark = sb_detail::ScaleRgb(homePri, isPrime ? 0.76f : 0.62f);
     dl->AddRectFilledMultiColor(ImVec2(xHScore, coreY), ImVec2(xHScore + scoreW, coreY + topH),
-                                g_sb.home.primary, g_sb.home.primary, homeDark, homeDark);
-    const ImU32 hNumCol = (sb_detail::Luminance(g_sb.home.secondary) > 0.55f)
-        ? g_sb.home.secondary : IM_COL32(255, 255, 255, 255);
+                                homePri, homePri, homeDark, homeDark);
+    const ImU32 hNumCol = (sb_detail::Luminance(homePri) > 0.62f)
+        ? IM_COL32(18, 22, 30, 255)
+        : ((isNbc && sb_detail::Luminance(homeSec) > 0.55f) ? homeSec : IM_COL32(255, 255, 255, 255));
     // -- Home Logo Panel (darker primary feathered smoothly from score panel + glass sheen) --
-    const ImU32 homeLogoEdge = sb_detail::MixRgb(g_sb.home.primary, homeDark, 0.55f);
-    const ImU32 homeLogoDeep = sb_detail::ScaleRgb(g_sb.home.primary, 0.42f);
+    const ImU32 homeLogoEdge = sb_detail::MixRgb(homePri, homeDark, 0.55f);
+    const ImU32 homeLogoDeep = sb_detail::ScaleRgb(homePri, 0.42f);
     dl->AddRectFilledMultiColor(ImVec2(xHLogo, coreY), ImVec2(xHLogo + logoW, coreY + topH),
                                 homeLogoEdge, homeLogoDeep, homeLogoDeep, homeLogoEdge);
     dl->AddRectFilledMultiColor(ImVec2(xHLogo, coreY), ImVec2(xHLogo + logoW, coreY + topH * 0.45f),
@@ -1296,8 +1526,14 @@ inline void Scorebug_Draw() {
     drawThickAbbrev(xALogo + logoW * 0.5f, subY + subH * 0.50f, aAb);
     sb_detail::DrawTimeoutAndFouls(dl, xAScore, subY, scoreW, subH,
                                    g_sb.away.timeoutsLeft, g_sb.away.fouls, g_sb.away.inBonus, scale);
-    sb_detail::DrawPrimeSmile(dl, ImVec2(xClock + clockW * 0.5f, subY + subH * 0.50f),
-                              62.0f * scale, 16.0f * scale, IM_COL32(255, 255, 255, 255));
+    if (isNbc) {
+        const float nFs = sb_detail::FitFontSize(condFont, 14.5f * scale, 9.5f * scale, "TIP-OFF", clockW - 10.0f * scale);
+        sb_detail::DrawCenteredText(dl, condFont, nFs, ImVec2(xClock + clockW * 0.5f, subY + subH * 0.50f),
+                                    IM_COL32(236, 240, 246, 235), "TIP-OFF");
+    } else {
+        sb_detail::DrawPrimeSmile(dl, ImVec2(xClock + clockW * 0.5f, subY + subH * 0.50f),
+                                  62.0f * scale, 16.0f * scale, IM_COL32(255, 255, 255, 255));
+    }
     sb_detail::DrawTimeoutAndFouls(dl, xHScore, subY, scoreW, subH,
                                    g_sb.home.timeoutsLeft, g_sb.home.fouls, g_sb.home.inBonus, scale);
     drawThickAbbrev(xHLogo + logoW * 0.5f, subY + subH * 0.50f, hAb);

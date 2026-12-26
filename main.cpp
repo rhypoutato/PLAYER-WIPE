@@ -1662,6 +1662,35 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
     }
 }
 
+struct PendingSubQueue {
+    bool        active  = false;
+    int         teamIdx = 0;
+    int         apiTeam = 1;
+    const void* line5[5]{};
+    const void* outPd   = nullptr;
+    const void* inPd    = nullptr;
+    char        inName[32]{};
+};
+static PendingSubQueue g_pendingSub = {};
+
+static void SubMenu_FlushPendingWhistleSub() {
+    if (!g_pendingSub.active || !g_subSetPending) return;
+    if (!g_subAreAllowed || !g_subAreAllowed()) return; // wait until whistle / dead ball
+    for (int i = 0; i < 5; ++i) {
+        if (!g_pendingSub.line5[i]) { g_pendingSub.active = false; return; }
+    }
+    if (g_subSetAuto) g_subSetAuto(false, g_pendingSub.apiTeam);
+    g_subSetPending(g_pendingSub.apiTeam, g_pendingSub.line5);
+    if (g_subApplyPending) g_subApplyPending(g_pendingSub.apiTeam);
+    // Flag newly checked-in player with red glow outline on SUBS card
+    g_subMenu.highlightInPd = g_pendingSub.inPd;
+    std::snprintf(g_subMenu.highlightName, sizeof(g_subMenu.highlightName), "%s", g_pendingSub.inName);
+    g_subMenu.highlightUntil = ImGui::GetTime() + 6.0;
+    g_subMenu.lastRefreshAt  = 0.0; // force immediate lineup refresh
+    g_pendingSub.active      = false;
+    LOGI("whistle sub applied: %s IN (apiTeam=%d)", g_pendingSub.inName, g_pendingSub.apiTeam);
+}
+
 static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const SubPlayerRow& inP, SubMenuState& st) {
     if (!outP.valid || !inP.valid || !g_subSetPending) return;
     const void* line5[5] = { nullptr, nullptr, nullptr, nullptr, nullptr };
@@ -1674,10 +1703,20 @@ static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const Sub
     if (!replaced) return;
     // In NBA 2K20 PLAYERDATA_TEAM: 0 = away, 1 = home. Our UI teamIdx 0 = home, 1 = away.
     const int apiTeam = (teamIdx == 0) ? 1 : 0;
-    g_subSetPending(apiTeam, line5);
-    if (g_subApplyPending) g_subApplyPending(apiTeam);
+    if (g_subSetAuto) g_subSetAuto(false, apiTeam); // keep CPU auto-sub from undoing user sub
+    g_pendingSub.active  = true;
+    g_pendingSub.teamIdx = teamIdx;
+    g_pendingSub.apiTeam = apiTeam;
+    for (int i = 0; i < 5; ++i) g_pendingSub.line5[i] = line5[i];
+    g_pendingSub.outPd   = outP.pd;
+    g_pendingSub.inPd    = inP.pd;
+    std::snprintf(g_pendingSub.inName, sizeof(g_pendingSub.inName), "%s", inP.lastName);
     st.canSubNow = g_subAreAllowed ? g_subAreAllowed() : false;
-    if (g_subSetAuto) g_subSetAuto(false, apiTeam); // keep CPU auto-sub from immediately undoing user sub
+    // Register pending players immediately; if dead ball now, apply immediately, else flush at whistle
+    g_subSetPending(apiTeam, line5);
+    if (st.canSubNow) {
+        SubMenu_FlushPendingWhistleSub();
+    }
 }
 
 
@@ -1697,7 +1736,8 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
     for (int tries = 0; tries < 8; ++tries) {
         const int32_t rc = g_origAInputGetEvent(queue, outEvent);
         if (rc < 0 || !outEvent || !*outEvent) return rc;
-        if (!g_modMenu.gearShown && !g_modMenu.open && !g_subMenu.pillShown && !g_subMenu.open) return rc;
+        const bool anyOverlay = g_ht.active || g_eq.active;
+        if (!anyOverlay && !g_modMenu.gearShown && !g_modMenu.open && !g_subMenu.pillShown && !g_subMenu.open) return rc;
         if (!g_fnInputGetType || !g_fnMotionGetAction || !g_fnMotionGetX) return rc;
         AInputEvent* ev = *outEvent;
         if (g_fnInputGetType(ev) != AINPUT_EVENT_TYPE_MOTION) return rc;
@@ -1739,6 +1779,11 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
         bool eat = false;
         if (ModMenu_HandleTouch(x, y, a)) eat = true;
         else if (SubMenu_HandleTouch(x, y, a, kSubCallbacks)) eat = true;
+        else if (a == 0 && (g_ht.active || g_eq.active)) {
+            if (g_ht.active) Halftime_Dismiss();
+            if (g_eq.active) EndQuarter_Dismiss();
+            eat = true;
+        }
 
         if (!eat) return rc;
         if (g_fnAInputFinish) g_fnAInputFinish(queue, ev, 1);
@@ -1748,6 +1793,8 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
 }
 
 static void vtable_QtrRetEnter(void* self) {
+    if (g_ht.active) Halftime_Dismiss();
+    if (g_eq.active) EndQuarter_Dismiss();
     // Suppress stock START OF 2ND QTR bar and trigger our own banner immediately after huddle
     const int q = (g_sb.quarter >= 2 && g_sb.quarter < 12) ? g_sb.quarter : 2;
     QuarterReportData data{};
@@ -2147,7 +2194,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     if (g_imguiInitialized) g_eqPending = false;
     g_eqDismiss = false;
     if (g_htDismiss) Halftime_Dismiss();
-    if (g_htPending && g_imguiInitialized) Halftime_Trigger(g_htPendingData);
+    if (g_htPending && g_imguiInitialized) { if (g_eq.active) EndQuarter_Dismiss(); Halftime_Trigger(g_htPendingData); }
     if (g_imguiInitialized) g_htPending = false;
     g_htDismiss = false;
     const bool titleWaiting  = g_titlePending;
@@ -2574,6 +2621,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         TitleCard_Draw();
         if (g_cfg.lineup)     Lineup_Draw();
         if (g_cfg.tipOffBar)  TipOff_Draw();
+        SubMenu_FlushPendingWhistleSub();
+        g_sb.style = static_cast<ScorebugStyle>(std::clamp(g_cfg.scorebugStyle, 0, 2));
         if (g_cfg.halftime)   Halftime_Draw();
         if (g_cfg.qtrBanners) EndQuarter_Draw();
         if (g_cfg.playerWipe) Wipe_Draw(gameWipeActive);

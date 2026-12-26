@@ -32,8 +32,11 @@ struct SubMenuState {
     float dragLastY = 0.0f;
     float dragTotal = 0.0f;
     float benchClipX0 = 0, benchClipY0 = 0, benchClipX1 = 0, benchClipY1 = 0;
-    char  statusMsg[40] = "TAP OUT + IN";
+    char  statusMsg[48] = "TAP OUT + IN";
     double statusUntil = 0.0;
+    const void* highlightInPd = nullptr;
+    double highlightUntil = 0.0;
+    char highlightName[32]{};
     bool autoSubs  = true;
     int  teamIdx   = 0; // 0 = home, 1 = away
     int  selOut    = -1;
@@ -172,13 +175,21 @@ inline bool SubMenu_HandleTouch(float x, float y, int action, const SubMenuCallb
 
 inline void SubMenu_DrawRow(ImDrawList* dl, ImFont* font, ImFont* bold,
                             const SubPlayerRow& p, float x0, float y0, float w, float h, float s,
-                            bool selected, bool isOut, bool isIn) {
+                            bool selected, bool isOut, bool isIn, bool highlightNew = false) {
     ImU32 bg = IM_COL32(24, 28, 36, 248);
     ImU32 bd = IM_COL32(255, 255, 255, 30);
     if (selected && isOut) { bg = IM_COL32(58, 24, 28, 250); bd = IM_COL32(239, 68, 68, 240); }
     if (selected && isIn)  { bg = IM_COL32(18, 52, 42, 250); bd = IM_COL32(16, 185, 129, 240); }
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), bg, 6.0f * s);
-    dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), bd, 6.0f * s, 0, selected ? 1.8f * s : 1.0f * s);
+    if (highlightNew) {
+        // Layered flat 2D red glow outline (zero blur)
+        dl->AddRect(ImVec2(x0 - 3.0f * s, y0 - 3.0f * s), ImVec2(x0 + w + 3.0f * s, y0 + h + 3.0f * s),
+                    IM_COL32(239, 68, 68, 55), 8.0f * s, 0, 4.0f * s);
+        dl->AddRect(ImVec2(x0 - 1.5f * s, y0 - 1.5f * s), ImVec2(x0 + w + 1.5f * s, y0 + h + 1.5f * s),
+                    IM_COL32(239, 68, 68, 120), 7.0f * s, 0, 2.2f * s);
+        bd = IM_COL32(248, 113, 113, 255);
+    }
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), bd, 6.0f * s, 0, (selected || highlightNew) ? 2.0f * s : 1.0f * s);
 
     if (!p.valid) return;
     // Mini circular portrait or fallback initials
@@ -211,10 +222,18 @@ inline void SubMenu_DrawRow(ImDrawList* dl, ImFont* font, ImFont* bold,
     dl->AddText(font, 12.5f * s, ImVec2(pcx + pr + 8.0f * s, y0 + 6.0f * s), IM_COL32(180, 190, 206, 255), meta);
     dl->AddText(bold, 16.5f * s, ImVec2(pcx + pr + 8.0f * s, y0 + 21.0f * s), IM_COL32(255, 255, 255, 255), p.lastName);
 
+    if (highlightNew) {
+        const float bw = 28.0f * s, bh = 16.0f * s;
+        const float bx = x0 + w - bw - 8.0f * s, by = y0 + 5.0f * s;
+        dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), IM_COL32(220, 38, 38, 255), 3.0f * s);
+        const ImVec2 isz = bold->CalcTextSizeA(10.5f * s, FLT_MAX, 0.0f, "IN");
+        dl->AddText(bold, 10.5f * s, ImVec2(bx + (bw - isz.x) * 0.5f, by + (bh - isz.y) * 0.5f),
+                    IM_COL32(255, 255, 255, 255), "IN");
+    }
     // Right side: PF badge + stamina bar
     char pf[16];
     std::snprintf(pf, sizeof(pf), "PF:%d", p.fouls);
-    dl->AddText(font, 12.5f * s, ImVec2(x0 + w - 48.0f * s, y0 + 7.0f * s), IM_COL32(215, 222, 232, 255), pf);
+    if (!highlightNew) dl->AddText(font, 12.5f * s, ImVec2(x0 + w - 48.0f * s, y0 + 7.0f * s), IM_COL32(215, 222, 232, 255), pf);
     const float barW = 58.0f * s, barH = 5.0f * s;
     const float bx0 = x0 + w - barW - 8.0f * s, by0 = y0 + h - 12.0f * s;
     dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + barW, by0 + barH), IM_COL32(46, 52, 64, 255), 2.5f * s);
@@ -250,7 +269,7 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     if (!g_subMenu.open) return;
 
     const double now = ImGui::GetTime();
-    if (cb.refresh && (now - g_subMenu.lastRefreshAt) >= 0.60) {
+    if (cb.refresh && (now - g_subMenu.lastRefreshAt) >= 1.00) {
         g_subMenu.lastRefreshAt = now;
         cb.refresh(g_subMenu);
     }
@@ -301,7 +320,8 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     float ry = ly + 18.0f * s;
     for (int i = 0; i < kSubMaxCourt; ++i) {
         g_subMenu.cRowX0[i] = lx; g_subMenu.cRowY0[i] = ry; g_subMenu.cRowX1[i] = lx + colW; g_subMenu.cRowY1[i] = ry + rowH;
-        SubMenu_DrawRow(dl, font, bold, g_subMenu.court[i], lx, ry, colW, rowH, s, g_subMenu.selOut == i, true, false);
+        const bool isNewIn = (g_subMenu.highlightInPd && g_subMenu.court[i].pd == g_subMenu.highlightInPd && now < g_subMenu.highlightUntil);
+        SubMenu_DrawRow(dl, font, bold, g_subMenu.court[i], lx, ry, colW, rowH, s, g_subMenu.selOut == i, true, false, isNewIn);
         ry += rowH + rowGap;
     }
     // Scrollable, scissor-clipped BENCH column (fixes dead touch + exposes all rotation players)
@@ -355,7 +375,9 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     // Footer
     const float fy = y0 + ch - 42.0f * s;
     char status[64];
-    if (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0) {
+    if (now < g_subMenu.highlightUntil && g_subMenu.highlightName[0] && g_subMenu.selOut < 0 && g_subMenu.selIn < 0) {
+        std::snprintf(status, sizeof(status), "LINEUP UPDATED • %s IN", g_subMenu.highlightName);
+    } else if (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0) {
         std::snprintf(status, sizeof(status), "#%d %s  ->  #%d %s",
                       g_subMenu.court[g_subMenu.selOut].jersey, g_subMenu.court[g_subMenu.selOut].lastName,
                       g_subMenu.bench[g_subMenu.selIn].jersey, g_subMenu.bench[g_subMenu.selIn].lastName);

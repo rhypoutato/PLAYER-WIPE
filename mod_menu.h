@@ -19,6 +19,7 @@ struct ModConfig {
     bool playerWipe  = true;
     bool subMenu     = true;
     bool compactMode = false;
+    int  scorebugStyle = 0; // 0 = 2K27, 1 = NBC Peacock, 2 = Prime Video
 };
 
 struct ModMenuState {
@@ -30,6 +31,7 @@ struct ModMenuState {
     float panX0  = 0, panY0  = 0, panX1  = 0, panY1  = 0;
     float closeX0 = 0, closeY0 = 0, closeX1 = 0, closeY1 = 0;
     float rowX0[10]{}, rowY0[10]{}, rowX1[10]{}, rowY1[10]{};
+    float styX0 = 0, styY0 = 0, styX1 = 0, styY1 = 0;
     float rstX0 = 0, rstY0 = 0, rstX1 = 0, rstY1 = 0;
     float savX0 = 0, savY0 = 0, savX1 = 0, savY1 = 0;
 };
@@ -61,7 +63,8 @@ inline void ModCfg_Save() {
             "halftime=%d\n"
             "playerWipe=%d\n"
             "subMenu=%d\n"
-            "compactMode=%d\n",
+            "compactMode=%d\n"
+            "scorebugStyle=%d\n",
             g_cfg.scorebug ? 1 : 0,
             g_cfg.shotClock ? 1 : 0,
             g_cfg.insights ? 1 : 0,
@@ -71,7 +74,8 @@ inline void ModCfg_Save() {
             g_cfg.halftime ? 1 : 0,
             g_cfg.playerWipe ? 1 : 0,
             g_cfg.subMenu ? 1 : 0,
-            g_cfg.compactMode ? 1 : 0);
+            g_cfg.compactMode ? 1 : 0,
+            std::clamp(g_cfg.scorebugStyle, 0, 2));
         std::fclose(f);
         return;
     }
@@ -97,6 +101,7 @@ inline void ModCfg_Load() {
         else if (std::strcmp(k, "playerWipe") == 0)  g_cfg.playerWipe = b;
         else if (std::strcmp(k, "subMenu") == 0)     g_cfg.subMenu = b;
         else if (std::strcmp(k, "compactMode") == 0) g_cfg.compactMode = b;
+        else if (std::strcmp(k, "scorebugStyle") == 0) g_cfg.scorebugStyle = std::clamp(v, 0, 2);
     }
     std::fclose(f);
 }
@@ -151,6 +156,10 @@ inline bool ModMenu_HandleTouch(float x, float y, int action) {
             g_modMenu.touchDown = true;
             if (modmenu_detail::Hit(x, y, g_modMenu.closeX0, g_modMenu.closeY0, g_modMenu.closeX1, g_modMenu.closeY1)) {
                 g_modMenu.open = false;
+                return true;
+            }
+            if (modmenu_detail::Hit(x, y, g_modMenu.styX0, g_modMenu.styY0, g_modMenu.styX1, g_modMenu.styY1)) {
+                g_cfg.scorebugStyle = (g_cfg.scorebugStyle + 1) % 3;
                 return true;
             }
             for (int i = 0; i < 10; ++i) {
@@ -223,7 +232,7 @@ inline void ModMenu_Draw(bool allowGear) {
     const float hdrH = 48.0f * s;
     const float ftrH = 50.0f * s;
     const float pad  = 10.0f * s;
-    const float h  = hdrH + 10.0f * rowH + 9.0f * 5.0f * s + ftrH + pad * 2.0f;
+    const float h  = hdrH + 11.0f * rowH + 10.0f * 5.0f * s + ftrH + pad * 2.0f;
     g_modMenu.panX0 = x0; g_modMenu.panY0 = y0; g_modMenu.panX1 = x0 + w; g_modMenu.panY1 = y0 + h;
 
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), IM_COL32(16, 19, 25, 246), 10.0f * s);
@@ -261,6 +270,27 @@ inline void ModMenu_Draw(bool allowGear) {
                           on ? IM_COL32(34, 211, 238, 255) : IM_COL32(62, 68, 82, 255), swH * 0.5f);
         const float knobX = on ? (sx0 + swW - swH * 0.5f) : (sx0 + swH * 0.5f);
         dl->AddCircleFilled(ImVec2(knobX, sy0 + swH * 0.5f), swH * 0.36f, IM_COL32(255, 255, 255, 255), 16);
+        ry += rowH + 5.0f * s;
+    }
+
+    // Scorebug Style switcher row (2K27 / NBC / PRIME)
+    {
+        const float rx0 = x0 + pad, rx1 = x0 + w - pad;
+        g_modMenu.styX0 = rx0; g_modMenu.styY0 = ry;
+        g_modMenu.styX1 = rx1; g_modMenu.styY1 = ry + rowH;
+        dl->AddRectFilled(ImVec2(rx0, ry), ImVec2(rx1, ry + rowH), IM_COL32(28, 34, 46, 255), 6.0f * s);
+        dl->AddRect(ImVec2(rx0, ry), ImVec2(rx1, ry + rowH), IM_COL32(255, 255, 255, 42), 6.0f * s, 0, 1.0f * s);
+        dl->AddText(font, 17.0f * s, ImVec2(rx0 + 12.0f * s, ry + 10.0f * s), IM_COL32(242, 245, 250, 255), "SB Style");
+        const char* stName = (g_cfg.scorebugStyle == 1) ? "NBC" : (g_cfg.scorebugStyle == 2) ? "PRIME" : "2K27";
+        const ImU32 stCol  = (g_cfg.scorebugStyle == 1) ? IM_COL32(245, 158, 11, 255)
+                           : (g_cfg.scorebugStyle == 2) ? IM_COL32(59, 130, 246, 255)
+                                                        : IM_COL32(224, 52, 62, 255);
+        const float bw = 78.0f * s, bh = 24.0f * s;
+        const float bx0 = rx1 - bw - 10.0f * s, by0 = ry + (rowH - bh) * 0.5f;
+        dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw, by0 + bh), stCol, 5.0f * s);
+        const ImVec2 stSz = bold->CalcTextSizeA(13.5f * s, FLT_MAX, 0.0f, stName);
+        dl->AddText(bold, 13.5f * s, ImVec2(bx0 + (bw - stSz.x) * 0.5f, by0 + (bh - stSz.y) * 0.5f),
+                    IM_COL32(255, 255, 255, 255), stName);
         ry += rowH + 5.0f * s;
     }
 
