@@ -105,7 +105,8 @@ inline CachedTexture Wipe_GetTexture(const char* dir, const char* dirAlt, const 
     CachedTexture tex{};
     tex.tried = true;
 
-    if (g_texCache.size() >= 128) Wipe_ClearTexCache();
+    // Avoid destructive mid-frame GL texture clears while ImGui holds live IDs
+    if (g_texCache.size() >= 512) return tex;
 
     char path[256];
     std::snprintf(path, sizeof(path), "%s%s.png", dir, safe.c_str());

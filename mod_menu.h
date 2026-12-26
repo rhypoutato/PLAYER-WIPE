@@ -19,7 +19,7 @@ struct ModConfig {
     bool playerWipe  = true;
     bool subMenu     = true;
     bool compactMode = false;
-    int  scorebugStyle = 0; // 0 = 2K27, 1 = NBC Peacock, 2 = FanDuel, 3 = 2K25 Ribbon
+    int  scorebugStyle = 0; // 0 = 2K27, 1 = NBC Peacock, 2 = Sportsnet, 3 = 2K25 Ribbon
 };
 
 struct ModMenuState {
@@ -273,7 +273,7 @@ inline void ModMenu_Draw(bool allowGear) {
         ry += rowH + 5.0f * s;
     }
 
-    // Scorebug Style switcher row (2K27 / NBC / FANDUEL / 2K25)
+    // Scorebug Style switcher row (2K27 / NBC / SPORTSNET / 2K25)
     {
         const float rx0 = x0 + pad, rx1 = x0 + w - pad;
         g_modMenu.styX0 = rx0; g_modMenu.styY0 = ry;
@@ -281,7 +281,7 @@ inline void ModMenu_Draw(bool allowGear) {
         dl->AddRectFilled(ImVec2(rx0, ry), ImVec2(rx1, ry + rowH), IM_COL32(28, 34, 46, 255), 6.0f * s);
         dl->AddRect(ImVec2(rx0, ry), ImVec2(rx1, ry + rowH), IM_COL32(255, 255, 255, 42), 6.0f * s, 0, 1.0f * s);
         dl->AddText(font, 17.0f * s, ImVec2(rx0 + 12.0f * s, ry + 10.0f * s), IM_COL32(242, 245, 250, 255), "SB Style");
-        const char* stName = (g_cfg.scorebugStyle == 1) ? "NBC" : (g_cfg.scorebugStyle == 2) ? "FANDUEL" : (g_cfg.scorebugStyle == 3) ? "2K25" : "2K27";
+        const char* stName = (g_cfg.scorebugStyle == 1) ? "NBC" : (g_cfg.scorebugStyle == 2) ? "SPORTSNET" : (g_cfg.scorebugStyle == 3) ? "2K25" : "2K27";
         const ImU32 stCol  = (g_cfg.scorebugStyle == 1) ? IM_COL32(245, 158, 11, 255)
                            : (g_cfg.scorebugStyle == 2) ? IM_COL32(0, 168, 255, 255)
                            : (g_cfg.scorebugStyle == 3) ? IM_COL32(236, 240, 246, 255)
