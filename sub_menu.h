@@ -186,18 +186,21 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
     if (sz.x <= 1.0f || sz.y <= 1.0f) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const float s = std::min(sz.x / 1344.0f, sz.y / 756.0f);
+    const float s = std::clamp(std::min(sz.x / 1344.0f, sz.y / 756.0f), 0.55f, 2.20f);
+    const float margin = 20.0f * s;
     ImFont* font  = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : ImGui::GetFont();
     ImFont* bold  = g_wipeNameFont ? g_wipeNameFont : font;
 
-    // Top-left compact SUBS pill (live gameplay only)
-    const float px0 = 20.0f * s, py0 = 18.0f * s, pw = 96.0f * s, ph = 34.0f * s;
+    // Upper-right compact SUBS pill (live gameplay only, clear of top-left 2K27 watermark)
+    const float pw = 98.0f * s, ph = 34.0f * s;
+    const float px0 = sz.x - margin - pw, py0 = margin;
     g_subMenu.pillX0 = px0; g_subMenu.pillY0 = py0;
     g_subMenu.pillX1 = px0 + pw; g_subMenu.pillY1 = py0 + ph;
     dl->AddRectFilled(ImVec2(px0, py0), ImVec2(px0 + pw, py0 + ph), IM_COL32(20, 23, 30, 232), ph * 0.5f);
     dl->AddRect(ImVec2(px0, py0), ImVec2(px0 + pw, py0 + ph),
                 g_subMenu.open ? IM_COL32(224, 52, 62, 255) : IM_COL32(255, 255, 255, 96), ph * 0.5f, 0, 1.3f * s);
-    dl->AddText(bold, 15.0f * s, ImVec2(px0 + 24.0f * s, py0 + 9.0f * s), IM_COL32(255, 255, 255, 255), "SUBS");
+    const ImVec2 pillTxtSz = bold->CalcTextSizeA(15.0f * s, FLT_MAX, 0.0f, "SUBS");
+    dl->AddText(bold, 15.0f * s, ImVec2(px0 + (pw - pillTxtSz.x) * 0.5f, py0 + (ph - pillTxtSz.y) * 0.5f), IM_COL32(255, 255, 255, 255), "SUBS");
 
     if (!g_subMenu.open) return;
 
@@ -207,11 +210,11 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
         cb.refresh(g_subMenu);
     }
 
-    // Compact lower-center floating card (~54% width)
-    const float cw = 724.0f * s;
-    const float ch = 358.0f * s;
-    const float x0 = (sz.x - cw) * 0.5f;
-    const float y0 = sz.y - ch - 118.0f * s;
+    // Upper-right compact floating card (clear of 2K27, scorebug & bottom-right controls)
+    const float cw = std::min(640.0f * s, sz.x * 0.62f);
+    const float ch = std::min(346.0f * s, sz.y - (py0 + ph + 16.0f * s) - 24.0f * s);
+    const float x0 = std::max(margin, sz.x - margin - cw);
+    const float y0 = py0 + ph + 10.0f * s;
     g_subMenu.panX0 = x0; g_subMenu.panY0 = y0; g_subMenu.panX1 = x0 + cw; g_subMenu.panY1 = y0 + ch;
 
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + cw, y0 + ch), IM_COL32(16, 19, 25, 246), 10.0f * s);
@@ -230,7 +233,9 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     const float ax1 = x0 + cw - 44.0f * s, ax0 = ax1 - 88.0f * s, ay0 = y0 + 10.0f * s, ay1 = ay0 + 26.0f * s;
     g_subMenu.autoX0 = ax0; g_subMenu.autoY0 = ay0; g_subMenu.autoX1 = ax1; g_subMenu.autoY1 = ay1;
     dl->AddRectFilled(ImVec2(ax0, ay0), ImVec2(ax1, ay1), g_subMenu.autoSubs ? IM_COL32(16, 185, 129, 255) : IM_COL32(58, 64, 78, 255), 13.0f * s);
-    dl->AddText(bold, 13.0f * s, ImVec2(ax0 + 16.0f * s, ay0 + 6.5f * s), IM_COL32(255, 255, 255, 255), g_subMenu.autoSubs ? "AUTO ON" : "AUTO OFF");
+    const char* autoTxt = g_subMenu.autoSubs ? "AUTO ON" : "AUTO OFF";
+    const ImVec2 aTxtSz = bold->CalcTextSizeA(13.0f * s, FLT_MAX, 0.0f, autoTxt);
+    dl->AddText(bold, 13.0f * s, ImVec2(ax0 + (ax1 - ax0 - aTxtSz.x) * 0.5f, ay0 + (ay1 - ay0 - aTxtSz.y) * 0.5f), IM_COL32(255, 255, 255, 255), autoTxt);
 
     // Close X
     const float cx = x0 + cw - 22.0f * s, cy = y0 + 23.0f * s;

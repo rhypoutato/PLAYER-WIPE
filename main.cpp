@@ -1476,35 +1476,35 @@ static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur)
 }
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
-    QueueSbFoulToast("SHOOTING FOUL", "PF", a, 3.6, b);
+    QueueSbFoulToast("SHOOTING FOUL", "PF", b, 3.6, a);
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
     if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
-    QueueSbFoulToast("BLOCKING FOUL", "PF", a, 3.6, b);
+    QueueSbFoulToast("BLOCKING FOUL", "PF", b, 3.6, a);
 }
 static void hooked_EvtGChargeFoul(void* a, void* b) {
     if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", a, 3.6, b);
+    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);
 }
 static void hooked_EvtGCharge(void* a, void* b) {
     if (g_origEvtGCharge) g_origEvtGCharge(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", a, 3.6, b);
+    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);
 }
 static void hooked_EvtGReachFoul(void* a, void* b) {
     if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
-    QueueSbFoulToast("REACHING FOUL", "PF", a, 3.4, b);
+    QueueSbFoulToast("REACHING FOUL", "PF", b, 3.4, a);
 }
 static void hooked_EvtGLooseFoul(void* a, void* b) {
     if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
-    QueueSbFoulToast("LOOSE BALL FOUL", "PF", a, 3.4, b);
+    QueueSbFoulToast("LOOSE BALL FOUL", "PF", b, 3.4, a);
 }
 static void hooked_EvtGOverBack(void* a, void* b) {
     if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
-    QueueSbFoulToast("OVER THE BACK", "PF", a, 3.6, b);
+    QueueSbFoulToast("OVER THE BACK", "PF", b, 3.6, a);
 }
 static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
     if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
-    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", a, 3.8, b);
+    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", b, 3.8, a);
 }
 static void hooked_EvtGTechFoul(void* a) {
     if (g_origEvtGTechFoul) g_origEvtGTechFoul(a);
@@ -1512,7 +1512,7 @@ static void hooked_EvtGTechFoul(void* a) {
 }
 static void hooked_EvtDefOffball(void* a, void* b) {
     if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
-    QueueSbFoulToast("OFF-BALL FOUL", "PF", a, 3.4, b);
+    QueueSbFoulToast("OFF-BALL FOUL", "PF", b, 3.4, a);
 }
 static void hooked_EvtGTravel(void* p) {
     QueueSbViolToast("TRAVELING", 2.8);
@@ -1587,39 +1587,21 @@ static std::atomic<bool>         g_cfgLoaded{false};
 static void SubFillRow(SubPlayerRow& row, const void* pd) {
     row = {};
     if (!IsPlausiblePtr(pd) || !IsMapped(pd, 0x194)) return;
+    SbPlayerSlot slot{};
+    FillSbPlayerSlot(pd, slot);
+    if (!slot.valid) return;
     row.pd    = pd;
     row.valid = true;
-    const char* ln = g_getLastName ? reinterpret_cast<const char*>(g_getLastName(pd)) : nullptr;
-    if (ln && IsPlausiblePtr(ln)) {
-        std::snprintf(row.lastName, sizeof(row.lastName), "%s", ln);
-        for (int i = 0; row.lastName[i]; ++i)
-            row.lastName[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(row.lastName[i])));
-    } else {
-        std::snprintf(row.lastName, sizeof(row.lastName), "PLAYER");
-    }
-    const char* fn = g_getFirstName ? reinterpret_cast<const char*>(g_getFirstName(pd)) : nullptr;
-    {
-        char tmp[64];
-        std::snprintf(tmp, sizeof(tmp), "%s_%s", (fn && IsPlausiblePtr(fn)) ? fn : "", (ln && IsPlausiblePtr(ln)) ? ln : "");
-        size_t o = 0;
-        for (size_t i = 0; tmp[i] && o + 1 < sizeof(row.portraitKey); ++i) {
-            const unsigned char ch = static_cast<unsigned char>(tmp[i]);
-            if (ch == ' ') row.portraitKey[o++] = '_';
-            else if (ch == '.' || ch == '\'') continue;
-            else row.portraitKey[o++] = static_cast<char>(std::tolower(ch));
-        }
-        row.portraitKey[o] = '\0';
-    }
-    const uint8_t* raw = static_cast<const uint8_t*>(pd);
-    row.jersey = static_cast<int>(raw[0x154]);
-    static const char* kPos[5] = { "PG", "SG", "SF", "PF", "C" };
-    const int pIdx = static_cast<int>(raw[0x156]);
-    std::snprintf(row.pos, sizeof(row.pos), "%s", (pIdx >= 0 && pIdx < 5) ? kPos[pIdx] : "F");
+    std::snprintf(row.lastName, sizeof(row.lastName), "%s", slot.lastName[0] ? slot.lastName : "PLAYER");
+    std::snprintf(row.portraitKey, sizeof(row.portraitKey), "%s", slot.portraitKey);
+    std::snprintf(row.pos, sizeof(row.pos), "%s", slot.pos[0] ? slot.pos : "F");
+    row.jersey = slot.jersey;
     if (g_getPlayerFouls) {
         const int f = g_getPlayerFouls(pd);
         row.fouls = (f >= 0 && f <= 10) ? f : 0;
     }
     row.energy = 1.0f;
+    const uint8_t* raw = static_cast<const uint8_t*>(pd);
     if (g_subGetEnergy && IsMapped(raw + 0x50, sizeof(void*))) {
         const void* inner = *reinterpret_cast<const void* const*>(raw + 0x50);
         if (IsPlausiblePtr(inner) && IsMapped(inner, 0x1734)) {
@@ -1637,7 +1619,36 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
     for (int i = 0; i < kSubMaxBench; ++i) st.bench[i] = {};
     st.benchCount = 0;
 
-    if (g_subGetCount && g_subGetByIdx) {
+    // Primary: use verified team roster pointer (tb[0xe1] count, roster[0..count-1]) + g_getStarter for on-court 5
+    const void* team = (st.teamIdx == 0) ? (g_getHomeTeam ? g_getHomeTeam() : nullptr)
+                                         : (g_getAwayTeam ? g_getAwayTeam() : nullptr);
+    if (IsPlausiblePtr(team) && IsMapped(team, 0xe2)) {
+        int cIdx = 0;
+        if (g_getStarter) {
+            for (int i = 0; i < kSubMaxCourt; ++i) {
+                const void* pd = g_getStarter(team, i);
+                if (IsPlausiblePtr(pd) && IsMapped(pd, 0x194)) SubFillRow(st.court[cIdx++], pd);
+            }
+        }
+        const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
+        const int total = std::clamp(static_cast<int>(tb[0xe1]), 0, 20);
+        const void* const* roster = reinterpret_cast<const void* const*>(tb);
+        int bIdx = 0;
+        for (int i = 0; i < total; ++i) {
+            const void* rp = roster[i];
+            if (!IsPlausiblePtr(rp) || !IsMapped(rp, 0x194)) continue;
+            bool onCourt = false;
+            for (int c = 0; c < kSubMaxCourt; ++c) {
+                if (st.court[c].valid && st.court[c].pd == rp) { onCourt = true; break; }
+            }
+            if (onCourt) continue;
+            if (cIdx < kSubMaxCourt) SubFillRow(st.court[cIdx++], rp);
+            else if (bIdx < kSubMaxBench) SubFillRow(st.bench[bIdx++], rp);
+        }
+        st.benchCount = bIdx;
+    }
+    // Fallback: SubstituteMenu lineup getters if team pointer had no players
+    if (!st.court[0].valid && g_subGetCount && g_subGetByIdx) {
         const int n0 = std::clamp(g_subGetCount(st.teamIdx), 0, 15);
         int cIdx = 0, bIdx = 0;
         for (int i = 0; i < n0; ++i) {
@@ -1647,15 +1658,6 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
             else if (bIdx < kSubMaxBench) SubFillRow(st.bench[bIdx++], pd);
         }
         st.benchCount = bIdx;
-    }
-    if (!st.court[0].valid && g_getHomeTeam && g_getStarter) {
-        const void* team = (st.teamIdx == 0) ? g_getHomeTeam() : (g_getAwayTeam ? g_getAwayTeam() : nullptr);
-        if (IsPlausiblePtr(team) && IsMapped(team, 0xe2)) {
-            for (int i = 0; i < kSubMaxCourt; ++i) {
-                const void* pd = g_getStarter(team, i);
-                if (IsPlausiblePtr(pd)) SubFillRow(st.court[i], pd);
-            }
-        }
     }
 }
 
@@ -2360,10 +2362,17 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                     if (pick == 4) {
                         // Quarter scoreline
                         const int qIdx = std::clamp(g_sb.quarter - 1, 0, 3);
-                        const int qA = g_qFilled[qIdx] ? g_qAway[qIdx] : g_sb.away.score;
-                        const int qH = g_qFilled[qIdx] ? g_qHome[qIdx] : g_sb.home.score;
+                        int prevA = 0, prevH = 0;
+                        bool prevOk = true;
+                        for (int qi = 0; qi < qIdx; ++qi) {
+                            if (g_qFilled[qi]) { prevA += g_qAway[qi]; prevH += g_qHome[qi]; }
+                            else prevOk = false;
+                        }
+                        const int qA = g_qFilled[qIdx] ? g_qAway[qIdx] : (prevOk ? std::max(0, g_sb.away.score - prevA) : g_sb.away.score);
+                        const int qH = g_qFilled[qIdx] ? g_qHome[qIdx] : (prevOk ? std::max(0, g_sb.home.score - prevH) : g_sb.home.score);
                         char hdr[48], l1[64], l2[64];
-                        std::snprintf(hdr, sizeof(hdr), "Q%d PACE", g_sb.quarter);
+                        if (prevOk || qIdx == 0) std::snprintf(hdr, sizeof(hdr), "Q%d SCORE", g_sb.quarter);
+                        else                     std::snprintf(hdr, sizeof(hdr), "GAME SCORE");
                         std::snprintf(l1, sizeof(l1), "%s %d - %d %s", g_sb.away.abbrev, qA, qH, g_sb.home.abbrev);
                         std::snprintf(l2, sizeof(l2), "TEAM FOULS: %s %d  |  %s %d",
                                       g_sb.away.abbrev, g_sb.away.fouls, g_sb.home.abbrev, g_sb.home.fouls);
@@ -2531,10 +2540,17 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                     // 3 / fallback: Quarter Pace & Team Fouls
                     if (!fired) {
                         const int qIdx = std::clamp(g_sb.quarter - 1, 0, 3);
-                        const int qA = g_qFilled[qIdx] ? g_qAway[qIdx] : g_sb.away.score;
-                        const int qH = g_qFilled[qIdx] ? g_qHome[qIdx] : g_sb.home.score;
+                        int prevA = 0, prevH = 0;
+                        bool prevOk = true;
+                        for (int qi = 0; qi < qIdx; ++qi) {
+                            if (g_qFilled[qi]) { prevA += g_qAway[qi]; prevH += g_qHome[qi]; }
+                            else prevOk = false;
+                        }
+                        const int qA = g_qFilled[qIdx] ? g_qAway[qIdx] : (prevOk ? std::max(0, g_sb.away.score - prevA) : g_sb.away.score);
+                        const int qH = g_qFilled[qIdx] ? g_qHome[qIdx] : (prevOk ? std::max(0, g_sb.home.score - prevH) : g_sb.home.score);
                         char hdr[48], l1[64], l2[64];
-                        std::snprintf(hdr, sizeof(hdr), "Q%d PACE", g_sb.quarter);
+                        if (prevOk || qIdx == 0) std::snprintf(hdr, sizeof(hdr), "Q%d SCORE", g_sb.quarter);
+                        else                     std::snprintf(hdr, sizeof(hdr), "GAME SCORE");
                         std::snprintf(l1, sizeof(l1), "%s %d - %d %s", g_sb.away.abbrev, qA, qH, g_sb.home.abbrev);
                         std::snprintf(l2, sizeof(l2), "TEAM FOULS: %s %d  |  %s %d",
                                       g_sb.away.abbrev, g_sb.away.fouls, g_sb.home.abbrev, g_sb.home.fouls);

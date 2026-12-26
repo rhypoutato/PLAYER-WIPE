@@ -192,14 +192,15 @@ inline void ModMenu_Draw(bool allowGear) {
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
     if (sz.x <= 1.0f || sz.y <= 1.0f) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const float s = std::min(sz.x / 1344.0f, sz.y / 756.0f);
+    const float s = std::clamp(std::min(sz.x / 1344.0f, sz.y / 756.0f), 0.55f, 2.20f);
+    const float margin = 20.0f * s;
     ImFont* font  = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : ImGui::GetFont();
     ImFont* bold  = g_wipeNameFont ? g_wipeNameFont : font;
 
-    // Top-left circular gear button (Pause / Main Menu only)
+    // Upper-right circular gear button (Pause / Main Menu only)
     const float gR  = 25.0f * s;
-    const float gCx = 46.0f * s;
-    const float gCy = 46.0f * s;
+    const float gCx = sz.x - margin - gR;
+    const float gCy = margin + gR;
     g_modMenu.gearX0 = gCx - gR - 6.0f * s;
     g_modMenu.gearY0 = gCy - gR - 6.0f * s;
     g_modMenu.gearX1 = gCx + gR + 6.0f * s;
@@ -213,10 +214,10 @@ inline void ModMenu_Draw(bool allowGear) {
 
     if (!g_modMenu.open) return;
 
-    // Compact vertical drawer directly below gear (~24% width)
-    const float x0 = 20.0f * s;
-    const float y0 = 84.0f * s;
-    const float w  = 312.0f * s;
+    // Compact vertical drawer anchored under upper-right gear (~24% width)
+    const float w  = std::min(312.0f * s, sz.x * 0.42f);
+    const float x0 = std::max(margin, sz.x - margin - w);
+    const float y0 = gCy + gR + 12.0f * s;
     const float rowH = 38.0f * s;
     const float hdrH = 48.0f * s;
     const float ftrH = 50.0f * s;
