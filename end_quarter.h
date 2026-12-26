@@ -225,7 +225,7 @@ inline ImU32 LiftTextColor(ImU32 col) {
 inline void EndQuarter_Draw() {
     if (!g_eq.active) return;
     const double elapsed = ImGui::GetTime() - g_eq.start;
-    const double maxDur  = g_eq.data.isStart ? 1.9 : kEqMaxSec;
+    const double maxDur  = g_eq.data.isStart ? 5.8 : kEqMaxSec;
     if (elapsed < 0.0 || elapsed >= maxDur) { g_eq.active = false; return; }
 
     const double inDur   = g_eq.data.isStart ? 0.18 : 0.30;
@@ -239,8 +239,8 @@ inline void EndQuarter_Draw() {
 
     if (!g_eqTex.loaded) {
         g_eqTex.loaded   = true;
-        g_eqTex.awayLogo = Wipe_LoadTeamLogo(g_eq.data.away.logoKey, g_eq.data.away.teamName);
-        g_eqTex.homeLogo = Wipe_LoadTeamLogo(g_eq.data.home.logoKey, g_eq.data.home.teamName);
+        g_eqTex.awayLogo = Wipe_LoadTeamLogo3D(g_eq.data.away.logoKey, g_eq.data.away.teamName);
+        g_eqTex.homeLogo = Wipe_LoadTeamLogo3D(g_eq.data.home.logoKey, g_eq.data.home.teamName);
         g_eqTex.nba      = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
     }
 
@@ -263,130 +263,145 @@ inline void EndQuarter_Draw() {
     const QuarterReportData& d = g_eq.data;
     ImU32 awayCol = 0, homeCol = 0;
     report_detail::PickTeamColors(d.away, d.home, awayCol, homeCol);
-    const ImU32 aBase    = d.away.primary ? d.away.primary : awayCol;
-    const ImU32 hBase    = d.home.primary ? d.home.primary : homeCol;
-    const ImU32 awayText = LiftTextColor(awayCol);
-    const ImU32 homeText = LiftTextColor(homeCol);
-    const ImU32 kWhite   = IM_COL32(255, 255, 255, 255);
-    const ImU32 kInk     = IM_COL32(16, 18, 24, 255);
+    const ImU32 aBase  = d.away.primary ? d.away.primary : awayCol;
+    const ImU32 hBase  = d.home.primary ? d.home.primary : homeCol;
+    const ImU32 kWhite = IM_COL32(255, 255, 255, 255);
+    const ImU32 kGold  = IM_COL32(246, 206, 86, 255);
+    const ImU32 kInk   = IM_COL32(16, 18, 24, 255);
 
-    // Option A Framed Broadcast Card with oversized overlapping logos
-    const float mL = 104.0f, mR = 1240.0f;
-    const float barTop = 582.0f + slide;
-    const float subTop = 678.0f + slide;
-    const float barBot = 724.0f + slide;
-    const float cardR  = 11.0f * c.s;
+    // Quarter Option B: full-width bold team-color split wings + dark obsidian center shield
+    // Raise isStart slightly higher with a dark bottom skirt to completely cover stock START OF 2ND QTR bar
+    const float fullL  = -c.ox / c.s;
+    const float fullR  = (sz.x - c.ox) / c.s;
+    const float scrBot = (sz.y - c.oy) / c.s + 4.0f;
+    const float yLift  = d.isStart ? 38.0f : 0.0f;
+    const float barTop = 554.0f - yLift + slide;
+    const float subTop = 684.0f - yLift + slide;
+    const float barBot = 724.0f - yLift + slide;
+    const float midX   = 672.0f;
     const float midY   = (barTop + subTop) * 0.5f;
 
-    // Soft outer drop shadow
-    c.dl->AddRectFilled(c.P(mL, barTop + 6.0f), c.P(mR, barBot + 7.0f),
-                        c.C(IM_COL32(0, 0, 0, 150)), cardR);
+    // Soft top drop shadow above wings
+    c.dl->AddRectFilledMultiColor(
+        c.P(fullL, barTop - 22.0f), c.P(fullR, barTop),
+        c.C(IM_COL32(0, 0, 0, 0)), c.C(IM_COL32(0, 0, 0, 0)),
+        c.C(IM_COL32(0, 0, 0, 120)), c.C(IM_COL32(0, 0, 0, 120)));
 
-    // Rounded card shell + bottom dark sub-strip
-    c.dl->AddRectFilled(c.P(mL, barTop), c.P(mR, subTop),
-                        c.C(IM_COL32(20, 24, 32, 248)), cardR, ImDrawFlags_RoundCornersTop);
-    c.dl->AddRectFilled(c.P(mL, subTop), c.P(mR, barBot),
-                        c.C(IM_COL32(11, 13, 19, 252)), cardR, ImDrawFlags_RoundCornersBottom);
+    // Full-width split team-color wings
+    c.dl->AddRectFilled(c.P(fullL, barTop), c.P(midX, subTop), c.C(aBase));
+    c.dl->AddRectFilled(c.P(midX, barTop), c.P(fullR, subTop), c.C(hBase));
 
-    // Solid single-color slanted team wings inside card
-    const float aInTop = 492.0f, aInBot = 534.0f;
-    const float hInTop = 852.0f, hInBot = 810.0f;
-    const ImVec2 lWing[4] = { c.P(mL, barTop), c.P(aInTop, barTop),
-                              c.P(aInBot, subTop), c.P(mL, subTop) };
-    c.dl->AddConvexPolyFilled(lWing, 4, c.C(aBase));
-    const ImVec2 rWing[4] = { c.P(hInTop, barTop), c.P(mR, barTop),
-                              c.P(mR, subTop), c.P(hInBot, subTop) };
-    c.dl->AddConvexPolyFilled(rWing, 4, c.C(hBase));
+    // Subtle darker bottom-edge vignette inside each wing for broadcast contrast
+    c.dl->AddRectFilledMultiColor(
+        c.P(fullL, barTop), c.P(midX, subTop),
+        c.C(IM_COL32(255, 255, 255, 18)), c.C(IM_COL32(0, 0, 0, 0)),
+        c.C(IM_COL32(0, 0, 0, 72)), c.C(IM_COL32(0, 0, 0, 96)));
+    c.dl->AddRectFilledMultiColor(
+        c.P(midX, barTop), c.P(fullR, subTop),
+        c.C(IM_COL32(0, 0, 0, 0)), c.C(IM_COL32(255, 255, 255, 18)),
+        c.C(IM_COL32(0, 0, 0, 96)), c.C(IM_COL32(0, 0, 0, 72)));
 
-    // Crisp inner hairline vertical center divider between scores
-    c.dl->AddLine(c.P(672.0f, barTop + 26.0f), c.P(672.0f, subTop - 10.0f),
-                  c.C(kWhite, 0.22f), 1.5f * c.s);
-    c.dl->AddLine(c.P(mL, subTop), c.P(mR, subTop), c.C(kWhite, 0.16f), 1.0f * c.s);
+    // Diagonal highlight facets on outer edges matching Option B mockup
+    const ImVec2 lFacet[4] = { c.P(fullL, barTop + 6.0f), c.P(fullL + 135.0f, barTop + 6.0f),
+                               c.P(fullL + 55.0f, subTop), c.P(fullL, subTop) };
+    const ImVec2 rFacet[4] = { c.P(fullR - 135.0f, barTop + 6.0f), c.P(fullR, barTop + 6.0f),
+                               c.P(fullR, subTop), c.P(fullR - 55.0f, subTop) };
+    c.dl->AddConvexPolyFilled(lFacet, 4, c.C(IM_COL32(255, 255, 255, 24)));
+    c.dl->AddConvexPolyFilled(rFacet, 4, c.C(IM_COL32(255, 255, 255, 24)));
 
-    // Glowing split team top trim along upper border
-    c.dl->AddLine(c.P(mL + 10.0f, barTop + 1.5f), c.P(672.0f, barTop + 1.5f), c.C(awayCol), 3.0f * c.s);
-    c.dl->AddLine(c.P(672.0f, barTop + 1.5f), c.P(mR - 10.0f, barTop + 1.5f), c.C(homeCol), 3.0f * c.s);
+    // Crisp top hairline highlight along wings
+    c.dl->AddLine(c.P(fullL, barTop + 1.0f), c.P(fullR, barTop + 1.0f), c.C(kWhite, 0.36f), 1.8f * c.s);
 
-    // Crisp outer hairline border
-    c.dl->AddRect(c.P(mL, barTop), c.P(mR, barBot), c.C(kWhite, 0.34f), cardR, 0, 1.3f * c.s);
+    // Full-width slim dark footer bar + flush bottom skirt (covers stock START OF 2ND QTR edge)
+    c.dl->AddRectFilled(c.P(fullL, subTop), c.P(fullR, scrBot), c.C(IM_COL32(12, 14, 20, 254)));
+    c.dl->AddLine(c.P(fullL, subTop), c.P(fullR, subTop), c.C(kWhite, 0.24f), 1.2f * c.s);
 
-    // Elevated centered dark 2K27 tab + crisp white quarter pill sitting on top edge
-    const float tabW = 196.0f, tabH = 44.0f, tabTop = barTop - 36.0f;
-    const float tabL = 672.0f - tabW * 0.5f, tabR = 672.0f + tabW * 0.5f;
-    c.dl->AddRectFilled(c.P(tabL, tabTop), c.P(tabR, tabTop + tabH),
-                        c.C(IM_COL32(22, 26, 35, 255)), 8.0f * c.s, ImDrawFlags_RoundCornersTop);
-    c.dl->AddRect(c.P(tabL, tabTop), c.P(tabR, tabTop + tabH),
-                  c.C(kWhite, 0.28f), 8.0f * c.s, ImDrawFlags_RoundCornersTop, 1.2f * c.s);
-    report_detail::DrawLogoLockup(c, big, g_eqTex.nba, 672.0f, tabTop + 18.0f, 30.0f, alpha);
+    // Bold matte obsidian center trapezoid shield (angled inward downward)
+    const float shTopW = 286.0f, shBotW = 236.0f;
+    const float shTop  = barTop - 22.0f;
+    const float shBot  = subTop + 12.0f;
+    const ImVec2 shOut[4] = {
+        c.P(midX - shTopW * 0.5f - 4.0f, shTop - 3.0f), c.P(midX + shTopW * 0.5f + 4.0f, shTop - 3.0f),
+        c.P(midX + shBotW * 0.5f + 3.0f, shBot + 3.0f), c.P(midX - shBotW * 0.5f - 3.0f, shBot + 3.0f)
+    };
+    const ImVec2 shIn[4] = {
+        c.P(midX - shTopW * 0.5f, shTop), c.P(midX + shTopW * 0.5f, shTop),
+        c.P(midX + shBotW * 0.5f, shBot), c.P(midX - shBotW * 0.5f, shBot)
+    };
+    c.dl->AddConvexPolyFilled(shOut, 4, c.C(IM_COL32(0, 0, 0, 145)));
+    c.dl->AddConvexPolyFilled(shIn, 4, c.C(IM_COL32(18, 20, 26, 255)));
+    c.dl->AddPolyline(shIn, 4, c.C(kWhite, 0.30f), ImDrawFlags_Closed, 1.4f * c.s);
 
+    // Center shield contents: bold NBA 2K27 lockup + gold/white END OF 1ST / START OF 2ND
+    if (g_eqTex.nba.id != 0) {
+        const float nbaH = 54.0f * c.s;
+        wipe_detail::DrawLogo(c.dl, g_eqTex.nba, c.P(midX - 74.0f, shTop + 44.0f).x,
+                              c.P(midX - 74.0f, shTop + 44.0f).y, nbaH, alpha);
+        big.Text("2K27", midX + 24.0f, shTop + 16.0f, 58.0f, 1.4f, kWhite, 0.5f, shTopW - 88.0f, true);
+    } else {
+        big.Text("2K27", midX, shTop + 16.0f, 60.0f, 1.4f, kWhite, 0.5f, shTopW - 24.0f, true);
+    }
     const bool tied = (d.away.score == d.home.score);
-    const char* pillTxt = report_detail::QuarterLabel(d.quarter, d.isStart, tied);
-    const float pillW = 216.0f, pillH = 34.0f, pillY = barTop - 4.0f;
-    c.dl->AddRectFilled(c.P(672.0f - pillW * 0.5f, pillY), c.P(672.0f + pillW * 0.5f, pillY + pillH),
-                        c.C(kWhite), 17.0f * c.s);
-    hud.Text(pillTxt, 672.0f, pillY + 6.5f, 21.0f, 0.7f, kInk, 0.5f, pillW - 18.0f, true);
+    const char* qTxt = report_detail::QuarterLabel(d.quarter, d.isStart, tied);
+    c.dl->AddLine(c.P(midX - 90.0f, shTop + 86.0f), c.P(midX + 90.0f, shTop + 86.0f),
+                  c.C(kWhite, 0.16f), 1.0f * c.s);
+    big.Text(qTxt, midX, shTop + 98.0f, 34.0f, 1.4f, d.isStart ? kWhite : kGold, 0.5f, shBotW - 20.0f, true);
 
-    // Bold mascot names + large tabular scores
+    // Bold upright condensed mascot names + giant crisp scores
     char awayScoreStr[12], homeScoreStr[12], awayMascot[32], homeMascot[32];
     std::snprintf(awayScoreStr, sizeof(awayScoreStr), "%d", d.away.score);
     std::snprintf(homeScoreStr, sizeof(homeScoreStr), "%d", d.home.score);
     report_detail::MakeMascot(d.away.teamName, d.away.logoKey, awayMascot, sizeof(awayMascot));
     report_detail::MakeMascot(d.home.teamName, d.home.logoKey, homeMascot, sizeof(homeMascot));
 
-    const ImU32 aLabelCol = (lineup_detail::Luma(aBase) > 175.0f) ? kInk : kWhite;
-    const ImU32 hLabelCol = (lineup_detail::Luma(hBase) > 175.0f) ? kInk : kWhite;
-    hud.Text(awayMascot, 388.0f, midY - 19.0f, 35.0f, 1.0f, aLabelCol, 0.5f, 178.0f, true);
-    dig.Text(awayScoreStr, 594.0f, midY - 26.0f, 68.0f, 0.0f, kWhite, 0.5f, 118.0f, true);
+    const ImU32 aLabelCol = (lineup_detail::Luma(aBase) > 180.0f) ? kInk : kWhite;
+    const ImU32 hLabelCol = (lineup_detail::Luma(hBase) > 180.0f) ? kInk : kWhite;
+    big.Text(awayMascot, 310.0f, midY - 26.0f, 56.0f, 1.4f, aLabelCol, 0.5f, 210.0f, true);
+    dig.Text(awayScoreStr, 480.0f, midY - 40.0f, 94.0f, 0.0f, kWhite, 0.5f, 130.0f, true);
 
-    dig.Text(homeScoreStr, 750.0f, midY - 26.0f, 68.0f, 0.0f, kWhite, 0.5f, 118.0f, true);
-    hud.Text(homeMascot, 956.0f, midY - 19.0f, 35.0f, 1.0f, hLabelCol, 0.5f, 178.0f, true);
+    dig.Text(homeScoreStr, 864.0f, midY - 40.0f, 94.0f, 0.0f, kWhite, 0.5f, 130.0f, true);
+    big.Text(homeMascot, 1034.0f, midY - 26.0f, 56.0f, 1.4f, hLabelCol, 0.5f, 210.0f, true);
 
-    // Bottom sub-strip: left leader + boxed Q1-Q4 mini-chips + right leader
+    // Bottom footer strip: left leader + clean Q1-Q4 line score + right leader
     const float subMidY = (subTop + barBot) * 0.5f;
-    const float subTxtY = subMidY - 9.5f;
+    const float subTxtY = subMidY - 9.0f;
 
     if (d.away.leader.valid) {
         char buf[80];
         report_detail::FormatLeaderLine(d.away.leader, buf, sizeof(buf));
-        hud.Text(buf, mL + 150.0f, subTxtY, 17.0f, 0.3f, kWhite, 0.0f, 232.0f, false);
+        hud.Text(buf, 86.0f, subTxtY, 17.5f, 0.3f, kWhite, 0.0f, 290.0f, false);
     }
     if (d.home.leader.valid) {
         char buf[80];
         report_detail::FormatLeaderLine(d.home.leader, buf, sizeof(buf));
-        hud.Text(buf, mR - 150.0f, subTxtY, 17.0f, 0.3f, kWhite, 1.0f, 232.0f, false);
+        hud.Text(buf, 1258.0f, subTxtY, 17.5f, 0.3f, kWhite, 1.0f, 290.0f, false);
     }
 
-    const float chipW = 80.0f, chipH = 28.0f, chipGap = 8.0f;
-    const float chipsTotalW = 4.0f * chipW + 3.0f * chipGap;
-    float qx = 672.0f - chipsTotalW * 0.5f;
+    // Compact Q1 | Q2 | Q3 | Q4 scoreline in footer center
+    char qLine[128] = "";
+    char seg[32];
     for (int i = 0; i < 4; ++i) {
-        char lbl[8], val[16];
-        std::snprintf(lbl, sizeof(lbl), "Q%d", i + 1);
-        if (d.qFilled[i]) std::snprintf(val, sizeof(val), "%d-%d", d.qAway[i], d.qHome[i]);
-        else              std::snprintf(val, sizeof(val), "-");
-        const float cy0 = subMidY - chipH * 0.5f;
-        c.dl->AddRectFilled(c.P(qx, cy0), c.P(qx + chipW, cy0 + chipH),
-                            c.C(d.qFilled[i] ? IM_COL32(34, 41, 56, 255) : IM_COL32(22, 26, 35, 220)),
-                            5.0f * c.s);
-        c.dl->AddRect(c.P(qx, cy0), c.P(qx + chipW, cy0 + chipH),
-                      c.C(kWhite, d.qFilled[i] ? 0.24f : 0.12f), 5.0f * c.s, 0, 1.0f * c.s);
-        hud.Text(lbl, qx + 9.0f, cy0 + 5.5f, 15.5f, 0.2f, IM_COL32(180, 190, 206, 255), 0.0f, 28.0f, false);
-        hud.Text(val, qx + chipW - 9.0f, cy0 + 5.0f, 16.5f, 0.2f,
-                 d.qFilled[i] ? kWhite : IM_COL32(148, 156, 172, 255), 1.0f, 44.0f, d.qFilled[i]);
-        qx += chipW + chipGap;
+        if (i > 0) std::strncat(qLine, "   |   ", sizeof(qLine) - std::strlen(qLine) - 1);
+        if (d.qFilled[i]) {
+            std::snprintf(seg, sizeof(seg), "Q%d: %d-%d", i + 1, d.qAway[i], d.qHome[i]);
+        } else {
+            std::snprintf(seg, sizeof(seg), "Q%d: --", i + 1);
+        }
+        std::strncat(qLine, seg, sizeof(qLine) - std::strlen(qLine) - 1);
     }
+    hud.Text(qLine, midX, subTxtY, 17.5f, 0.5f, IM_COL32(226, 232, 240, 255), 0.5f, 520.0f, true);
 
-    // Oversized team logos breaking boldly past the top, bottom, and outer edges of the card
-    const float bigLogoSz = 158.0f * c.s;
-    const float logoY     = midY + 2.0f;
+    // Much bigger overlapping 3D team logos breaking boldly past the top edge of the wing bar
+    const float bigLogoSz = 236.0f * c.s;
+    const float logoY     = barTop - 4.0f;
     if (g_eqTex.awayLogo.id != 0) {
-        c.dl->AddCircleFilled(c.P(mL + 58.0f, logoY + 4.0f), 60.0f * c.s, c.C(IM_COL32(0, 0, 0, 84)));
-        wipe_detail::DrawLogo(c.dl, g_eqTex.awayLogo, c.P(mL + 58.0f, logoY).x,
-                              c.P(mL + 58.0f, logoY).y, bigLogoSz, alpha);
+        c.dl->AddCircleFilled(c.P(116.0f, logoY + 5.0f), 86.0f * c.s, c.C(IM_COL32(0, 0, 0, 92)));
+        wipe_detail::DrawLogo(c.dl, g_eqTex.awayLogo, c.P(116.0f, logoY).x,
+                              c.P(116.0f, logoY).y, bigLogoSz, alpha);
     }
     if (g_eqTex.homeLogo.id != 0) {
-        c.dl->AddCircleFilled(c.P(mR - 58.0f, logoY + 4.0f), 60.0f * c.s, c.C(IM_COL32(0, 0, 0, 84)));
-        wipe_detail::DrawLogo(c.dl, g_eqTex.homeLogo, c.P(mR - 58.0f, logoY).x,
-                              c.P(mR - 58.0f, logoY).y, bigLogoSz, alpha);
+        c.dl->AddCircleFilled(c.P(1228.0f, logoY + 5.0f), 86.0f * c.s, c.C(IM_COL32(0, 0, 0, 92)));
+        wipe_detail::DrawLogo(c.dl, g_eqTex.homeLogo, c.P(1228.0f, logoY).x,
+                              c.P(1228.0f, logoY).y, bigLogoSz, alpha);
     }
 }
