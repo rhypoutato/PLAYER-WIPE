@@ -1573,8 +1573,15 @@ static GetAutoSubs_t       g_subGetAuto       = nullptr;
 static SetAutoSubs_t       g_subSetAuto       = nullptr;
 
 static AInputQueue_getEvent_t    g_origAInputGetEvent = nullptr;
+using AInputEvent_getType_t     = int32_t (*)(const AInputEvent* event);
+using AMotionEvent_getAction_t  = int32_t (*)(const AInputEvent* motion_event);
+using AMotionEvent_getCoord_t   = float   (*)(const AInputEvent* motion_event, size_t pointer_index);
 static AInputQueue_finishEvent_t g_fnAInputFinish     = nullptr;
+static AInputEvent_getType_t     g_fnInputGetType     = nullptr;
+static AMotionEvent_getAction_t  g_fnMotionGetAction  = nullptr;
+static AMotionEvent_getCoord_t   g_fnMotionGetX       = nullptr;
 static AMotionEvent_getY_t       g_fnMotionGetY       = nullptr;
+static AMotionEvent_getCoord_t   g_fnMotionGetRawY    = nullptr;
 static std::atomic<bool>         g_cfgLoaded{false};
 
 static void SubFillRow(SubPlayerRow& row, const void* pd) {
@@ -1679,18 +1686,19 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
     const int32_t rc = g_origAInputGetEvent ? g_origAInputGetEvent(queue, outEvent) : -1;
     if (rc < 0 || !outEvent || !*outEvent) return rc;
     AInputEvent* ev = *outEvent;
-    if (AInputEvent_getType(ev) != AINPUT_EVENT_TYPE_MOTION) return rc;
+    if (!g_fnInputGetType || !g_fnMotionGetAction || !g_fnMotionGetX) return rc;
+    if (g_fnInputGetType(ev) != AINPUT_EVENT_TYPE_MOTION) return rc;
     if (!g_modMenu.gearShown && !g_modMenu.open && !g_subMenu.pillShown && !g_subMenu.open) return rc;
 
-    const int32_t actionMasked = AMotionEvent_getAction(ev) & AMOTION_EVENT_ACTION_MASK;
+    const int32_t actionMasked = g_fnMotionGetAction(ev) & AMOTION_EVENT_ACTION_MASK;
     int a = -1;
     if (actionMasked == AMOTION_EVENT_ACTION_DOWN || actionMasked == AMOTION_EVENT_ACTION_POINTER_DOWN) a = 0;
     else if (actionMasked == AMOTION_EVENT_ACTION_UP || actionMasked == AMOTION_EVENT_ACTION_POINTER_UP || actionMasked == AMOTION_EVENT_ACTION_CANCEL) a = 1;
     else if (actionMasked == AMOTION_EVENT_ACTION_MOVE) a = 2;
     if (a < 0) return rc;
 
-    const float x = AMotionEvent_getX(ev, 0);
-    const float y = g_fnMotionGetY ? g_fnMotionGetY(ev, 0) : AMotionEvent_getRawY(ev, 0);
+    const float x = g_fnMotionGetX(ev, 0);
+    const float y = g_fnMotionGetY ? g_fnMotionGetY(ev, 0) : (g_fnMotionGetRawY ? g_fnMotionGetRawY(ev, 0) : 0.0f);
 
     bool eat = false;
     if (ModMenu_HandleTouch(x, y, a)) eat = true;
@@ -2802,8 +2810,12 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_subApplyPending = reinterpret_cast<SubPendingPlayers_t>(dlsym(h, "_Z54CoachsClipboard_Substitutions_SubstitutePendingPlayersi"));
             g_subGetAuto      = reinterpret_cast<GetAutoSubs_t>(dlsym(h, "_Z47CoachsClipboard_Substitutions_GetAutoSubsActive15PLAYERDATA_TEAM"));
             g_subSetAuto      = reinterpret_cast<SetAutoSubs_t>(dlsym(h, "_Z47CoachsClipboard_Substitutions_SetAutoSubsActive5_bool15PLAYERDATA_TEAM"));
-            g_fnAInputFinish  = reinterpret_cast<AInputQueue_finishEvent_t>(dlsym(RTLD_DEFAULT, "AInputQueue_finishEvent"));
-            g_fnMotionGetY    = reinterpret_cast<AMotionEvent_getY_t>(dlsym(RTLD_DEFAULT, "AMotionEvent_getY"));
+            g_fnAInputFinish    = reinterpret_cast<AInputQueue_finishEvent_t>(dlsym(RTLD_DEFAULT, "AInputQueue_finishEvent"));
+            g_fnInputGetType    = reinterpret_cast<AInputEvent_getType_t>(dlsym(RTLD_DEFAULT, "AInputEvent_getType"));
+            g_fnMotionGetAction = reinterpret_cast<AMotionEvent_getAction_t>(dlsym(RTLD_DEFAULT, "AMotionEvent_getAction"));
+            g_fnMotionGetX      = reinterpret_cast<AMotionEvent_getCoord_t>(dlsym(RTLD_DEFAULT, "AMotionEvent_getX"));
+            g_fnMotionGetY      = reinterpret_cast<AMotionEvent_getY_t>(dlsym(RTLD_DEFAULT, "AMotionEvent_getY"));
+            g_fnMotionGetRawY   = reinterpret_cast<AMotionEvent_getCoord_t>(dlsym(RTLD_DEFAULT, "AMotionEvent_getRawY"));
             LOGI("toast symbols: playerFouls=%d defGetPD=%d", g_getPlayerFouls ? 1 : 0, g_defGetPlayerData ? 1 : 0);
             LOGI("lineup symbols=%d", (g_getHomeTeam && g_getAwayTeam && g_getStarter && g_getHomeScore && g_getAwayScore) ? 1 : 0);
             LOGI("localize=%d", (g_vcLocalize && g_localizeGet) ? 1 : 0);
