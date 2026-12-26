@@ -335,11 +335,11 @@ inline void EndQuarter_Draw() {
 
     const ImU32 aLabelCol = (lineup_detail::Luma(aBase) > 175.0f) ? kInk : kWhite;
     const ImU32 hLabelCol = (lineup_detail::Luma(hBase) > 175.0f) ? kInk : kWhite;
-    hud.Text(awayMascot, 378.0f, midY - 19.0f, 36.0f, 1.0f, aLabelCol, 0.5f, 185.0f, true);
+    hud.Text(awayMascot, 388.0f, midY - 19.0f, 35.0f, 1.0f, aLabelCol, 0.5f, 178.0f, true);
     dig.Text(awayScoreStr, 594.0f, midY - 26.0f, 68.0f, 0.0f, kWhite, 0.5f, 118.0f, true);
 
     dig.Text(homeScoreStr, 750.0f, midY - 26.0f, 68.0f, 0.0f, kWhite, 0.5f, 118.0f, true);
-    hud.Text(homeMascot, 966.0f, midY - 19.0f, 36.0f, 1.0f, hLabelCol, 0.5f, 185.0f, true);
+    hud.Text(homeMascot, 956.0f, midY - 19.0f, 35.0f, 1.0f, hLabelCol, 0.5f, 178.0f, true);
 
     // Bottom sub-strip: left leader + boxed Q1-Q4 mini-chips + right leader
     const float subMidY = (subTop + barBot) * 0.5f;
@@ -348,12 +348,12 @@ inline void EndQuarter_Draw() {
     if (d.away.leader.valid) {
         char buf[80];
         report_detail::FormatLeaderLine(d.away.leader, buf, sizeof(buf));
-        hud.Text(buf, mL + 114.0f, subTxtY, 17.5f, 0.3f, kWhite, 0.0f, 270.0f, false);
+        hud.Text(buf, mL + 150.0f, subTxtY, 17.0f, 0.3f, kWhite, 0.0f, 232.0f, false);
     }
     if (d.home.leader.valid) {
         char buf[80];
         report_detail::FormatLeaderLine(d.home.leader, buf, sizeof(buf));
-        hud.Text(buf, mR - 114.0f, subTxtY, 17.5f, 0.3f, kWhite, 1.0f, 270.0f, false);
+        hud.Text(buf, mR - 150.0f, subTxtY, 17.0f, 0.3f, kWhite, 1.0f, 232.0f, false);
     }
 
     const float chipW = 80.0f, chipH = 28.0f, chipGap = 8.0f;
@@ -377,16 +377,16 @@ inline void EndQuarter_Draw() {
     }
 
     // Oversized team logos breaking boldly past the top, bottom, and outer edges of the card
-    const float bigLogoSz = 178.0f * c.s;
-    const float logoY     = midY + 4.0f;
+    const float bigLogoSz = 158.0f * c.s;
+    const float logoY     = midY + 2.0f;
     if (g_eqTex.awayLogo.id != 0) {
-        c.dl->AddCircleFilled(c.P(mL + 64.0f, logoY + 5.0f), 68.0f * c.s, c.C(IM_COL32(0, 0, 0, 88)));
-        wipe_detail::DrawLogo(c.dl, g_eqTex.awayLogo, c.P(mL + 64.0f, logoY).x,
-                              c.P(mL + 64.0f, logoY).y, bigLogoSz, alpha);
+        c.dl->AddCircleFilled(c.P(mL + 58.0f, logoY + 4.0f), 60.0f * c.s, c.C(IM_COL32(0, 0, 0, 84)));
+        wipe_detail::DrawLogo(c.dl, g_eqTex.awayLogo, c.P(mL + 58.0f, logoY).x,
+                              c.P(mL + 58.0f, logoY).y, bigLogoSz, alpha);
     }
     if (g_eqTex.homeLogo.id != 0) {
-        c.dl->AddCircleFilled(c.P(mR - 64.0f, logoY + 5.0f), 68.0f * c.s, c.C(IM_COL32(0, 0, 0, 88)));
-        wipe_detail::DrawLogo(c.dl, g_eqTex.homeLogo, c.P(mR - 64.0f, logoY).x,
-                              c.P(mR - 64.0f, logoY).y, bigLogoSz, alpha);
+        c.dl->AddCircleFilled(c.P(mR - 58.0f, logoY + 4.0f), 60.0f * c.s, c.C(IM_COL32(0, 0, 0, 84)));
+        wipe_detail::DrawLogo(c.dl, g_eqTex.homeLogo, c.P(mR - 58.0f, logoY).x,
+                              c.P(mR - 58.0f, logoY).y, bigLogoSz, alpha);
     }
 }

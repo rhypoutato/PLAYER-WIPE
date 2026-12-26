@@ -429,12 +429,69 @@ inline void DrawScoreSweep(ImDrawList* dl, float cx0, float cx1, float y0, float
     }
 }
 
-// Team logo: rises oversized from the bottom, settles back into its slot.
+// Mild per-team boost for wide/padded 512x512 PNGs so all 30 logos look balanced unclipped
+inline float LogoContainBoost(const char* key) {
+    if (!key || !key[0]) return 1.0f;
+    if (std::strcmp(key, "pelicans") == 0)     return 1.44f;
+    if (std::strcmp(key, "thunder") == 0)      return 1.38f;
+    if (std::strcmp(key, "lakers") == 0)       return 1.34f;
+    if (std::strcmp(key, "jazz") == 0)         return 1.32f;
+    if (std::strcmp(key, "magic") == 0)        return 1.24f;
+    if (std::strcmp(key, "knicks") == 0)       return 1.16f;
+    if (std::strcmp(key, "suns") == 0)         return 1.14f;
+    if (std::strcmp(key, "cavaliers") == 0)    return 1.14f;
+    if (std::strcmp(key, "bulls") == 0)        return 1.12f;
+    if (std::strcmp(key, "rockets") == 0)      return 1.06f;
+    if (std::strcmp(key, "bucks") == 0)        return 1.04f;
+    if (std::strcmp(key, "spurs") == 0)        return 1.04f;
+    if (std::strcmp(key, "76ers") == 0)        return 1.03f;
+    return 1.0f;
+}
+
+// Draw unclipped contain-fit logo centered in box with gentle width-aware boost
+inline void DrawContainLogo(ImDrawList* dl, const CachedTexture& tex,
+                            ImVec2 p0, ImVec2 p1, float boost, float alpha) {
+    if (tex.id == 0 || tex.w <= 0 || tex.h <= 0 || alpha <= 0.004f) return;
+    const float bw = p1.x - p0.x;
+    const float bh = p1.y - p0.y;
+    if (bw <= 1.0f || bh <= 1.0f) return;
+    const float texAspect = static_cast<float>(tex.w) / static_cast<float>(tex.h);
+    const float pad = 0.94f;
+    float dh = bh * pad;
+    float dw = dh * texAspect;
+    if (dw > bw * pad) {
+        dw = bw * pad;
+        dh = dw / texAspect;
+    }
+    const float b = std::clamp(boost, 0.85f, 1.48f);
+    dw *= b;
+    dh *= b;
+    // Clamp width so wide boosted logos never spill into the adjacent score digits
+    const float maxW = bw * 1.02f;
+    if (dw > maxW) {
+        const float k = maxW / dw;
+        dw *= k;
+        dh *= k;
+    }
+    const float cx = (p0.x + p1.x) * 0.5f;
+    const float cy = (p0.y + p1.y) * 0.5f;
+    dl->PushClipRect(p0, p1, true);
+    dl->AddImage((ImTextureID)(uintptr_t)tex.id,
+                 ImVec2(cx - dw * 0.5f, cy - dh * 0.5f),
+                 ImVec2(cx + dw * 0.5f, cy + dh * 0.5f),
+                 ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                 WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+    dl->PopClipRect();
+}
+
+// Team logo: rises oversized from the bottom, settles cleanly unclipped into its slot.
 // mirror = home side. frame < 0 means idle.
 inline void DrawTeamLogo(ImDrawList* dl, const CachedTexture& tex, ImVec2 p0, ImVec2 p1,
-                         float outerX, float halfW, bool mirror, ImU32 top, float frame, float end) {
+                         float outerX, float halfW, bool mirror, ImU32 top, float frame, float end,
+                         const char* logoKey = nullptr) {
+    const float boost = LogoContainBoost(logoKey);
     if (frame < 0.0f) {
-        DrawZoomedLogo(dl, tex, p0, p1, 1.12f, 0.50f, 1.0f);
+        DrawContainLogo(dl, tex, p0, p1, boost, 1.0f);
         return;
     }
     const float h     = p1.y - p0.y;
@@ -451,7 +508,11 @@ inline void DrawTeamLogo(ImDrawList* dl, const CachedTexture& tex, ImVec2 p0, Im
     const float big   = (0.96f + (0.59f - 0.96f) * pale) * rise;
     dl->PushClipRect(ImVec2(mirror ? outerX - halfW : outerX, p0.y),
                      ImVec2(mirror ? outerX : outerX + halfW, p1.y), true);
-    DrawZoomedLogo(dl, tex, q0, q1, mix(1.0f, 1.12f), mix(0.50f, 0.50f), mix(big, 1.0f));
+    if (reset > 0.85f) {
+        DrawContainLogo(dl, tex, p0, p1, boost, 1.0f);
+    } else {
+        DrawContainLogo(dl, tex, q0, q1, mix(1.0f, boost), mix(big, 1.0f));
+    }
     dl->PopClipRect();
 }
 
@@ -1162,7 +1223,7 @@ inline void Scorebug_Draw() {
                                   g_sb.away.primary, aFrame, bEnd);
     if (awayLogo.id != 0) {
         sb_detail::DrawTeamLogo(dl, awayLogo, ImVec2(xALogo, coreY), ImVec2(xAScore, coreY + topH),
-                                xALogo, halfW, false, g_sb.away.primary, aFrame, bEnd);
+                                xALogo, halfW, false, g_sb.away.primary, aFrame, bEnd, g_sb.away.logoKey);
     } else {
         sb_detail::DrawFallbackCrest(dl, ImVec2(xALogo + logoW * 0.5f, coreY + topH * 0.5f),
                                      48.0f * scale, g_sb.away.abbrev);
@@ -1239,7 +1300,7 @@ inline void Scorebug_Draw() {
                                   g_sb.home.primary, hFrame, bEnd);
     if (homeLogo.id != 0) {
         sb_detail::DrawTeamLogo(dl, homeLogo, ImVec2(xHLogo, coreY), ImVec2(xHLogo + logoW, coreY + topH),
-                                xHLogo + logoW, halfW, true, g_sb.home.primary, hFrame, bEnd);
+                                xHLogo + logoW, halfW, true, g_sb.home.primary, hFrame, bEnd, g_sb.home.logoKey);
     } else {
         sb_detail::DrawFallbackCrest(dl, ImVec2(xHLogo + logoW * 0.5f, coreY + topH * 0.5f),
                                      48.0f * scale, g_sb.home.abbrev);

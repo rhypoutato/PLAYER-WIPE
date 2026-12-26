@@ -209,9 +209,22 @@ static ViolPlayer_t      g_origEvtGTravel      = nullptr;
 static ViolPlayer_t      g_origEvtDblDribble   = nullptr;
 static ViolPlayer_t      g_origEvtGGoaltend    = nullptr;
 static ViolPlayer_t      g_origEvtGKickBall    = nullptr;
-static ViolPlayer_t      g_origEvtGOobPlayer   = nullptr;
-static ViolPlayer_t      g_origEvtOobPlayer    = nullptr;
-static ViolTeam_t        g_origEvtGOobTeam     = nullptr;
+using EvtGBallOob_t        = void (*)(bool, int);
+using EvtBallOob_t         = void (*)(void*, bool, int);
+using EvtHandlerOob_t      = void (*)(void*, uint32_t);
+using QtrOverlayName_t     = const char* (*)(void*);
+
+static EvtGBallOob_t     g_origEvtGBallOob     = nullptr;
+static EvtBallOob_t      g_origEvtBallOob      = nullptr;
+static EvtHandlerOob_t   g_origEvtHandlerOob   = nullptr;
+static QuarterStart_t    g_origEvtGQuarterStart = nullptr;
+static QtrOverlayName_t  g_origQtrReturnOvl    = nullptr;
+static bool              g_tipOffShownForGame  = false;
+static bool              g_lineupWasActive     = false;
+static bool              g_tipOffPending       = false;
+static bool              g_tipOffDismiss       = false;
+static int               g_lastQtrStartFired   = -1;
+static double            g_lastQtrStartAt      = 0.0;
 
 static StateVoid_t       g_origQtrStartEnter   = nullptr;
 static StateExit_t       g_origQtrStartExit    = nullptr;
@@ -731,10 +744,13 @@ static void TriggerLineup(const char* event, bool early) {
 
     pthread_mutex_lock(&g_wipeMutex);
     g_lineupData    = data;
+    g_sbInGameSet     = true;
+    g_sbPendingInGame = false;
     if (early) {
         g_titlePending  = true;
         g_titleDismiss  = false;
         g_lineupPending = false;
+        g_tipOffDismiss = true;
     } else {
         g_lineupPending = true;
         g_titlePending  = false;
@@ -1080,7 +1096,8 @@ static void hooked_GameClockTick(int a, int b) {
     g_sbInGameSet       = true;
     g_sbPendingInGame   = true;
     if (cand >= 0) g_sbPendingClock = cand;
-    if (g_eq.active && g_eq.data.isStart && (tickNow - g_lastEqAt) >= 0.85) g_eqDismiss = true;
+    if (g_eq.active && g_eq.data.isStart && (tickNow - g_lastEqAt) >= 0.25) g_eqDismiss = true;
+    if (g_tipoff.active) g_tipOffDismiss = true;
     pthread_mutex_unlock(&g_wipeMutex);
 }
 static void hooked_ShotClockTick(int sec) {
@@ -1439,17 +1456,21 @@ static void hooked_EvtGKickBall(void* p) {
     QueueSbViolToast("KICKED BALL", 2.5);
     if (g_origEvtGKickBall) g_origEvtGKickBall(p);
 }
-static void hooked_EvtGOobPlayer(void* p) {
+static void hooked_EvtGBallOob(bool a, int b) {
     QueueSbViolToast("OUT OF BOUNDS", 3.0);
-    if (g_origEvtGOobPlayer) g_origEvtGOobPlayer(p);
+    if (g_origEvtGBallOob) g_origEvtGBallOob(a, b);
 }
-static void hooked_EvtOobPlayer(void* p) {
+static void hooked_EvtBallOob(void* ball, bool a, int b) {
     QueueSbViolToast("OUT OF BOUNDS", 3.0);
-    if (g_origEvtOobPlayer) g_origEvtOobPlayer(p);
+    if (g_origEvtBallOob) g_origEvtBallOob(ball, a, b);
 }
-static void hooked_EvtGOobTeam(void* t) {
+static void hooked_EvtHandlerOob(void* player, uint32_t flags) {
     QueueSbViolToast("OUT OF BOUNDS", 3.0);
-    if (g_origEvtGOobTeam) g_origEvtGOobTeam(t);
+    if (g_origEvtHandlerOob) g_origEvtHandlerOob(player, flags);
+}
+static const char* hooked_QtrReturnOverlayName(void* self) {
+    if (g_eq.active || g_eqPending) return "";
+    return g_origQtrReturnOvl ? g_origQtrReturnOvl(self) : "";
 }
 
 // Vtable replacements for _ZTV18SCOREBUG_MAIN_GAME (stops native top-right scorebug)
@@ -1489,12 +1510,24 @@ static void hooked_PauseSlideExit(void* proc, const void* item) {
 
 static uintptr_t hooked_GameEndedInt(int reason) {
     const uintptr_t r = g_origGameEndedInt ? g_origGameEndedInt(reason) : 0;
+    pthread_mutex_lock(&g_wipeMutex);
+    g_sbInGameSet     = true;
+    g_sbPendingInGame = false;
+    g_tipOffDismiss   = true;
+    g_tipOffShownForGame = false;
+    pthread_mutex_unlock(&g_wipeMutex);
     TriggerFinalBanner("EVT_GameEnded");
     return r;
 }
 
 static uintptr_t hooked_GameEndedVoid() {
     const uintptr_t r = g_origGameEndedVoid ? g_origGameEndedVoid() : 0;
+    pthread_mutex_lock(&g_wipeMutex);
+    g_sbInGameSet     = true;
+    g_sbPendingInGame = false;
+    g_tipOffDismiss   = true;
+    g_tipOffShownForGame = false;
+    pthread_mutex_unlock(&g_wipeMutex);
     TriggerFinalBanner("EvtGame_GameEnded");
     return r;
 }
@@ -1558,9 +1591,15 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
     return r;
 }
 
-static uintptr_t hooked_QuarterStart(int quarter) {
-    LOGI("lineup event: QuarterStart %d", quarter);
+static void HandleQuarterStartCommon(int quarter) {
+    const double now = MonotonicNowSec();
     pthread_mutex_lock(&g_wipeMutex);
+    if (quarter == g_lastQtrStartFired && (now - g_lastQtrStartAt) < 2.0) {
+        pthread_mutex_unlock(&g_wipeMutex);
+        return;
+    }
+    g_lastQtrStartFired = quarter;
+    g_lastQtrStartAt    = now;
     g_titlePending  = false;
     g_titleDismiss  = true;
     g_lineupPending = false;
@@ -1570,6 +1609,7 @@ static uintptr_t hooked_QuarterStart(int quarter) {
     g_eqDismiss     = true;
     g_htPending     = false;
     g_htDismiss     = true;
+    g_tipOffDismiss = (quarter >= 2);
     g_sbInGameSet     = true;
     g_sbPendingInGame = true;
     g_sbPausedSet     = true;
@@ -1578,6 +1618,7 @@ static uintptr_t hooked_QuarterStart(int quarter) {
     g_sbPendingQtrBrk = false;
     g_sbPendingQtr    = quarter;
     if (quarter == 1) {
+        g_tipOffShownForGame = false;
         g_sbPrevAwayScore = 0;
         g_sbPrevHomeScore = 0;
         g_sbPendAwayScore = -1;
@@ -1589,7 +1630,7 @@ static uintptr_t hooked_QuarterStart(int quarter) {
         g_prevHomeScore = 0;
     }
     pthread_mutex_unlock(&g_wipeMutex);
-    // Show Start-of-Quarter compact banner for Q2, Q3, Q4, OT (skip Q1 — handled by Titlecard + Starting Five)
+    // Show Start-of-Quarter compact banner for Q2, Q3, Q4, OT (skip Q1 — handled by Titlecard + Starting Five + Tip-Off bar)
     if (quarter >= 2) {
         QuarterReportData data{};
         if (CaptureReportSnapshot(quarter, data)) {
@@ -1598,11 +1639,22 @@ static uintptr_t hooked_QuarterStart(int quarter) {
             g_eqPendingData = data;
             g_eqPending     = true;
             g_eqDismiss     = false;
-            g_lastEqAt      = MonotonicNowSec();
+            g_lastEqAt      = now;
             pthread_mutex_unlock(&g_wipeMutex);
         }
     }
+}
+
+static uintptr_t hooked_QuarterStart(int quarter) {
+    LOGI("lineup event: QuarterStart %d", quarter);
+    HandleQuarterStartCommon(quarter);
     return g_origQuarterStart ? g_origQuarterStart(quarter) : 0;
+}
+
+static uintptr_t hooked_EvtGQuarterStarted(int quarter) {
+    LOGI("lineup event: EvtGame_QuarterStarted %d", quarter);
+    HandleQuarterStartCommon(quarter);
+    return g_origEvtGQuarterStart ? g_origEvtGQuarterStart(quarter) : 0;
 }
 
 static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface);
@@ -1760,6 +1812,10 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     if (g_lineupPending && g_imguiInitialized) Lineup_Trigger(g_lineupData, g_lineupEarly);
     if (g_imguiInitialized) g_lineupPending = false;
     g_lineupDismiss = false;
+    if (g_tipOffDismiss) TipOff_Dismiss();
+    if (g_tipOffPending && g_imguiInitialized) TipOff_Trigger(g_lineupData);
+    if (g_imguiInitialized) g_tipOffPending = false;
+    g_tipOffDismiss = false;
     if (g_eqDismiss) EndQuarter_Dismiss();
     if (g_eqPending && g_imguiInitialized) EndQuarter_Trigger(g_eqPendingData);
     if (g_imguiInitialized) g_eqPending = false;
@@ -1804,9 +1860,16 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     g_sbTimeoutDismiss = false;
     pthread_mutex_unlock(&g_wipeMutex);
 
-    const bool sbWantDraw = g_sb.inGame && !g_sb.isPaused && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_ht.active && !g_eq.active && !g_wipe.active;
+    // Detect Starting Five finishing cleanly -> fire lower-third 0:59 Tip-Off bar once per game
+    if (g_lineupWasActive && !g_lineup.active && !g_tipOffShownForGame && !g_ht.active && !g_eq.active) {
+        g_tipOffShownForGame = true;
+        TipOff_Trigger(g_lineupData);
+    }
+    g_lineupWasActive = g_lineup.active;
+
+    const bool sbWantDraw = g_sb.inGame && !g_sb.isPaused && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active;
     if (!kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
-        !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting && !sbWantDraw) {
+        !g_tipoff.active && !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting && !sbWantDraw) {
         EGLBoolean ok = CallNextSwap(dpy, surface);
         t_inSwap = false;
         return ok;
@@ -1844,7 +1907,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
 
         // Update & draw Prime-style Scorebug underneath fullscreen wipes/reports
-        g_sb.suppressHud = g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_ht.active || g_eq.active || g_wipe.active;
+        g_sb.suppressHud = g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_wipe.active;
         if (g_sb.inGame) {
             if (doSbSub) Scorebug_TriggerSub(sbSubAway, sbSubIn, sbSubOut);
             if (doSbToDismiss) Scorebug_DismissTimeoutPill();
@@ -1924,14 +1987,15 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 }
                 const void* curAway = g_getAwayTeam ? g_getAwayTeam() : nullptr;
                 const void* curHome = g_getHomeTeam ? g_getHomeTeam() : nullptr;
-                if (!curAway || !curHome) {
+                if (!IsPlausiblePtr(curAway) || !IsMapped(curAway, 0xe2) ||
+                    !IsPlausiblePtr(curHome) || !IsMapped(curHome, 0xe2)) {
                     g_sb.inGame = false;
                 } else {
                     RefreshSbTeamInfo(curAway, g_sb.away, false);
                     RefreshSbTeamInfo(curHome, g_sb.home, true);
-                    // Guard against lingering scorebug in Quick Game / main menus when no match clock is active
+                    // Guard against lingering scorebug in Quick Game / loading screens when clock has stopped
                     if (!g_sb.isPaused && !g_sb.inQuarterBreak && g_sbLastClockTickAt > 0.0 &&
-                        (monoNow - g_sbLastClockTickAt) > 10.0 && g_sb.away.score == 0 && g_sb.home.score == 0) {
+                        (monoNow - g_sbLastClockTickAt) > 10.0) {
                         g_sb.inGame = false;
                     }
                 }
@@ -1940,6 +2004,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
         TitleCard_Draw();
         Lineup_Draw();
+        TipOff_Draw();
         Halftime_Draw();
         EndQuarter_Draw();
         Wipe_Draw(gameWipeActive);
@@ -1960,9 +2025,9 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
     }
 
-    // Skip controller overlay only during full-screen static cards (not wipes, outros, or floating quarter banner)
+    // Skip controller overlay during cards, tip-off bar, and quarter banners (auto-returns immediately on clock tick/inbound)
     const auto below = g_below_ctrl.load(std::memory_order_acquire);
-    const bool overlayUp = g_title.active || g_lineup.active || g_ht.active;
+    const bool overlayUp = g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active;
     EGLBoolean ok = (overlayUp && below) ? below(dpy, surface) : CallNextSwap(dpy, surface);
     t_inSwap = false;
     return ok;
@@ -2367,6 +2432,12 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origQuarterStart && std::strcmp(name, "_Z16EVT_QuarterStarti") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_QuarterStart),
                              reinterpret_cast<void**>(&g_origQuarterStart), page)) LOGI("hooked QuarterStart");
+        } else if (!g_origEvtGQuarterStart && std::strcmp(name, "_Z22EvtGame_QuarterStartedi") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGQuarterStarted),
+                             reinterpret_cast<void**>(&g_origEvtGQuarterStart), page)) LOGI("hooked EvtGame_QuarterStarted");
+        } else if (!g_origQtrReturnOvl && std::strcmp(name, "_ZN20QUARTER_RETURN_STATE14GetOverlayNameEv") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_QtrReturnOverlayName),
+                             reinterpret_cast<void**>(&g_origQtrReturnOvl), page)) LOGI("hooked QUARTER_RETURN_STATE::GetOverlayName");
         } else if (!g_origQuarterEnded && std::strcmp(name, "_Z16EVT_QuarterEndedi") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_QuarterEnded),
                              reinterpret_cast<void**>(&g_origQuarterEnded), page)) LOGI("hooked QuarterEnded");
@@ -2526,15 +2597,15 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origEvtGKickBall && std::strcmp(name, "_Z18EvtGame_KickedBallP9AI_PLAYER") == 0) {
             PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGKickBall),
                          reinterpret_cast<void**>(&g_origEvtGKickBall), page);
-        } else if (!g_origEvtGOobPlayer && std::strcmp(name, "_Z19EvtGame_OutOfBoundsP9AI_PLAYER") == 0) {
-            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGOobPlayer),
-                         reinterpret_cast<void**>(&g_origEvtGOobPlayer), page);
-        } else if (!g_origEvtOobPlayer && std::strcmp(name, "_Z15EVT_OutOfBoundsP9AI_PLAYER") == 0) {
-            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtOobPlayer),
-                         reinterpret_cast<void**>(&g_origEvtOobPlayer), page);
-        } else if (!g_origEvtGOobTeam && std::strcmp(name, "_Z19EvtGame_OutOfBoundsP7AI_TEAM") == 0) {
-            PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGOobTeam),
-                         reinterpret_cast<void**>(&g_origEvtGOobTeam), page);
+        } else if (!g_origEvtGBallOob && std::strcmp(name, "_Z23EvtGame_BallOutOfBounds5_booli") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtGBallOob),
+                             reinterpret_cast<void**>(&g_origEvtGBallOob), page)) LOGI("hooked EvtGame_BallOutOfBounds");
+        } else if (!g_origEvtBallOob && std::strcmp(name, "_Z19EVT_BallOutOfBoundsP7AI_BALL5_booli") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtBallOob),
+                             reinterpret_cast<void**>(&g_origEvtBallOob), page)) LOGI("hooked EVT_BallOutOfBounds");
+        } else if (!g_origEvtHandlerOob && std::strcmp(name, "_Z26EVT_BallHandlerOutOfBoundsP9AI_PLAYERj") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtHandlerOob),
+                             reinterpret_cast<void**>(&g_origEvtHandlerOob), page)) LOGI("hooked EVT_BallHandlerOutOfBounds");
         }
     }
     return 0;

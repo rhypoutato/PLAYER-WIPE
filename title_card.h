@@ -178,7 +178,7 @@ inline void TitleCard_Draw() {
     const float kSlope = -235.0f / 756.0f;
     const float pWing  = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>(elapsed / 0.45), 0.0f, 1.0f));
     const float pCurt  = 1.0f;
-    const float pTextR = std::clamp(static_cast<float>((elapsed - 0.35) / 0.35), 0.0f, 1.0f);
+    const float pTextR = std::clamp(static_cast<float>((elapsed - 0.15) / 0.30), 0.0f, 1.0f);
     const float pText  = wipe_detail::EaseOutCubic(pTextR);
 
     const float slideW = (1.0f - pWing) * 520.0f;
@@ -231,13 +231,11 @@ inline void TitleCard_Draw() {
             const ImVec2 uvTR((rSeam + (cTop - 378.0f) * kSlope) / 1344.0f, cTop / 756.0f);
             const ImVec2 uvBR((rSeam + (cBot - 378.0f) * kSlope) / 1344.0f, cBot / 756.0f);
             const ImVec2 uvBL((lSeam + (cBot - 378.0f) * kSlope) / 1344.0f, cBot / 756.0f);
-            // Darken curtain texture (~52% luminance) while keeping embossed folds crisp
+            // Slightly darker shade than Halftime (255) while keeping monogram folds clearly visible
             c.dl->AddImageQuad((ImTextureID)(uintptr_t)g_titleTex.bgTex.id,
                                pTL, pTR, pBR, pBL,
                                uvTL, uvTR, uvBR, uvBL,
-                               wipe_detail::WithAlpha(IM_COL32(185, 190, 198, 255), alpha));
-            // Light scrim keeps monogram curtain crisp & visible while text pops
-            c.dl->AddConvexPolyFilled(centerPoly, 4, c.C(IM_COL32(6, 7, 10, 72)));
+                               wipe_detail::WithAlpha(IM_COL32(228, 232, 238, 255), alpha));
         }
     }
 
@@ -291,4 +289,181 @@ inline void TitleCard_Draw() {
     }
 
 
+}
+
+
+// =========================================================================
+// Lower-third Tip-Off bar (replaces stock 0:59 stadium-swoop overlay)
+// Pure ImGui 2D matching approved mockup (no extra PNG assets needed)
+// =========================================================================
+static constexpr double kTipOffBarSec = 2.6;
+
+struct TipOffBarState {
+    bool              active = false;
+    double            start  = 0.0;
+    LineupData data{};
+};
+
+inline TipOffBarState g_tipoff = {};
+
+inline void TipOff_Dismiss() {
+    g_tipoff.active = false;
+}
+
+inline void TipOff_Trigger(const LineupData& data) {
+    g_tipoff.data   = data;
+    g_tipoff.start  = MonotonicNowSec();
+    g_tipoff.active = true;
+}
+
+namespace tipoff_detail {
+inline void SplitCityMascot(const char* fullName, const char* key,
+                            char* cityOut, size_t cityCap,
+                            char* mascotOut, size_t mascotCap) {
+    cityOut[0] = '\0';
+    mascotOut[0] = '\0';
+    if (!fullName || !fullName[0]) {
+        std::snprintf(mascotOut, mascotCap, "%s", (key && key[0]) ? key : "TEAM");
+        for (size_t i = 0; mascotOut[i]; ++i)
+            mascotOut[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(mascotOut[i])));
+        return;
+    }
+    std::string s(fullName);
+    for (char& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    const size_t sp = s.rfind(' ');
+    if (sp != std::string::npos && sp > 0 && sp + 1 < s.size()) {
+        // Keep "TRAIL BLAZERS" together
+        const std::string tail = s.substr(sp + 1);
+        if (tail == "BLAZERS") {
+            const size_t sp2 = s.rfind(' ', sp - 1);
+            if (sp2 != std::string::npos) {
+                std::snprintf(cityOut, cityCap, "%s", s.substr(0, sp2).c_str());
+                std::snprintf(mascotOut, mascotCap, "%s", s.substr(sp2 + 1).c_str());
+                return;
+            }
+        }
+        std::snprintf(cityOut, cityCap, "%s", s.substr(0, sp).c_str());
+        std::snprintf(mascotOut, mascotCap, "%s", tail.c_str());
+    } else {
+        std::snprintf(mascotOut, mascotCap, "%s", s.c_str());
+    }
+}
+} // namespace tipoff_detail
+
+inline void TipOff_Draw() {
+    if (!g_tipoff.active) return;
+    const double now     = MonotonicNowSec();
+    const double elapsed = now - g_tipoff.start;
+    if (elapsed < 0.0 || elapsed >= kTipOffBarSec) {
+        g_tipoff.active = false;
+        return;
+    }
+
+    const float inRaw  = std::clamp(static_cast<float>(elapsed / 0.30), 0.0f, 1.0f);
+    const float outT   = std::clamp(static_cast<float>((kTipOffBarSec - elapsed) / 0.25), 0.0f, 1.0f);
+    const float easeIn = wipe_detail::EaseOutCubic(inRaw);
+    const float alpha  = std::min(inRaw * 2.0f, outT);
+    const float slideY = (1.0f - easeIn) * 190.0f;
+
+    const LineupTeam& away = g_tipoff.data.away;
+    const LineupTeam& home = g_tipoff.data.home;
+    const char* awayKey = away.logoKey[0] ? away.logoKey : title_detail::ResolveTeamKey(away.teamName);
+    const char* homeKey = home.logoKey[0] ? home.logoKey : title_detail::ResolveTeamKey(home.teamName);
+
+    if (!g_titleTex.loaded ||
+        std::strcmp(g_titleTex.awayKey, awayKey) != 0 ||
+        std::strcmp(g_titleTex.homeKey, homeKey) != 0) {
+        std::snprintf(g_titleTex.awayKey, sizeof(g_titleTex.awayKey), "%s", awayKey);
+        std::snprintf(g_titleTex.homeKey, sizeof(g_titleTex.homeKey), "%s", homeKey);
+        g_titleTex.awayLogo = Wipe_GetTexture(kLogoDir, kLogoDirAlt, awayKey, "logo");
+        g_titleTex.homeLogo = Wipe_GetTexture(kLogoDir, kLogoDirAlt, homeKey, "logo");
+        g_titleTex.loaded   = true;
+    }
+
+    const ImVec2 sz = ImGui::GetIO().DisplaySize;
+    if (sz.x <= 1.0f || sz.y <= 1.0f) return;
+    lineup_detail::Canvas c;
+    c.dl    = ImGui::GetForegroundDrawList();
+    c.s     = std::min(sz.x / 1344.0f, sz.y / 756.0f);
+    c.ox    = (sz.x - 1344.0f * c.s) * 0.5f;
+    c.oy    = (sz.y - 756.0f * c.s) * 0.5f;
+    c.alpha = alpha;
+    c.font  = ImGui::GetIO().FontDefault;
+    lineup_detail::Canvas big = c;
+    if (g_wipeNameFont) big.font = g_wipeNameFont;
+
+    const float fullL = -c.ox / c.s;
+    const float fullR = (sz.x - c.ox) / c.s;
+    const float barTop = 602.0f + slideY;
+    const float barBot = (sz.y - c.oy) / c.s + 4.0f;
+    const float midX   = 672.0f;
+    const float ctrW   = 320.0f;
+    const float ctrL   = midX - ctrW * 0.5f;
+    const float ctrR   = midX + ctrW * 0.5f;
+    const float ctrTop = 582.0f + slideY;
+
+    const ImU32 kWhite  = IM_COL32(255, 255, 255, 255);
+    const ImU32 kBarBg  = IM_COL32(22, 24, 29, 246);
+    const ImU32 kCtrBg  = IM_COL32(14, 15, 20, 252);
+    const ImU32 kSubBg  = IM_COL32(10, 11, 15, 255);
+    const ImU32 kCyan   = IM_COL32(118, 224, 255, 255);
+    const ImU32 kRed    = IM_COL32(224, 42, 42, 255);
+
+    // Subtle top shadow behind bar
+    c.dl->AddRectFilledMultiColor(
+        c.P(fullL, barTop - 22.0f), c.P(fullR, barTop),
+        c.C(IM_COL32(0, 0, 0, 0)), c.C(IM_COL32(0, 0, 0, 0)),
+        c.C(IM_COL32(0, 0, 0, 115)), c.C(IM_COL32(0, 0, 0, 115)));
+
+    // Full-width matte dark lower-third wings
+    c.dl->AddRectFilled(c.P(fullL, barTop), c.P(fullR, barBot), c.C(kBarBg));
+    c.dl->AddLine(c.P(fullL, barTop), c.P(fullR, barTop), c.C(kWhite, 0.22f), 1.5f * c.s);
+
+    // Stepped-up darker center plate with soft red ambient glow behind 2K27 emblem
+    c.dl->AddRectFilled(c.P(ctrL, ctrTop), c.P(ctrR, barBot), c.C(kCtrBg));
+    c.dl->AddRectFilled(c.P(ctrL, 704.0f + slideY), c.P(ctrR, barBot), c.C(kSubBg));
+    c.dl->AddLine(c.P(ctrL, ctrTop), c.P(ctrR, ctrTop), c.C(kWhite, 0.30f), 2.0f * c.s);
+    c.dl->AddLine(c.P(ctrL, ctrTop), c.P(ctrL, barBot), c.C(kWhite, 0.16f), 1.2f * c.s);
+    c.dl->AddLine(c.P(ctrR, ctrTop), c.P(ctrR, barBot), c.C(kWhite, 0.16f), 1.2f * c.s);
+    c.dl->AddLine(c.P(ctrL, 704.0f + slideY), c.P(ctrR, 704.0f + slideY), c.C(kWhite, 0.14f), 1.0f * c.s);
+
+    // Soft radial red glow behind 2K27
+    c.dl->AddCircleFilled(c.P(midX, ctrTop + 46.0f), 62.0f * c.s, c.C(kRed, 0.14f));
+    c.dl->AddCircleFilled(c.P(midX, ctrTop + 46.0f), 38.0f * c.s, c.C(kRed, 0.18f));
+
+    // Bold 2K27 mark + home arena + bold TIP-OFF tag
+    big.Text("2K27", midX, ctrTop + 12.0f, 54.0f, 1.5f, kWhite, 0.5f, ctrW - 36.0f, true);
+    const char* arenaFull = title_detail::LookupArena(home.teamName, home.logoKey);
+    char arenaBuf[96];
+    std::snprintf(arenaBuf, sizeof(arenaBuf), "%s", arenaFull && arenaFull[0] ? arenaFull : "NBA ARENA");
+    if (char* dash = std::strstr(arenaBuf, " - ")) *dash = '\0';
+    for (int i = 0; arenaBuf[i]; ++i)
+        arenaBuf[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(arenaBuf[i])));
+    c.Text(arenaBuf, midX, 678.0f + slideY, 17.0f, 1.4f, IM_COL32(215, 222, 232, 255), 0.5f, ctrW - 24.0f, true);
+    big.Text("TIP-OFF", midX, 714.0f + slideY, 26.0f, 2.2f, kCyan, 0.5f, ctrW - 30.0f, true);
+
+    // City + bold mascot names on left (away) and right (home) wings
+    char aCity[48], aMascot[48], hCity[48], hMascot[48];
+    tipoff_detail::SplitCityMascot(away.teamName, awayKey, aCity, sizeof(aCity), aMascot, sizeof(aMascot));
+    tipoff_detail::SplitCityMascot(home.teamName, homeKey, hCity, sizeof(hCity), hMascot, sizeof(hMascot));
+
+    const float aCx = 278.0f;
+    const float hCx = 1066.0f;
+    if (aCity[0]) c.Text(aCity, aCx, barTop + 26.0f, 19.0f, 1.6f, IM_COL32(215, 222, 232, 255), 0.5f, 360.0f, true);
+    big.Text(aMascot, aCx, barTop + 50.0f, 44.0f, 1.2f, kWhite, 0.5f, 400.0f, true);
+    if (hCity[0]) c.Text(hCity, hCx, barTop + 26.0f, 19.0f, 1.6f, IM_COL32(215, 222, 232, 255), 0.5f, 360.0f, true);
+    big.Text(hMascot, hCx, barTop + 50.0f, 44.0f, 1.2f, kWhite, 0.5f, 400.0f, true);
+
+    // Oversized team logos overlapping boldly above the top edge of the bar
+    const float logoSz = 224.0f * c.s;
+    const ImVec2 lc = c.P(aCx, barTop - 74.0f);
+    const ImVec2 rc = c.P(hCx, barTop - 74.0f);
+    if (g_titleTex.awayLogo.id != 0) {
+        c.dl->AddCircleFilled(ImVec2(lc.x, lc.y + 4.0f * c.s), 86.0f * c.s, c.C(IM_COL32(0, 0, 0, 82)));
+        wipe_detail::DrawLogo(c.dl, g_titleTex.awayLogo, lc.x, lc.y, logoSz, alpha);
+    }
+    if (g_titleTex.homeLogo.id != 0) {
+        c.dl->AddCircleFilled(ImVec2(rc.x, rc.y + 4.0f * c.s), 86.0f * c.s, c.C(IM_COL32(0, 0, 0, 82)));
+        wipe_detail::DrawLogo(c.dl, g_titleTex.homeLogo, rc.x, rc.y, logoSz, alpha);
+    }
 }
