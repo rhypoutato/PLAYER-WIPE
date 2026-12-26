@@ -170,12 +170,13 @@ inline bool ModMenu_HandleTouch(float x, float y, int action) {
             }
             return true;
         }
+        g_modMenu.touchDown = false;
         return false;
     }
-    if (action == 1) { // UP
+    if (action == 1 || action == 3) { // UP or CANCEL
         const bool eat = g_modMenu.touchDown;
         g_modMenu.touchDown = false;
-        return eat;
+        return (action == 3) ? false : eat;
     }
     if (action == 2) { // MOVE
         return g_modMenu.touchDown || inPanel;
@@ -198,9 +199,9 @@ inline void ModMenu_Draw(bool allowGear) {
     ImFont* bold  = g_wipeNameFont ? g_wipeNameFont : font;
 
     // Upper-right circular gear button (Pause / Main Menu only)
-    const float gR  = 25.0f * s;
+    const float gR  = 24.0f * s;
     const float gCx = sz.x - margin - gR;
-    const float gCy = margin + gR;
+    const float gCy = 72.0f * s + gR;
     g_modMenu.gearX0 = gCx - gR - 6.0f * s;
     g_modMenu.gearY0 = gCy - gR - 6.0f * s;
     g_modMenu.gearX1 = gCx + gR + 6.0f * s;

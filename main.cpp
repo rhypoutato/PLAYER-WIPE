@@ -1685,58 +1685,59 @@ static const SubMenuCallbacks kSubCallbacks = {
 };
 
 static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** outEvent) {
-    const int32_t rc = g_origAInputGetEvent ? g_origAInputGetEvent(queue, outEvent) : -1;
-    if (rc < 0 || !outEvent || !*outEvent) return rc;
-    AInputEvent* ev = *outEvent;
-    if (!g_fnInputGetType || !g_fnMotionGetAction || !g_fnMotionGetX) return rc;
-    if (g_fnInputGetType(ev) != AINPUT_EVENT_TYPE_MOTION) return rc;
-    if (!g_modMenu.gearShown && !g_modMenu.open && !g_subMenu.pillShown && !g_subMenu.open) return rc;
+    if (!g_origAInputGetEvent) return -1;
+    // Loop instead of returning -1 when we eat a button tap (returning -1 breaks the game's input drain loop!)
+    for (int tries = 0; tries < 8; ++tries) {
+        const int32_t rc = g_origAInputGetEvent(queue, outEvent);
+        if (rc < 0 || !outEvent || !*outEvent) return rc;
+        if (!g_modMenu.gearShown && !g_modMenu.open && !g_subMenu.pillShown && !g_subMenu.open) return rc;
+        if (!g_fnInputGetType || !g_fnMotionGetAction || !g_fnMotionGetX) return rc;
+        AInputEvent* ev = *outEvent;
+        if (g_fnInputGetType(ev) != AINPUT_EVENT_TYPE_MOTION) return rc;
 
-    const int32_t rawAction    = g_fnMotionGetAction(ev);
-    const int32_t actionMasked = rawAction & AMOTION_EVENT_ACTION_MASK;
-    const size_t  pIdx         = static_cast<size_t>((rawAction & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
-    int a = -1;
-    if (actionMasked == AMOTION_EVENT_ACTION_DOWN || actionMasked == AMOTION_EVENT_ACTION_POINTER_DOWN) a = 0;
-    else if (actionMasked == AMOTION_EVENT_ACTION_UP || actionMasked == AMOTION_EVENT_ACTION_POINTER_UP || actionMasked == AMOTION_EVENT_ACTION_CANCEL) a = 1;
-    else if (actionMasked == AMOTION_EVENT_ACTION_MOVE) a = 2;
-    if (a < 0) return rc;
+        const int32_t rawAction    = g_fnMotionGetAction(ev);
+        const int32_t actionMasked = rawAction & AMOTION_EVENT_ACTION_MASK;
+        const size_t  pIdx         = static_cast<size_t>((rawAction & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+        int a = -1;
+        if (actionMasked == AMOTION_EVENT_ACTION_DOWN || actionMasked == AMOTION_EVENT_ACTION_POINTER_DOWN) a = 0;
+        else if (actionMasked == AMOTION_EVENT_ACTION_UP || actionMasked == AMOTION_EVENT_ACTION_POINTER_UP) a = 1;
+        else if (actionMasked == AMOTION_EVENT_ACTION_MOVE) a = 2;
+        else if (actionMasked == AMOTION_EVENT_ACTION_CANCEL) a = 3;
+        if (a < 0) return rc;
 
-    const size_t useIdx = (a == 2) ? 0 : pIdx;
-    float x = g_fnMotionGetX(ev, useIdx);
-    float y = g_fnMotionGetY ? g_fnMotionGetY(ev, useIdx) : (g_fnMotionGetRawY ? g_fnMotionGetRawY(ev, useIdx) : 0.0f);
+        const size_t useIdx = (a == 2) ? 0 : pIdx;
+        float x = g_fnMotionGetX(ev, useIdx);
+        float y = g_fnMotionGetY ? g_fnMotionGetY(ev, useIdx) : (g_fnMotionGetRawY ? g_fnMotionGetRawY(ev, useIdx) : 0.0f);
 
-    // Auto-scale touch coords when physical screen > EGL render buffer (e.g. 1080p screen, 720p game render)
-    static bool  s_physChecked = false;
-    static float s_physW = 0.0f, s_physH = 0.0f;
-    if (!s_physChecked) {
-        s_physChecked = true;
-        FILE* fp = std::fopen("/sys/class/graphics/fb0/virtual_size", "r");
-        if (fp) {
-            int fw = 0, fh = 0;
-            if (std::fscanf(fp, "%d,%d", &fw, &fh) == 2 && fw > 0 && fh > 0) {
-                s_physW = static_cast<float>(fw > fh ? fw : fh);
-                s_physH = static_cast<float>(fw > fh ? fh : fw);
+        static bool  s_physChecked = false;
+        static float s_physW = 0.0f, s_physH = 0.0f;
+        if (!s_physChecked) {
+            s_physChecked = true;
+            FILE* fp = std::fopen("/sys/class/graphics/fb0/virtual_size", "r");
+            if (fp) {
+                int fw = 0, fh = 0;
+                if (std::fscanf(fp, "%d,%d", &fw, &fh) == 2 && fw > 0 && fh > 0) {
+                    s_physW = static_cast<float>(fw > fh ? fw : fh);
+                    s_physH = static_cast<float>(fw > fh ? fh : fw);
+                }
+                std::fclose(fp);
             }
-            std::fclose(fp);
         }
-        LOGI("touch phys=%.0fx%.0f", s_physW, s_physH);
-    }
-    const ImVec2 dsz = ImGui::GetIO().DisplaySize;
-    if (s_physW > 1.0f && s_physH > 1.0f && dsz.x > 1.0f && dsz.y > 1.0f && s_physW > dsz.x * 1.05f) {
-        x *= (dsz.x / s_physW);
-        y *= (dsz.y / s_physH);
-    }
+        const ImVec2 dsz = ImGui::GetIO().DisplaySize;
+        if (s_physW > 1.0f && s_physH > 1.0f && dsz.x > 1.0f && dsz.y > 1.0f && s_physW > dsz.x * 1.05f) {
+            x *= (dsz.x / s_physW);
+            y *= (dsz.y / s_physH);
+        }
 
-    bool eat = false;
-    if (ModMenu_HandleTouch(x, y, a)) eat = true;
-    else if (SubMenu_HandleTouch(x, y, a, kSubCallbacks)) eat = true;
+        bool eat = false;
+        if (ModMenu_HandleTouch(x, y, a)) eat = true;
+        else if (SubMenu_HandleTouch(x, y, a, kSubCallbacks)) eat = true;
 
-    if (eat && g_fnAInputFinish) {
-        g_fnAInputFinish(queue, ev, 1);
+        if (!eat) return rc;
+        if (g_fnAInputFinish) g_fnAInputFinish(queue, ev, 1);
         *outEvent = nullptr;
-        return -1;
     }
-    return rc;
+    return -1;
 }
 
 static void vtable_QtrRetEnter(void* self) {
@@ -2558,6 +2559,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                     }
                 }
             }
+            if (g_subMenu.open) Scorebug_DismissToast();
             if (!g_sb.suppressHud && g_cfg.scorebug) Scorebug_Draw();
         }
         TitleCard_Draw();

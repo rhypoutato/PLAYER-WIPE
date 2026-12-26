@@ -25,6 +25,14 @@ struct SubMenuState {
     bool open      = false;
     bool pillShown = false;
     bool touchDown = false;
+    float benchScrollY = 0.0f;
+    float benchMaxScroll = 0.0f;
+    bool  draggingBench = false;
+    float dragLastY = 0.0f;
+    float dragTotal = 0.0f;
+    float benchClipX0 = 0, benchClipY0 = 0, benchClipX1 = 0, benchClipY1 = 0;
+    char  statusMsg[40] = "TAP OUT + IN";
+    double statusUntil = 0.0;
     bool autoSubs  = true;
     int  teamIdx   = 0; // 0 = home, 1 = away
     int  selOut    = -1;
@@ -71,18 +79,26 @@ inline bool SubMenu_HandleTouch(float x, float y, int action, const SubMenuCallb
                          submenu_detail::Hit(x, y, g_subMenu.pillX0, g_subMenu.pillY0, g_subMenu.pillX1, g_subMenu.pillY1);
     const bool inPanel = g_subMenu.open &&
                          submenu_detail::Hit(x, y, g_subMenu.panX0, g_subMenu.panY0, g_subMenu.panX1, g_subMenu.panY1);
+    const bool inBench = g_subMenu.open &&
+                         submenu_detail::Hit(x, y, g_subMenu.benchClipX0, g_subMenu.benchClipY0, g_subMenu.benchClipX1, g_subMenu.benchClipY1);
+
     if (action == 0) { // DOWN
         if (inPill) {
             g_subMenu.open = !g_subMenu.open;
-            g_subMenu.selOut = -1;
-            g_subMenu.selIn  = -1;
-            g_subMenu.lastRefreshAt = 0.0;
-            if (g_subMenu.open && cb.refresh) cb.refresh(g_subMenu);
             g_subMenu.touchDown = true;
+            g_subMenu.draggingBench = false;
+            if (g_subMenu.open && cb.refresh) cb.refresh(g_subMenu);
             return true;
         }
         if (inPanel) {
             g_subMenu.touchDown = true;
+            g_subMenu.draggingBench = false;
+            if (inBench) {
+                g_subMenu.draggingBench = true;
+                g_subMenu.dragLastY = y;
+                g_subMenu.dragTotal = 0.0f;
+                return true;
+            }
             if (submenu_detail::Hit(x, y, g_subMenu.closeX0, g_subMenu.closeY0, g_subMenu.closeX1, g_subMenu.closeY1)) {
                 g_subMenu.open = false;
                 return true;
@@ -99,40 +115,55 @@ inline bool SubMenu_HandleTouch(float x, float y, int action, const SubMenuCallb
                     return true;
                 }
             }
-            const int bShow = std::min(g_subMenu.benchCount, 5);
-            for (int i = 0; i < bShow; ++i) {
-                if (g_subMenu.bench[i].valid &&
-                    submenu_detail::Hit(x, y, g_subMenu.bRowX0[i], g_subMenu.bRowY0[i], g_subMenu.bRowX1[i], g_subMenu.bRowY1[i])) {
-                    g_subMenu.selIn = (g_subMenu.selIn == i) ? -1 : i;
-                    return true;
-                }
-            }
             if (submenu_detail::Hit(x, y, g_subMenu.clrX0, g_subMenu.clrY0, g_subMenu.clrX1, g_subMenu.clrY1)) {
                 g_subMenu.selOut = -1;
                 g_subMenu.selIn  = -1;
                 return true;
             }
-            if (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0 &&
-                submenu_detail::Hit(x, y, g_subMenu.cfmX0, g_subMenu.cfmY0, g_subMenu.cfmX1, g_subMenu.cfmY1)) {
-                if (cb.applySwap) {
+            if (submenu_detail::Hit(x, y, g_subMenu.cfX0, g_subMenu.cfY0, g_subMenu.cfX1, g_subMenu.cfY1)) {
+                if (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0 && cb.applySwap) {
                     cb.applySwap(g_subMenu.teamIdx, g_subMenu.court[g_subMenu.selOut], g_subMenu.bench[g_subMenu.selIn], g_subMenu);
+                    std::snprintf(g_subMenu.statusMsg, sizeof(g_subMenu.statusMsg),
+                                  g_subMenu.canSubNow ? "SUB APPLIED" : "QUEUED FOR NEXT WHISTLE");
+                    g_subMenu.statusUntil = ImGui::GetTime() + 3.0;
+                    g_subMenu.selOut = -1;
+                    g_subMenu.selIn  = -1;
                 }
-                g_subMenu.selOut = -1;
-                g_subMenu.selIn  = -1;
-                g_subMenu.open   = false;
                 return true;
             }
             return true;
         }
+        g_subMenu.touchDown = false;
+        g_subMenu.draggingBench = false;
         return false;
     }
-    if (action == 1) {
+    if (action == 2) { // MOVE
+        if (g_subMenu.draggingBench) {
+            const float dy = y - g_subMenu.dragLastY;
+            g_subMenu.dragLastY = y;
+            g_subMenu.dragTotal += std::fabs(dy);
+            g_subMenu.benchScrollY = std::clamp(g_subMenu.benchScrollY - dy, 0.0f, g_subMenu.benchMaxScroll);
+            return true;
+        }
+        return g_subMenu.touchDown || inPanel;
+    }
+    if (action == 1 || action == 3) { // UP or CANCEL
+        const bool wasDrag = g_subMenu.draggingBench;
+        const float dragged = g_subMenu.dragTotal;
         const bool eat = g_subMenu.touchDown;
         g_subMenu.touchDown = false;
+        g_subMenu.draggingBench = false;
+        if (action == 3) return false;
+        if (wasDrag && dragged < 10.0f && inBench) {
+            for (int i = 0; i < g_subMenu.benchCount; ++i) {
+                if (g_subMenu.bench[i].valid &&
+                    submenu_detail::Hit(x, y, g_subMenu.bRowX0[i], g_subMenu.bRowY0[i], g_subMenu.bRowX1[i], g_subMenu.bRowY1[i])) {
+                    g_subMenu.selIn = (g_subMenu.selIn == i) ? -1 : i;
+                    break;
+                }
+            }
+        }
         return eat;
-    }
-    if (action == 2) {
-        return g_subMenu.touchDown || inPanel;
     }
     return false;
 }
