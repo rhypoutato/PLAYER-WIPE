@@ -672,7 +672,7 @@ inline void Scorebug_TriggerInsight(
     ImU32 accentCol, const SbPlayerSlot* optPlayer = nullptr, double dur = 4.6
 ) {
     g_sb.drawerMode   = SB_DRAWER_INSIGHT;
-    g_sb.drawerIsAway = isAway;
+    g_sb.drawerAway   = isAway;
     g_sb.drawerStart  = ImGui::GetTime();
     g_sb.drawerDur    = std::max(2.4, dur);
     std::snprintf(g_sb.insHeader, sizeof(g_sb.insHeader), "%s", (header && header[0]) ? header : "INSIGHT");
