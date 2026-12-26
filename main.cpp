@@ -1658,7 +1658,11 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
             if (cIdx < kSubMaxCourt) SubFillRow(st.court[cIdx++], pd);
             else if (bIdx < kSubMaxBench) SubFillRow(st.bench[bIdx++], pd);
         }
- static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const SubPlayerRow& inP, SubMenuState& st) {
+        st.benchCount = bIdx;
+    }
+}
+
+static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const SubPlayerRow& inP, SubMenuState& st) {
     if (!outP.valid || !inP.valid || !g_subSetPending) return;
     const void* line5[5] = { nullptr, nullptr, nullptr, nullptr, nullptr };
     bool replaced = false;
@@ -1676,9 +1680,6 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
     if (g_subSetAuto) g_subSetAuto(false, apiTeam); // keep CPU auto-sub from immediately undoing user sub
 }
 
- g_subApplyPending(teamIdx);
-    }
-}
 
 static void SubMenu_SetAutoSubsCb(int teamIdx, bool on) {
     if (g_subSetAuto) g_subSetAuto(on, teamIdx == 0 ? 1 : 0);

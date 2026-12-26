@@ -184,19 +184,25 @@ inline void SubMenu_DrawRow(ImDrawList* dl, ImFont* font, ImFont* bold,
     const float pr = (h - 10.0f * s) * 0.5f;
     const float pcx = x0 + 8.0f * s + pr;
     const float pcy = y0 + h * 0.5f;
-    CachedTexture tex = Wipe_GetPortrait(kStart5Dir, kStart5DirAlt, p.portraitKey, "ht");
+    CachedTexture tex = Wipe_GetPortrait(kStart5Dir, kStart5DirAlt, p.portraitKey, "s5");
     if (tex.id == 0 && p.portraitId != 0) {
         char idKey[16];
         std::snprintf(idKey, sizeof(idKey), "%u", static_cast<unsigned>(p.portraitId));
-        tex = Wipe_GetPortrait(kStart5Dir, kStart5DirAlt, idKey, "htid");
+        tex = Wipe_GetPortrait(kStart5Dir, kStart5DirAlt, idKey, "s5id");
     }
-    if (tex.id == 0) tex = Wipe_GetPortrait(kPwipeDir, kPwipeDirAlt, p.portraitKey, "htw");
+    if (tex.id == 0) tex = Wipe_GetPortrait(kPortraitDir, kPortraitDirAlt, p.portraitKey, "port");
     if (tex.id != 0) {
         dl->AddImageRounded((ImTextureID)(uintptr_t)tex.id,
                             ImVec2(pcx - pr, pcy - pr), ImVec2(pcx + pr, pcy + pr),
                             ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255), pr);
     } else {
-        dl->AddCircleFilled(ImVec2(pcx, pcy), pr, IM_COL32(44, 50, 62, 255), 16);
+        dl->AddCircleFilled(ImVec2(pcx, pcy), pr, IM_COL32(44, 50, 62, 255), 20);
+        dl->AddCircle(ImVec2(pcx, pcy), pr, IM_COL32(255, 255, 255, 60), 20, 1.0f * s);
+        char init[2] = { p.lastName[0] ? p.lastName[0] : '?', '\0' };
+        const float initSz = 16.0f * s;
+        const ImVec2 isz = bold->CalcTextSizeA(initSz, FLT_MAX, 0.0f, init);
+        dl->AddText(bold, initSz, ImVec2(pcx - isz.x * 0.5f, pcy - isz.y * 0.5f),
+                    IM_COL32(226, 232, 240, 255), init);
     }
 
     char meta[24];
