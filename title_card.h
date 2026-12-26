@@ -18,6 +18,7 @@ struct TitleCardTexCache {
     CachedTexture homeLogo{};
     CachedTexture nba{};
     CachedTexture bgTex{};
+    CachedTexture logo2k27{};
 };
 
 inline TitleCardState    g_title    = {};
@@ -144,6 +145,7 @@ inline void TitleCard_Draw() {
         g_titleTex.homeLogo = Wipe_LoadTeamLogo(home.logoKey, home.teamName);
         g_titleTex.nba      = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
         g_titleTex.bgTex    = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "title_bg", "logo");
+        g_titleTex.logo2k27 = report_detail::Load2K27Lockup();
     }
 
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
@@ -263,7 +265,7 @@ inline void TitleCard_Draw() {
         tHud.alpha = textA;
 
         // Enlarged containerless NBA 2K27 badge
-        report_detail::DrawLogoLockup(c, tBig, g_titleTex.nba, 672.0f, 266.0f - yOff, 58.0f * scalePop, textA);
+        report_detail::DrawLogoLockup(c, tBig, g_titleTex.nba, 672.0f, 266.0f - yOff, 58.0f * scalePop, textA, g_titleTex.logo2k27);
 
         // Bold containerless matchup headline with soft drop shadow directly on curtain
         char awayMascot[32], homeMascot[32], matchup[96];
@@ -309,6 +311,7 @@ struct TipOffTexCache {
     bool          loaded = false;
     CachedTexture awayLogo{};
     CachedTexture homeLogo{};
+    CachedTexture logo2k27{};
 };
 
 inline TipOffBarState g_tipoff    = {};
@@ -385,6 +388,7 @@ inline void TipOff_Draw() {
         g_tipoffTex.loaded   = true;
         g_tipoffTex.awayLogo = Wipe_LoadTeamLogo3D(away.logoKey, away.teamName);
         g_tipoffTex.homeLogo = Wipe_LoadTeamLogo3D(home.logoKey, home.teamName);
+        g_tipoffTex.logo2k27 = report_detail::Load2K27Lockup();
     }
 
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
@@ -484,8 +488,11 @@ inline void TipOff_Draw() {
     c.dl->AddConvexPolyFilled(cyanBand, 4, c.C(kCyan));
     c.dl->AddLine(c.P(ctrTL + 6.0f, cyanTop), c.P(ctrTR - 6.0f, cyanTop), c.C(kCyanHi, 0.90f), 1.8f * c.s);
 
-    // Bold Option A NBA + 2K27 lockup + tracked arena + bold dark TIP-OFF tag on cyan
-    {
+    // Real game-ready 2k27.png lockup (with fallback to NBA mark + bold 2K27 text)
+    if (g_tipoffTex.logo2k27.id != 0 && g_tipoffTex.logo2k27.h > 0) {
+        report_detail::Draw2K27Image(c.dl, g_tipoffTex.logo2k27,
+                                     c.P(midX, ctrTop + 56.0f), (ctrTopW - 44.0f) * c.s, 84.0f * c.s, alpha);
+    } else {
         const CachedTexture nbaMark = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
         if (nbaMark.id != 0) {
             const float nbaH = 74.0f * c.s;

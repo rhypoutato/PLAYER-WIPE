@@ -63,6 +63,7 @@ struct EndQuarterTexCache {
     CachedTexture awayLogo{};
     CachedTexture homeLogo{};
     CachedTexture nba{};
+    CachedTexture logo2k27{};
 };
 
 inline EndQuarterState    g_eq    = {};
@@ -81,9 +82,40 @@ inline void EndQuarter_Dismiss() { g_eq.active = false; }
 
 namespace report_detail {
 
+inline CachedTexture Load2K27Lockup() {
+    CachedTexture tex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "2k27", "logo_2k27");
+    if (tex.id == 0) tex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "2k27", "logo_2k27_root");
+    if (tex.id == 0) tex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba2k27", "logo_nba2k27");
+    return tex;
+}
+
+inline void Draw2K27Image(ImDrawList* dl, const CachedTexture& tex,
+                          const ImVec2& center, float maxW, float maxH, float alpha) {
+    if (!dl || tex.id == 0 || tex.h <= 0 || maxW <= 1.0f || maxH <= 1.0f) return;
+    const float ar = static_cast<float>(tex.w) / static_cast<float>(tex.h);
+    float drawH = maxH;
+    float drawW = drawH * ar;
+    if (drawW > maxW) {
+        drawW = maxW;
+        drawH = drawW / ar;
+    }
+    const ImVec2 p0(center.x - drawW * 0.5f, center.y - drawH * 0.5f);
+    const ImVec2 p1(center.x + drawW * 0.5f, center.y + drawH * 0.5f);
+    const ImU32 col = IM_COL32(255, 255, 255, static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
+    dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex.id)),
+                 p0, p1, ImVec2(0, 0), ImVec2(1, 1), col);
+}
+
 inline void DrawLogoLockup(const lineup_detail::Canvas& c, const lineup_detail::Canvas& big,
-                           const CachedTexture& nba, float cx, float cy, float h, float alpha) {
-    // Small NBA badge + tight red italic "2K" + white "27"
+                           const CachedTexture& nba, float cx, float cy, float h, float alpha,
+                           const CachedTexture& lock2k = CachedTexture{}) {
+    if (lock2k.id != 0 && lock2k.h > 0) {
+        const float maxH = h * 1.18f * c.s;
+        const float maxW = maxH * 2.85f;
+        Draw2K27Image(c.dl, lock2k, c.P(cx, cy), maxW, maxH, alpha);
+        return;
+    }
+    // Fallback: small NBA badge + tight red italic "2K" + white "27"
     const float fSize = h * 0.94f;
     const float k2kW  = big.Width("2K", fSize, -1.0f);
     const float k27W  = big.Width("27", fSize, -1.0f);
@@ -242,6 +274,7 @@ inline void EndQuarter_Draw() {
         g_eqTex.awayLogo = Wipe_LoadTeamLogo3D(g_eq.data.away.logoKey, g_eq.data.away.teamName);
         g_eqTex.homeLogo = Wipe_LoadTeamLogo3D(g_eq.data.home.logoKey, g_eq.data.home.teamName);
         g_eqTex.nba      = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
+        g_eqTex.logo2k27 = report_detail::Load2K27Lockup();
     }
 
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
@@ -349,17 +382,22 @@ inline void EndQuarter_Draw() {
     c.dl->AddLine(c.P(midX - shTopW * 0.5f + 16.0f, shTop + 4.5f),
                   c.P(midX + shTopW * 0.5f - 16.0f, shTop + 4.5f), c.C(kCyan, 0.30f), 2.5f * c.s);
 
-    // Tightly kerned red/white 2K27 lockup beside NBA mark (NO red glow circle behind 2K)
-    const float lkY = shTop + 16.0f;
-    if (g_eqTex.nba.id != 0) {
-        const float nbaH = 54.0f * c.s;
-        wipe_detail::DrawLogo(c.dl, g_eqTex.nba, c.P(midX - 84.0f, shTop + 44.0f).x,
-                              c.P(midX - 84.0f, shTop + 44.0f).y, nbaH, alpha);
-        big.Text("2K", midX - 2.0f, lkY, 60.0f, 0.2f, kRed2K, 1.0f, 84.0f, true);
-        big.Text("27", midX + 2.0f, lkY, 60.0f, 0.2f, kWhite, 0.0f, 84.0f, true);
+    // Real game-ready 2k27.png lockup (with fallback to NBA mark + red/white 2K27 text)
+    if (g_eqTex.logo2k27.id != 0 && g_eqTex.logo2k27.h > 0) {
+        report_detail::Draw2K27Image(c.dl, g_eqTex.logo2k27,
+                                     c.P(midX, shTop + 44.0f), 226.0f * c.s, 72.0f * c.s, alpha);
     } else {
-        big.Text("2K", midX - 2.0f, lkY, 62.0f, 0.2f, kRed2K, 1.0f, 88.0f, true);
-        big.Text("27", midX + 2.0f, lkY, 62.0f, 0.2f, kWhite, 0.0f, 88.0f, true);
+        const float lkY = shTop + 16.0f;
+        if (g_eqTex.nba.id != 0) {
+            const float nbaH = 54.0f * c.s;
+            wipe_detail::DrawLogo(c.dl, g_eqTex.nba, c.P(midX - 84.0f, shTop + 44.0f).x,
+                                  c.P(midX - 84.0f, shTop + 44.0f).y, nbaH, alpha);
+            big.Text("2K", midX - 2.0f, lkY, 60.0f, 0.2f, kRed2K, 1.0f, 84.0f, true);
+            big.Text("27", midX + 2.0f, lkY, 60.0f, 0.2f, kWhite, 0.0f, 84.0f, true);
+        } else {
+            big.Text("2K", midX - 2.0f, lkY, 62.0f, 0.2f, kRed2K, 1.0f, 88.0f, true);
+            big.Text("27", midX + 2.0f, lkY, 62.0f, 0.2f, kWhite, 0.0f, 88.0f, true);
+        }
     }
 
     // Wider cyan-trimmed dark pill with BIG bold END OF 1ST / START OF 2ND
