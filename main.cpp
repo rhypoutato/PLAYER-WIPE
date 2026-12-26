@@ -2712,7 +2712,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (g_cfg.lineup)     Lineup_Draw();
         if (g_cfg.tipOffBar)  TipOff_Draw();
         SubMenu_FlushPendingWhistleSub();
-        g_sb.style = static_cast<ScorebugStyle>(std::clamp(g_cfg.scorebugStyle, 0, 2));
+        g_sb.style = static_cast<ScorebugStyle>(std::clamp(g_cfg.scorebugStyle, 0, 3));
         if (g_cfg.halftime)   Halftime_Draw();
         if (g_cfg.qtrBanners) EndQuarter_Draw();
         if (g_cfg.playerWipe) Wipe_Draw(gameWipeActive);
