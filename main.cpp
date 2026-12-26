@@ -298,6 +298,7 @@ static char         g_sbPendingPillTxt[64] = "";
 static double       g_sbPendingPillDur = 3.0;
 // Phase 3: Top-right Foul / Violation toast (guarded by g_wipeMutex)
 static bool         g_sbToastPending    = false;
+static bool         g_sbToastDismiss    = false;
 static bool         g_sbToastIsFoul     = false;
 static bool         g_sbToastInBonus    = false;
 static char         g_sbToastLabel[48]  = "";
@@ -953,9 +954,11 @@ static void TriggerFinalBanner(const char* src) {
         g_htPending     = false;
         g_htDismiss     = true;
         g_eqPendingData = data;
-        g_eqPending     = true;
-        g_eqDismiss     = false;
-        g_lastEqAt      = t;
+        g_eqPending      = true;
+        g_eqDismiss      = false;
+        g_sbToastPending = false;
+        g_sbToastDismiss = true;
+        g_lastEqAt       = t;
         g_sbInGameSet     = true;
         g_sbPendingInGame = false;
         g_sbPausedSet     = true;
@@ -1267,6 +1270,11 @@ static void vtable_QtrSubExit(void* self, int ev) {
 // Phase 3: Top-right Foul / Violation toast queues
 static void QueueSbViolToast(const char* callName, double dur) {
     if (!callName || !callName[0]) return;
+    // Skip dead-ball violations (e.g. OUT OF BOUNDS bounce at 0:00) during quarter breaks/end/pause
+    if (g_sb.inQuarterBreak || g_eq.active || g_ht.active || g_sb.isPaused ||
+        (g_sb.hasClock && g_sb.clockSec == 0)) {
+        return;
+    }
     static double s_lastViolAt = -100.0;
     static char   s_lastViolTxt[48] = "";
     const double now = MonotonicNowSec();
@@ -1469,7 +1477,7 @@ static void hooked_EvtHandlerOob(void* player, uint32_t flags) {
     if (g_origEvtHandlerOob) g_origEvtHandlerOob(player, flags);
 }
 static const char* hooked_QtrReturnOverlayName(void* self) {
-    if (g_eq.active || g_eqPending) return "";
+    if (g_sb.inQuarterBreak || g_eq.active || g_eqPending) return "";
     return g_origQtrReturnOvl ? g_origQtrReturnOvl(self) : "";
 }
 
@@ -1578,6 +1586,10 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
     const uintptr_t r = g_origQuarterEnded ? g_origQuarterEnded(quarter) : 0;
 
     if (doHt) {
+        pthread_mutex_lock(&g_wipeMutex);
+        g_sbToastPending = false;
+        g_sbToastDismiss = true;
+        pthread_mutex_unlock(&g_wipeMutex);
         TriggerHalftimeReport("EVT_QuarterEnded_Q2");
     } else if (doEq) {
         LOGI("end_quarter trigger: Q%d (%d-%d)", q, eqData.away.score, eqData.home.score);
@@ -1607,8 +1619,10 @@ static void HandleQuarterStartCommon(int quarter) {
     g_lineupEarly   = false;
     g_eqPending     = false;
     g_eqDismiss     = true;
-    g_htPending     = false;
-    g_htDismiss     = true;
+    g_htPending      = false;
+    g_htDismiss      = true;
+    g_sbToastPending = false;
+    g_sbToastDismiss = true;
     g_tipOffDismiss = (quarter >= 2);
     g_sbInGameSet     = true;
     g_sbPendingInGame = true;
@@ -1858,6 +1872,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     g_sbToastPending = false;
     const bool doSbToDismiss = g_sbTimeoutDismiss;
     g_sbTimeoutDismiss = false;
+    const bool doSbToastDismiss = g_sbToastDismiss;
+    g_sbToastDismiss = false;
     pthread_mutex_unlock(&g_wipeMutex);
 
     // Detect Starting Five finishing cleanly -> fire lower-third 0:59 Tip-Off bar once per game
@@ -1911,6 +1927,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (g_sb.inGame) {
             if (doSbSub) Scorebug_TriggerSub(sbSubAway, sbSubIn, sbSubOut);
             if (doSbToDismiss) Scorebug_DismissTimeoutPill();
+    if (doSbToastDismiss) Scorebug_DismissToast();
             if (doSbPill) Scorebug_TriggerPill(sbPMode, sbPTxt, sbPDur);
             if (doSbToast) {
                 if (sbTIsFoul) Scorebug_TriggerFoulToast(sbTLabel, sbTBadge, sbTPlayer, sbTPF, sbTTF, sbTInBonus, sbTCol, sbTDur);

@@ -655,6 +655,16 @@ inline void Scorebug_TriggerSub(bool isAway, const SbPlayerSlot& inP, const SbPl
     g_sb.drawerDur   = dur;
 }
 
+inline void Scorebug_DismissToast() {
+    g_sb.toastActive  = false;
+    g_sb.toastInBonus = false;
+    g_sb.toastLabel[0] = '\0';
+    g_sb.toastBadge[0] = '\0';
+    g_sb.toastPF       = -1;
+    g_sb.toastTF       = -1;
+    g_sb.toastPlayer   = {};
+}
+
 inline void Scorebug_DismissTimeoutPill() {
     if (g_sb.pillMode == SB_PILL_TIMEOUT) {
         g_sb.pillMode    = SB_PILL_NONE;
@@ -1054,7 +1064,6 @@ inline void Scorebug_Draw() {
                     else std::snprintf(nmBuf, sizeof(nmBuf), "PLAYER");
                     char nmUp[48];
                     sb_detail::UpperCopy(nmUp, sizeof(nmUp), nmBuf);
-                    const float maxNmW = std::max(36.0f, dX1 - 6.0f * scale - tx);
                     const float statsW = 122.0f * scale;
                     const float divX   = dX1 - statsW - 6.0f * scale;
                     const float nameMaxW = std::max(36.0f, divX - 6.0f * scale - tx);
