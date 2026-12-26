@@ -118,6 +118,10 @@ static GetTeam_t      g_getAwayTeam      = nullptr;
 using GetPeriodAndTime_t = void (*)(int*, float*);
 static GetPeriodAndTime_t g_getPeriodAndTime = nullptr;
 static double         g_sbLastClockTickAt = 0.0;
+static double         g_sbLastShotEvtAt   = 0.0;
+static double         g_sbLastFoulEvtAt   = -100.0;
+static std::atomic<int> g_sbAwayFoulsAtom{0};
+static std::atomic<int> g_sbHomeFoulsAtom{0};
 static GetStarter_t   g_getStarter       = nullptr;
 static GetStarter_t   g_getTeamPlayer    = nullptr;
 static GetScore_t     g_getHomeScore     = nullptr;
@@ -301,6 +305,7 @@ static char         g_sbPendingPillTxt[64] = "";
 static double       g_sbPendingPillDur = 3.0;
 // Phase 3: Top-right Foul / Violation toast (guarded by g_wipeMutex)
 static bool         g_sbToastPending    = false;
+static bool         g_sbToastDismiss    = false;
 static bool         g_sbToastIsFoul     = false;
 static bool         g_sbToastInBonus    = false;
 static char         g_sbToastLabel[48]  = "";
@@ -311,7 +316,29 @@ static int          g_sbToastTF         = -1;
 static ImU32        g_sbToastTeamCol    = IM_COL32(0, 119, 192, 255);
 static SbPlayerSlot g_sbToastPlayer     = {};
 static bool         g_sbTimeoutDismiss = false;
+static bool         g_sbResetScores    = false;
 static int          g_sbPrevAwayScore  = -1;
+// Broadcast insight trackers (pure score + clock math, reset on new game)
+static int          g_insRunSide       = 0;     // 1=away, 2=home
+static int          g_insRunPts        = 0;
+static int          g_insLastRunFire   = 0;
+static int          g_insAwayLastClk   = -1;    // clock sec of last away score
+static int          g_insHomeLastClk   = -1;    // clock sec of last home score
+static int          g_insAwayLastQtr   = 0;
+static int          g_insHomeLastQtr   = 0;
+static int          g_insLeadSide      = 0;     // 0=tie, 1=away, 2=home
+static int          g_insLeadChanges   = 0;
+static int          g_insMaxAwayLead   = 0;
+static int          g_insMaxHomeLead   = 0;
+static int          g_insLastKind      = -1;
+static double       g_insLastAt        = -100.0;
+static double       g_insLastAwayDrt   = -100.0;
+static double       g_insLastHomeDrt   = -100.0;
+static int          g_insBasketsSince  = 0;
+static double       g_insNextAutoAt    = 0.0;
+// QUARTER_RETURN_STATE vtable originals
+static void (*g_origQtrRetEnter)(void*) = nullptr;
+static void (*g_origQtrRetExit)(void*, int) = nullptr;
 static int          g_sbPrevHomeScore  = -1;
 static int          g_sbPendAwayScore  = -1;
 static double       g_sbPendAwayAt     = 0.0;
@@ -956,9 +983,11 @@ static void TriggerFinalBanner(const char* src) {
         g_htPending     = false;
         g_htDismiss     = true;
         g_eqPendingData = data;
-        g_eqPending     = true;
-        g_eqDismiss     = false;
-        g_lastEqAt      = t;
+        g_eqPending      = true;
+        g_eqDismiss      = false;
+        g_sbToastPending = false;
+        g_sbToastDismiss = true;
+        g_lastEqAt       = t;
         g_sbInGameSet     = true;
         g_sbPendingInGame = false;
         g_sbPausedSet     = true;
@@ -1099,24 +1128,28 @@ static void hooked_GameClockTick(int a, int b) {
     g_sbInGameSet       = true;
     g_sbPendingInGame   = true;
     if (cand >= 0) g_sbPendingClock = cand;
-    if (g_eq.active && g_eq.data.isStart && (tickNow - g_lastEqAt) >= 0.25) g_eqDismiss = true;
+    if (g_eq.active && g_eq.data.isStart && (tickNow - g_lastEqAt) >= 1.25) g_eqDismiss = true;
     if (g_tipoff.active) g_tipOffDismiss = true;
     pthread_mutex_unlock(&g_wipeMutex);
 }
 static void hooked_ShotClockTick(int sec) {
     if (g_origShotClockTick) g_origShotClockTick(sec);
     if (sec >= 0 && sec <= 35) {
+        const double now = MonotonicNowSec();
         pthread_mutex_lock(&g_wipeMutex);
-        g_sbPendingShot = sec;
+        g_sbPendingShot   = sec;
+        g_sbLastShotEvtAt = now;
         pthread_mutex_unlock(&g_wipeMutex);
     }
 }
 static void hooked_ShotClockReset(float sec) {
     if (g_origShotClockReset) g_origShotClockReset(sec);
-    const int sVal = static_cast<int>(sec + 0.5f);
+    const int sVal = static_cast<int>(std::ceil(std::max(0.0f, sec)));
     if (sVal >= 0 && sVal <= 35) {
+        const double now = MonotonicNowSec();
         pthread_mutex_lock(&g_wipeMutex);
-        g_sbPendingShot = sVal;
+        g_sbPendingShot   = sVal;
+        g_sbLastShotEvtAt = now;
         pthread_mutex_unlock(&g_wipeMutex);
     }
 }
@@ -1270,11 +1303,19 @@ static void vtable_QtrSubExit(void* self, int ev) {
 // Phase 3: Top-right Foul / Violation toast queues
 static void QueueSbViolToast(const char* callName, double dur) {
     if (!callName || !callName[0]) return;
+    // Skip dead-ball violations (e.g. OUT OF BOUNDS bounce at 0:00) during quarter breaks/end/pause
+    if (g_sb.inQuarterBreak || g_eq.active || g_ht.active || g_sb.isPaused ||
+        (g_sb.hasClock && g_sb.clockSec == 0)) {
+        return;
+    }
     static double s_lastViolAt = -100.0;
     static char   s_lastViolTxt[48] = "";
     const double now = MonotonicNowSec();
     pthread_mutex_lock(&g_wipeMutex);
-    if (now - s_lastViolAt < 1.5 && std::strcmp(s_lastViolTxt, callName) == 0) {
+    const bool isOob = (std::strcmp(callName, "OUT OF BOUNDS") == 0);
+    const double cd = isOob ? 6.0 : 3.5;
+    if ((now - s_lastViolAt < cd && std::strcmp(s_lastViolTxt, callName) == 0) ||
+        (g_sb.toastActive && !g_sb.toastIsFoul && std::strcmp(g_sb.toastLabel, callName) == 0)) {
         pthread_mutex_unlock(&g_wipeMutex);
         return;
     }
@@ -1304,14 +1345,14 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
     bool inBonus = false;
     ImU32 teamCol = IM_COL32(0, 119, 192, 255);
 
-    auto tryResolve = [&](void* cand) -> const void* {
+    auto tryResolve = [&](void* cand, SbPlayerSlot& outSlot) -> const void* {
         if (!IsPlausiblePtr(cand)) return nullptr;
         if (g_defGetPlayerData) {
             const void* resolved = g_defGetPlayerData(cand);
             if (IsPlausiblePtr(resolved) && IsMapped(resolved, 0x194)) {
                 SbPlayerSlot test{};
                 FillSbPlayerSlot(resolved, test);
-                if (test.valid) { slot = test; return resolved; }
+                if (test.valid) { outSlot = test; return resolved; }
             }
             return nullptr; // Do NOT cast raw AIPLAYER* to PLAYERDATA*
         }
@@ -1319,44 +1360,74 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
         if (IsMapped(cand, 0x194) && FindTeamForPlayer(cand) != nullptr) {
             SbPlayerSlot direct{};
             FillSbPlayerSlot(cand, direct);
-            if (direct.valid) { slot = direct; return cand; }
+            if (direct.valid) { outSlot = direct; return cand; }
         }
         return nullptr;
     };
 
-    const void* pd = tryResolve(foulerAiOrPd);
-    if (!pd && altPtr) pd = tryResolve(altPtr);
+    const int q = std::clamp(g_sb.quarter, 1, 4);
+    g_sbLastFoulEvtAt = now;
+    const int aBefore = g_sbAwayFoulsAtom.load(std::memory_order_relaxed);
+    const int hBefore = g_sbHomeFoulsAtom.load(std::memory_order_relaxed);
+    int aNow = aBefore, hNow = hBefore;
+    bool awayInc = false, homeInc = false;
+    if (g_getTeamFouls) {
+        aNow = std::max(0, g_getTeamFouls(0, q));
+        hNow = std::max(0, g_getTeamFouls(1, q));
+        awayInc = (aNow > aBefore);
+        homeInc = (hNow > hBefore);
+    }
 
+    // Resolve BOTH candidates so we can reliably pick the fouling player/team
+    // (some EvtGame_*Foul hooks pass (fouled, fouler) rather than (fouler, fouled))
+    SbPlayerSlot slotA{}, slotB{};
+    const void* pdA = tryResolve(foulerAiOrPd, slotA);
+    const void* pdB = altPtr ? tryResolve(altPtr, slotB) : nullptr;
+    const void* homeT = (g_getHomeTeam && g_getTeamByIndex) ? g_getHomeTeam() : nullptr;
+    auto isAwayPd = [&](const void* cand, bool& known) -> bool {
+        known = false;
+        if (!cand || !homeT) return true;
+        const void* pTeam = FindTeamForPlayer(cand);
+        if (!pTeam) return true;
+        known = true;
+        return (pTeam != homeT);
+    };
+    bool knownA = false, knownB = false;
+    const bool awayA = isAwayPd(pdA, knownA);
+    const bool awayB = isAwayPd(pdB, knownB);
+
+    const void* pd = nullptr;
+    if (awayInc != homeInc) {
+        // Ground-truth match against whichever team's foul counter just incremented
+        const bool foulIsAway = awayInc;
+        if (pdB && knownB && awayB == foulIsAway) { pd = pdB; slot = slotB; }
+        else if (pdA && knownA && awayA == foulIsAway) { pd = pdA; slot = slotA; }
+    }
+    if (!pd) {
+        // Prefer altPtr when available since EvtGame_*Foul often passes (fouled, fouler)
+        if (pdB) { pd = pdB; slot = slotB; }
+        else if (pdA) { pd = pdA; slot = slotA; }
+    }
 
     if (pd && slot.valid && g_getPlayerFouls) {
         const int pfRaw = g_getPlayerFouls(pd);
         if (pfRaw >= 0 && pfRaw <= 99) pf = pfRaw;
     }
 
-    const int q = std::clamp(g_sb.quarter, 1, 4);
-    const int aBefore = g_sb.away.fouls;
-    const int hBefore = g_sb.home.fouls;
     bool isAway = true;
     bool knownTeam = false;
-    if (pd && g_getHomeTeam && g_getTeamByIndex) {
-        const void* homeT = g_getHomeTeam();
-        const void* pTeam = FindTeamForPlayer(pd);
-        if (pTeam) {
-            isAway = (pTeam != homeT);
-            knownTeam = true;
-        }
+    if (pd && homeT) {
+        isAway = isAwayPd(pd, knownTeam);
     }
 
     if (g_getTeamFouls) {
-        const int aNow = std::max(0, g_getTeamFouls(0, q));
-        const int hNow = std::max(0, g_getTeamFouls(1, q));
         if (knownTeam) {
             tf = isAway ? aNow : hNow;
             inBonus = isAway ? g_sb.away.inBonus : g_sb.home.inBonus;
             teamCol = isAway ? g_sb.away.primary : g_sb.home.primary;
-        } else if (aNow > aBefore) {
+        } else if (awayInc) {
             tf = aNow; isAway = true; inBonus = g_sb.away.inBonus; teamCol = g_sb.away.primary;
-        } else if (hNow > hBefore) {
+        } else if (homeInc) {
             tf = hNow; isAway = false; inBonus = g_sb.home.inBonus; teamCol = g_sb.home.primary;
         }
     } else if (knownTeam) {
@@ -1460,15 +1531,15 @@ static void hooked_EvtGKickBall(void* p) {
     if (g_origEvtGKickBall) g_origEvtGKickBall(p);
 }
 static void hooked_EvtGBallOob(bool a, int b) {
-    if (!IsDeadBallOobBlocked()) QueueSbViolToast("OUT OF BOUNDS", 3.0);
+    QueueSbViolToast("OUT OF BOUNDS", 3.0);
     if (g_origEvtGBallOob) g_origEvtGBallOob(a, b);
 }
 static void hooked_EvtBallOob(void* ball, bool a, int b) {
-    if (!IsDeadBallOobBlocked()) QueueSbViolToast("OUT OF BOUNDS", 3.0);
+    QueueSbViolToast("OUT OF BOUNDS", 3.0);
     if (g_origEvtBallOob) g_origEvtBallOob(ball, a, b);
 }
 static void hooked_EvtHandlerOob(void* player, uint32_t flags) {
-    if (!IsDeadBallOobBlocked()) QueueSbViolToast("OUT OF BOUNDS", 3.0);
+    QueueSbViolToast("OUT OF BOUNDS", 3.0);
     if (g_origEvtHandlerOob) g_origEvtHandlerOob(player, flags);
 }
 static const char* hooked_QtrReturnOverlayName(void* self) {
@@ -1506,17 +1577,12 @@ static AInputQueue_finishEvent_t g_fnAInputFinish     = nullptr;
 static AMotionEvent_getY_t       g_fnMotionGetY       = nullptr;
 static std::atomic<bool>         g_cfgLoaded{false};
 
-static bool IsDeadBallOobBlocked() {
-    return g_sb.inQuarterBreak || g_eq.active || g_ht.active || g_sb.isPaused ||
-           (g_sb.hasClock && g_sb.clockSec == 0);
-}
-
 static void SubFillRow(SubPlayerRow& row, const void* pd) {
     row = {};
     if (!IsPlausiblePtr(pd) || !IsMapped(pd, 0x194)) return;
     row.pd    = pd;
     row.valid = true;
-    const char* ln = g_getLastName ? g_getLastName(pd) : nullptr;
+    const char* ln = g_getLastName ? reinterpret_cast<const char*>(g_getLastName(pd)) : nullptr;
     if (ln && IsPlausiblePtr(ln)) {
         std::snprintf(row.lastName, sizeof(row.lastName), "%s", ln);
         for (int i = 0; row.lastName[i]; ++i)
@@ -1524,8 +1590,7 @@ static void SubFillRow(SubPlayerRow& row, const void* pd) {
     } else {
         std::snprintf(row.lastName, sizeof(row.lastName), "PLAYER");
     }
-    // Portrait key from first_last
-    const char* fn = g_getFirstName ? g_getFirstName(pd) : nullptr;
+    const char* fn = g_getFirstName ? reinterpret_cast<const char*>(g_getFirstName(pd)) : nullptr;
     {
         char tmp[64];
         std::snprintf(tmp, sizeof(tmp), "%s_%s", (fn && IsPlausiblePtr(fn)) ? fn : "", (ln && IsPlausiblePtr(ln)) ? ln : "");
@@ -1576,7 +1641,6 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
         }
         st.benchCount = bIdx;
     }
-    // Fallback to starters via GameData_GetHomeTeam / TeamData_GetStarter if empty
     if (!st.court[0].valid && g_getHomeTeam && g_getStarter) {
         const void* team = (st.teamIdx == 0) ? g_getHomeTeam() : (g_getAwayTeam ? g_getAwayTeam() : nullptr);
         if (IsPlausiblePtr(team) && IsMapped(team, 0xe2)) {
@@ -1640,6 +1704,33 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
     return rc;
 }
 
+static void vtable_QtrRetEnter(void* self) {
+    // Suppress stock START OF 2ND QTR bar and trigger our own banner immediately after huddle
+    const int q = (g_sb.quarter >= 2 && g_sb.quarter < 12) ? g_sb.quarter : 2;
+    QuarterReportData data{};
+    const double now = MonotonicNowSec();
+    bool needStart = false;
+    pthread_mutex_lock(&g_wipeMutex);
+    if ((now - g_lastEqAt) > 2.5 && q >= 2) needStart = true;
+    pthread_mutex_unlock(&g_wipeMutex);
+    if (needStart && CaptureReportSnapshot(q, data)) {
+        data.isStart = true;
+        pthread_mutex_lock(&g_wipeMutex);
+        g_eqPendingData = data;
+        g_eqPending     = true;
+        g_eqDismiss     = false;
+        g_lastEqAt      = now;
+        pthread_mutex_unlock(&g_wipeMutex);
+    }
+    if (g_origQtrRetEnter) g_origQtrRetEnter(self);
+}
+static void vtable_QtrRetExit(void* self, int ev) {
+    pthread_mutex_lock(&g_wipeMutex);
+    g_sbQtrBreakSet   = true;
+    g_sbPendingQtrBrk = false;
+    pthread_mutex_unlock(&g_wipeMutex);
+    if (g_origQtrRetExit) g_origQtrRetExit(self, ev);
+}
 
 // Vtable replacements for _ZTV18SCOREBUG_MAIN_GAME (stops native top-right scorebug)
 static bool vtable_SbIsValidFalse(void* /*self*/) {
@@ -1746,6 +1837,10 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
     const uintptr_t r = g_origQuarterEnded ? g_origQuarterEnded(quarter) : 0;
 
     if (doHt) {
+        pthread_mutex_lock(&g_wipeMutex);
+        g_sbToastPending = false;
+        g_sbToastDismiss = true;
+        pthread_mutex_unlock(&g_wipeMutex);
         TriggerHalftimeReport("EVT_QuarterEnded_Q2");
     } else if (doEq) {
         LOGI("end_quarter trigger: Q%d (%d-%d)", q, eqData.away.score, eqData.home.score);
@@ -1775,8 +1870,10 @@ static void HandleQuarterStartCommon(int quarter) {
     g_lineupEarly   = false;
     g_eqPending     = false;
     g_eqDismiss     = true;
-    g_htPending     = false;
-    g_htDismiss     = true;
+    g_htPending      = false;
+    g_htDismiss      = true;
+    g_sbToastPending = false;
+    g_sbToastDismiss = true;
     g_tipOffDismiss = (quarter >= 2);
     g_sbInGameSet     = true;
     g_sbPendingInGame = true;
@@ -1787,12 +1884,30 @@ static void HandleQuarterStartCommon(int quarter) {
     g_sbPendingQtr    = quarter;
     if (quarter == 1) {
         g_tipOffShownForGame = false;
+        g_sbResetScores   = true;
         g_sbPrevAwayScore = 0;
         g_sbPrevHomeScore = 0;
         g_sbPendAwayScore = -1;
         g_sbPendHomeScore = -1;
         g_sbPendAwayAt    = 0.0;
         g_sbPendHomeAt    = 0.0;
+        g_insRunSide      = 0;
+        g_insRunPts       = 0;
+        g_insLastRunFire  = 0;
+        g_insAwayLastClk  = -1;
+        g_insHomeLastClk  = -1;
+        g_insAwayLastQtr  = 0;
+        g_insHomeLastQtr  = 0;
+        g_insLeadSide     = 0;
+        g_insLeadChanges  = 0;
+        g_insMaxAwayLead  = 0;
+        g_insMaxHomeLead  = 0;
+        g_insLastKind     = -1;
+        g_insLastAt       = -100.0;
+        g_insLastAwayDrt  = -100.0;
+        g_insLastHomeDrt  = -100.0;
+        g_insBasketsSince = 0;
+        g_insNextAutoAt   = 0.0;
         for (int i = 0; i < 4; ++i) { g_qAway[i] = 0; g_qHome[i] = 0; g_qFilled[i] = false; }
         g_prevAwayScore = 0;
         g_prevHomeScore = 0;
@@ -2026,9 +2141,10 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     g_sbToastPending = false;
     const bool doSbToDismiss = g_sbTimeoutDismiss;
     g_sbTimeoutDismiss = false;
+    const bool doSbToastDismiss = g_sbToastDismiss;
+    g_sbToastDismiss = false;
     pthread_mutex_unlock(&g_wipeMutex);
 
-    // Detect Starting Five finishing cleanly -> fire lower-third 0:59 Tip-Off bar once per game
     if (!g_cfgLoaded.exchange(true, std::memory_order_acq_rel)) {
         ModCfg_Load();
     }
@@ -2087,25 +2203,152 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (g_sb.inGame) {
             if (doSbSub) Scorebug_TriggerSub(sbSubAway, sbSubIn, sbSubOut);
             if (doSbToDismiss) Scorebug_DismissTimeoutPill();
+    if (doSbToastDismiss) Scorebug_DismissToast();
+    if (g_sbResetScores) {
+        g_sbResetScores   = false;
+        g_sb.away.score   = 0;
+        g_sb.home.score   = 0;
+        g_sbPrevAwayScore = 0;
+        g_sbPrevHomeScore = 0;
+        g_sbPendAwayScore = -1;
+        g_sbPendHomeScore = -1;
+    }
             if (doSbPill) Scorebug_TriggerPill(sbPMode, sbPTxt, sbPDur);
             if (doSbToast) {
                 if (sbTIsFoul) Scorebug_TriggerFoulToast(sbTLabel, sbTBadge, sbTPlayer, sbTPF, sbTTF, sbTInBonus, sbTCol, sbTDur);
                 else           Scorebug_TriggerViolToast(sbTLabel, sbTDur);
             }
-            if (g_getShotClock && monoNow - g_sbLastShotClkAt >= 0.10) {
+            // Let EVT_ShotClockTick/Reset win for 0.60s so polling never clobbers a fresh reset
+            if (g_getShotClock && (monoNow - g_sbLastShotClkAt) >= 0.12 &&
+                (monoNow - g_sbLastShotEvtAt) >= 0.60) {
                 g_sbLastShotClkAt = monoNow;
                 const float scf = g_getShotClock();
                 if (scf >= 0.0f && scf <= 35.0f) {
-                    g_sb.shotClock = static_cast<int>(scf + 0.5f);
-                    g_sb.hasShotClock = true;
+                    const int scCeil = static_cast<int>(std::ceil(scf));
+                    if (!(scCeil == 0 && g_sb.shotClock > 2)) {
+                        g_sb.shotClock = scCeil;
+                        g_sb.hasShotClock = true;
+                    }
                 }
             }
             if (g_getAwayScore && g_getHomeScore && monoNow - g_sbLastScoreAt >= 0.08) {
                 g_sbLastScoreAt = monoNow;
                 const int aNow = g_getAwayScore();
                 const int hNow = g_getHomeScore();
+                auto formatClk = [](int sec, char* out, size_t cap) {
+                    if (sec < 0) { std::snprintf(out, cap, "--:--"); return; }
+                    std::snprintf(out, cap, "%d:%02d", sec / 60, sec % 60);
+                };
                 auto maybeShowScorerBio = [&](bool isAway, int ptsAdded) {
-                    if (ptsAdded >= 2 && g_getLastScorer) {
+                    // Update pure-math run & last-score clock trackers
+                    const int side = isAway ? 1 : 2;
+                    if (g_insRunSide == side) g_insRunPts += ptsAdded;
+                    else { g_insRunSide = side; g_insRunPts = ptsAdded; g_insLastRunFire = 0; }
+                    if (g_sb.hasClock) {
+                        if (isAway) { g_insAwayLastClk = g_sb.clockSec; g_insAwayLastQtr = g_sb.quarter; }
+                        else        { g_insHomeLastClk = g_sb.clockSec; g_insHomeLastQtr = g_sb.quarter; }
+                    }
+                    const int diff = g_sb.away.score - g_sb.home.score;
+                    if (diff > 0) {
+                        if (g_insLeadSide == 2) g_insLeadChanges++;
+                        g_insLeadSide = 1;
+                        if (diff > g_insMaxAwayLead) g_insMaxAwayLead = diff;
+                    } else if (diff < 0) {
+                        if (g_insLeadSide == 1) g_insLeadChanges++;
+                        g_insLeadSide = 2;
+                        if (-diff > g_insMaxHomeLead) g_insMaxHomeLead = -diff;
+                    }
+
+                    const SbTeamInfo& tm = isAway ? g_sb.away : g_sb.home;
+                    const ImU32 gold = IM_COL32(245, 197, 24, 255);
+
+                    // Priority trigger 1: Scoring Run (8-0+, 10-0+, 12-0+, ...)
+                    if (g_insRunPts >= 8 && g_insRunPts >= g_insLastRunFire + 2) {
+                        g_insLastRunFire = g_insRunPts;
+                        g_insLastAt      = monoNow;
+                        g_insBasketsSince = 0;
+                        char l1[64], l2[64];
+                        std::snprintf(l1, sizeof(l1), "%d-0 RUN", g_insRunPts);
+                        std::snprintf(l2, sizeof(l2), "%s UNANSWERED", tm.abbrev[0] ? tm.abbrev : "TEAM");
+                        Scorebug_TriggerInsight(isAway, "SCORING RUN", tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                        return;
+                    }
+
+                    // Cooldown gate: rotate cleanly every ~20s or 2+ baskets (no repetitive spam)
+                    g_insBasketsSince++;
+                    if (g_sb.drawerMode != SB_DRAWER_NONE) return;
+                    if ((monoNow - g_insLastAt) < 18.0 && g_insBasketsSince < 2) return;
+
+                    // Rotate through insight deck without repeating the exact same card back-to-back
+                    const int pick = (g_insLastKind + 1 + (static_cast<int>(monoNow * 10.0) % 5)) % 6;
+                    g_insLastKind = pick;
+                    g_insLastAt = monoNow;
+                    g_insBasketsSince = 0;
+
+                    if (pick == 0 || pick == 1) {
+                        // Classic scorer stats card (portrait + PTS/REB/AST/+/-)
+                        if (g_getLastScorer) {
+                            void* sc = g_getLastScorer();
+                            if (IsPlausiblePtr(sc)) {
+                                SbPlayerSlot bio{};
+                                FillSbPlayerSlot(sc, bio);
+                                if (bio.valid) { Scorebug_TriggerBio(isAway, bio); return; }
+                            }
+                        }
+                    }
+                    if (pick == 2) {
+                        // Scoring drought check on opponent
+                        const bool oppAway = !isAway;
+                        const int oppLastClk = oppAway ? g_insAwayLastClk : g_insHomeLastClk;
+                        const int oppLastQtr = oppAway ? g_insAwayLastQtr : g_insHomeLastQtr;
+                        const SbTeamInfo& opp = oppAway ? g_sb.away : g_sb.home;
+                        if (g_sb.hasClock && oppLastClk >= 0 && oppLastQtr == g_sb.quarter && oppLastClk - g_sb.clockSec >= 90) {
+                            const int dry = oppLastClk - g_sb.clockSec;
+                            char l1[64], l2[64], cNow[16], cLast[16];
+                            formatClk(dry, cNow, sizeof(cNow));
+                            formatClk(oppLastClk, cLast, sizeof(cLast));
+                            std::snprintf(l1, sizeof(l1), "NO PTS: %s", cNow);
+                            std::snprintf(l2, sizeof(l2), "%s LAST PTS AT %s", opp.abbrev, cLast);
+                            Scorebug_TriggerInsight(oppAway, "SCORING DROUGHT", opp.abbrev, l1, l2, IM_COL32(251, 146, 60, 255), nullptr, 4.6);
+                            return;
+                        }
+                    }
+                    if (pick == 3) {
+                        // Lead tracker / largest lead
+                        char l1[64], l2[64];
+                        if (g_insLeadSide == 0) std::snprintf(l1, sizeof(l1), "TIE GAME");
+                        else std::snprintf(l1, sizeof(l1), "LEAD CHANGES: %d", g_insLeadChanges);
+                        const int bigLead = std::max(g_insMaxAwayLead, g_insMaxHomeLead);
+                        const char* bigTm = (g_insMaxAwayLead >= g_insMaxHomeLead) ? g_sb.away.abbrev : g_sb.home.abbrev;
+                        std::snprintf(l2, sizeof(l2), "LARGEST LEAD: %s +%d", bigTm, bigLead);
+                        Scorebug_TriggerInsight(isAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                        return;
+                    }
+                    if (pick == 4) {
+                        // Quarter scoreline
+                        const int qIdx = std::clamp(g_sb.quarter - 1, 0, 3);
+                        const int qA = g_qFilled[qIdx] ? g_qAway[qIdx] : g_sb.away.score;
+                        const int qH = g_qFilled[qIdx] ? g_qHome[qIdx] : g_sb.home.score;
+                        char hdr[48], l1[64], l2[64];
+                        std::snprintf(hdr, sizeof(hdr), "Q%d PACE", g_sb.quarter);
+                        std::snprintf(l1, sizeof(l1), "%s %d - %d %s", g_sb.away.abbrev, qA, qH, g_sb.home.abbrev);
+                        std::snprintf(l2, sizeof(l2), "TEAM FOULS: %s %d  |  %s %d",
+                                      g_sb.away.abbrev, g_sb.away.fouls, g_sb.home.abbrev, g_sb.home.fouls);
+                        Scorebug_TriggerInsight(isAway, hdr, tm.abbrev, l1, l2, IM_COL32(125, 211, 252, 255), nullptr, 4.6);
+                        return;
+                    }
+                    // Fallback / pick == 5: Live team shooting & box stats via Halftime box getters
+                    const void* tmPtr = isAway ? (g_getAwayTeam ? g_getAwayTeam() : nullptr)
+                                               : (g_getHomeTeam ? g_getHomeTeam() : nullptr);
+                    ReportTeamStats ts{};
+                    if (tmPtr && ReadTeamBoxScore(tmPtr, tm.score, ts)) {
+                        char l1[64], l2[64];
+                        std::snprintf(l1, sizeof(l1), "FGM %d  |  3PM %d  |  FTM %d", ts.fgm, ts.tpm, ts.ftm);
+                        std::snprintf(l2, sizeof(l2), "AST %d  |  REB %d  |  STL %d  |  TO %d", ts.ast, ts.reb, ts.stl, ts.tov);
+                        Scorebug_TriggerInsight(isAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                        return;
+                    }
+                    if (g_getLastScorer) {
                         void* sc = g_getLastScorer();
                         if (IsPlausiblePtr(sc)) {
                             SbPlayerSlot bio{};
@@ -2133,7 +2376,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         return;
                     }
                     // Reject transient spikes to 0 when game is already scored, and confirm changes
-                    const double holdNeed = (rawVal == 0 && prevVal > 0) ? 0.65 : 0.24;
+                    const bool isFreshGame = (g_sb.quarter == 1 && (g_title.active || g_lineup.active || g_tipoff.active || !g_sb.hasClock || g_sb.clockSec >= 55));
+                    const double holdNeed = (rawVal == 0 && prevVal > 0 && !isFreshGame) ? 0.65 : (isFreshGame ? 0.0 : 0.24);
                     if ((monoNow - pendAt) < holdNeed) return;
                     if (rawVal > prevVal && rawVal - prevVal <= 4) {
                         const int delta = rawVal - prevVal;
@@ -2169,10 +2413,99 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 } else {
                     RefreshSbTeamInfo(curAway, g_sb.away, false);
                     RefreshSbTeamInfo(curHome, g_sb.home, true);
-                    // Guard against lingering scorebug in Quick Game / loading screens when clock has stopped
+                    g_sbAwayFoulsAtom.store(g_sb.away.fouls, std::memory_order_relaxed);
+                    g_sbHomeFoulsAtom.store(g_sb.home.fouls, std::memory_order_relaxed);
+                    // Hide promptly in menus/loading screens (~12s idle), while extending to ~24s
+                    // ONLY during an active foul / free-throw sequence so FT setups never flicker off
+                    const bool inFtGrace = (g_sb.hasClock && g_sb.clockSec > 0 && (monoNow - g_sbLastFoulEvtAt) < 24.0);
+                    const double idleLimit = inFtGrace ? 24.0 : 12.0;
                     if (!g_sb.isPaused && !g_sb.inQuarterBreak && g_sbLastClockTickAt > 0.0 &&
-                        (monoNow - g_sbLastClockTickAt) > 10.0) {
+                        (monoNow - g_sbLastClockTickAt) > idleLimit) {
                         g_sb.inGame = false;
+                        g_insNextAutoAt = 0.0;
+                    }
+                }
+            }
+            // Random-time Broadcast Insight flyouts during live play even without a made basket
+            if (g_cfg.insights && !g_sb.suppressHud && !g_sb.isPaused && !g_sb.inQuarterBreak &&
+                g_sb.hasClock && g_sb.clockSec > 0 && g_sb.drawerMode == SB_DRAWER_NONE) {
+                if (g_insNextAutoAt <= 0.0) {
+                    const uint32_t seed = static_cast<uint32_t>(monoNow * 1000.0) ^
+                                          static_cast<uint32_t>(g_sb.clockSec * 131 + g_sb.away.score * 17 + g_sb.home.score * 31);
+                    g_insNextAutoAt = monoNow + 18.0 + static_cast<double>(seed % 15);
+                } else if (monoNow >= g_insNextAutoAt && (monoNow - g_insLastAt) >= 14.0) {
+                    const uint32_t seed = static_cast<uint32_t>(monoNow * 997.0) ^
+                                          static_cast<uint32_t>(g_sb.clockSec * 53 + g_sb.away.score * 13 + g_sb.home.score * 29);
+                    g_insNextAutoAt = monoNow + 20.0 + static_cast<double>(seed % 14);
+                    const bool pickAway = ((seed >> 4) & 1u) != 0;
+                    const SbTeamInfo& tm = pickAway ? g_sb.away : g_sb.home;
+                    const ImU32 gold = IM_COL32(245, 197, 24, 255);
+                    int kind = static_cast<int>(seed % 4);
+                    if (kind == g_insLastKind) kind = (kind + 1) % 4;
+                    g_insLastKind = kind;
+                    g_insLastAt = monoNow;
+                    g_insBasketsSince = 0;
+
+                    auto fmtClk = [](int sec, char* out, size_t cap) {
+                        if (sec < 0) { std::snprintf(out, cap, "--:--"); return; }
+                        std::snprintf(out, cap, "%d:%02d", sec / 60, sec % 60);
+                    };
+
+                    bool fired = false;
+                    // 0: Scoring Drought (if either team has gone 60s+ scoreless in this quarter)
+                    if (!fired && kind == 0) {
+                        const bool checkAwayFirst = pickAway;
+                        for (int t = 0; t < 2 && !fired; ++t) {
+                            const bool sideA = (t == 0) ? checkAwayFirst : !checkAwayFirst;
+                            const int lastClk = sideA ? g_insAwayLastClk : g_insHomeLastClk;
+                            const int lastQtr = sideA ? g_insAwayLastQtr : g_insHomeLastQtr;
+                            const SbTeamInfo& opp = sideA ? g_sb.away : g_sb.home;
+                            if (lastClk >= 0 && lastQtr == g_sb.quarter && lastClk - g_sb.clockSec >= 60) {
+                                char l1[64], l2[64], cDry[16], cLast[16];
+                                fmtClk(lastClk - g_sb.clockSec, cDry, sizeof(cDry));
+                                fmtClk(lastClk, cLast, sizeof(cLast));
+                                std::snprintf(l1, sizeof(l1), "NO PTS: %s", cDry);
+                                std::snprintf(l2, sizeof(l2), "%s LAST PTS AT %s", opp.abbrev, cLast);
+                                Scorebug_TriggerInsight(sideA, "SCORING DROUGHT", opp.abbrev, l1, l2, IM_COL32(251, 146, 60, 255), nullptr, 4.6);
+                                fired = true;
+                            }
+                        }
+                    }
+                    // 1: Team Stats (FGM / 3PM / FTM / AST / REB / STL / TO)
+                    if (!fired && (kind == 1 || kind == 0)) {
+                        const void* tmPtr = pickAway ? (g_getAwayTeam ? g_getAwayTeam() : nullptr)
+                                                     : (g_getHomeTeam ? g_getHomeTeam() : nullptr);
+                        ReportTeamStats ts{};
+                        if (tmPtr && ReadTeamBoxScore(tmPtr, tm.score, ts)) {
+                            char l1[64], l2[64];
+                            std::snprintf(l1, sizeof(l1), "FGM %d  |  3PM %d  |  FTM %d", ts.fgm, ts.tpm, ts.ftm);
+                            std::snprintf(l2, sizeof(l2), "AST %d  |  REB %d  |  STL %d  |  TO %d", ts.ast, ts.reb, ts.stl, ts.tov);
+                            Scorebug_TriggerInsight(pickAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                            fired = true;
+                        }
+                    }
+                    // 2: Game Flow / Lead Tracker
+                    if (!fired && kind == 2) {
+                        char l1[64], l2[64];
+                        if (g_insLeadSide == 0) std::snprintf(l1, sizeof(l1), "TIE GAME");
+                        else std::snprintf(l1, sizeof(l1), "LEAD CHANGES: %d", g_insLeadChanges);
+                        const int bigLead = std::max(g_insMaxAwayLead, g_insMaxHomeLead);
+                        const char* bigTm = (g_insMaxAwayLead >= g_insMaxHomeLead) ? g_sb.away.abbrev : g_sb.home.abbrev;
+                        std::snprintf(l2, sizeof(l2), "LARGEST LEAD: %s +%d", bigTm, bigLead);
+                        Scorebug_TriggerInsight(pickAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                        fired = true;
+                    }
+                    // 3 / fallback: Quarter Pace & Team Fouls
+                    if (!fired) {
+                        const int qIdx = std::clamp(g_sb.quarter - 1, 0, 3);
+                        const int qA = g_qFilled[qIdx] ? g_qAway[qIdx] : g_sb.away.score;
+                        const int qH = g_qFilled[qIdx] ? g_qHome[qIdx] : g_sb.home.score;
+                        char hdr[48], l1[64], l2[64];
+                        std::snprintf(hdr, sizeof(hdr), "Q%d PACE", g_sb.quarter);
+                        std::snprintf(l1, sizeof(l1), "%s %d - %d %s", g_sb.away.abbrev, qA, qH, g_sb.home.abbrev);
+                        std::snprintf(l2, sizeof(l2), "TEAM FOULS: %s %d  |  %s %d",
+                                      g_sb.away.abbrev, g_sb.away.fouls, g_sb.home.abbrev, g_sb.home.fouls);
+                        Scorebug_TriggerInsight(pickAway, hdr, tm.abbrev, l1, l2, IM_COL32(125, 211, 252, 255), nullptr, 4.6);
                     }
                 }
             }
@@ -2461,16 +2794,16 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             if (!g_defGetPlayerData) g_defGetPlayerData = reinterpret_cast<GetPlayerDataFromAi_t>(dlsym(h, "_Z22PTPlayer_GetPlayerDataP9AI_PLAYER"));
             g_getTeamFouls   = reinterpret_cast<TeamStatInt_t>(dlsym(h, "_Z18AI_TeamStats_Fouls5_booli"));
             g_getTeamTO      = reinterpret_cast<TeamStatInt_t>(dlsym(h, "_Z30AI_TeamStats_TimeoutsRemaining5_booli"));
-            g_subGetEnergy   = reinterpret_cast<GetPlayerEnergy_t>(dlsym(h, "_Z30SubstituteMenu_GetPlayerEnergyPK10PLAYERDATA"));
-            g_subGetCount    = reinterpret_cast<GetNumByLineup_t>(dlsym(h, "_Z41SubstituteMenu_GetNumberOfPlayersByLineupi"));
-            g_subGetByIdx    = reinterpret_cast<GetPlayerByLineup_t>(dlsym(h, "_Z40SubstituteMenu_GetPlayerByIndexAndLineupii"));
-            g_subAreAllowed  = reinterpret_cast<AreSubsAllowed_t>(dlsym(h, "_Z27REF_AreSubstitutionsAllowedv"));
-            g_subSetPending  = reinterpret_cast<SetPendingPlayers_t>(dlsym(h, "_Z47CoachsClipboard_Substitutions_SetPendingPlayers15PLAYERDATA_TEAMPP10PLAYERDATA"));
+            g_subGetEnergy    = reinterpret_cast<GetPlayerEnergy_t>(dlsym(h, "_Z30SubstituteMenu_GetPlayerEnergyPK10PLAYERDATA"));
+            g_subGetCount     = reinterpret_cast<GetNumByLineup_t>(dlsym(h, "_Z41SubstituteMenu_GetNumberOfPlayersByLineupi"));
+            g_subGetByIdx     = reinterpret_cast<GetPlayerByLineup_t>(dlsym(h, "_Z40SubstituteMenu_GetPlayerByIndexAndLineupii"));
+            g_subAreAllowed   = reinterpret_cast<AreSubsAllowed_t>(dlsym(h, "_Z27REF_AreSubstitutionsAllowedv"));
+            g_subSetPending   = reinterpret_cast<SetPendingPlayers_t>(dlsym(h, "_Z47CoachsClipboard_Substitutions_SetPendingPlayers15PLAYERDATA_TEAMPP10PLAYERDATA"));
             g_subApplyPending = reinterpret_cast<SubPendingPlayers_t>(dlsym(h, "_Z54CoachsClipboard_Substitutions_SubstitutePendingPlayersi"));
-            g_subGetAuto     = reinterpret_cast<GetAutoSubs_t>(dlsym(h, "_Z47CoachsClipboard_Substitutions_GetAutoSubsActive15PLAYERDATA_TEAM"));
-            g_subSetAuto     = reinterpret_cast<SetAutoSubs_t>(dlsym(h, "_Z47CoachsClipboard_Substitutions_SetAutoSubsActive5_bool15PLAYERDATA_TEAM"));
-            g_fnAInputFinish = reinterpret_cast<AInputQueue_finishEvent_t>(dlsym(RTLD_DEFAULT, "AInputQueue_finishEvent"));
-            g_fnMotionGetY   = reinterpret_cast<AMotionEvent_getY_t>(dlsym(RTLD_DEFAULT, "AMotionEvent_getY"));
+            g_subGetAuto      = reinterpret_cast<GetAutoSubs_t>(dlsym(h, "_Z47CoachsClipboard_Substitutions_GetAutoSubsActive15PLAYERDATA_TEAM"));
+            g_subSetAuto      = reinterpret_cast<SetAutoSubs_t>(dlsym(h, "_Z47CoachsClipboard_Substitutions_SetAutoSubsActive5_bool15PLAYERDATA_TEAM"));
+            g_fnAInputFinish  = reinterpret_cast<AInputQueue_finishEvent_t>(dlsym(RTLD_DEFAULT, "AInputQueue_finishEvent"));
+            g_fnMotionGetY    = reinterpret_cast<AMotionEvent_getY_t>(dlsym(RTLD_DEFAULT, "AMotionEvent_getY"));
             LOGI("toast symbols: playerFouls=%d defGetPD=%d", g_getPlayerFouls ? 1 : 0, g_defGetPlayerData ? 1 : 0);
             LOGI("lineup symbols=%d", (g_getHomeTeam && g_getAwayTeam && g_getStarter && g_getHomeScore && g_getAwayScore) ? 1 : 0);
             LOGI("localize=%d", (g_vcLocalize && g_localizeGet) ? 1 : 0);
@@ -2564,9 +2897,16 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                                  reinterpret_cast<void**>(&g_origQtrSubEnter),
                                  reinterpret_cast<void*>(&vtable_QtrSubExit),
                                  reinterpret_cast<void**>(&g_origQtrSubExit));
-            if (p1 > 0 || p2 > 0) {
+            int p3 = patchVtPair("_ZTV20QUARTER_RETURN_STATE",
+                                 "_ZN20QUARTER_RETURN_STATE5EnterEv",
+                                 "_ZN20QUARTER_RETURN_STATE4ExitE24FLOW_STATE_ADVANCE_EVENT",
+                                 reinterpret_cast<void*>(&vtable_QtrRetEnter),
+                                 reinterpret_cast<void**>(&g_origQtrRetEnter),
+                                 reinterpret_cast<void*>(&vtable_QtrRetExit),
+                                 reinterpret_cast<void**>(&g_origQtrRetExit));
+            if (p1 > 0 || p2 > 0 || p3 > 0) {
                 g_qtrVtablePatched = true;
-                LOGI("patched quarter break vtables start=%d sub=%d", p1, p2);
+                LOGI("patched quarter break vtables start=%d sub=%d ret=%d", p1, p2, p3);
             }
         }
     }
