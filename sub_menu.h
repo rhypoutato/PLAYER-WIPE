@@ -120,7 +120,7 @@ inline bool SubMenu_HandleTouch(float x, float y, int action, const SubMenuCallb
                 g_subMenu.selIn  = -1;
                 return true;
             }
-            if (submenu_detail::Hit(x, y, g_subMenu.cfX0, g_subMenu.cfY0, g_subMenu.cfX1, g_subMenu.cfY1)) {
+            if (submenu_detail::Hit(x, y, g_subMenu.cfmX0, g_subMenu.cfmY0, g_subMenu.cfmX1, g_subMenu.cfmY1)) {
                 if (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0 && cb.applySwap) {
                     cb.applySwap(g_subMenu.teamIdx, g_subMenu.court[g_subMenu.selOut], g_subMenu.bench[g_subMenu.selIn], g_subMenu);
                     std::snprintf(g_subMenu.statusMsg, sizeof(g_subMenu.statusMsg),
