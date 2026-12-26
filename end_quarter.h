@@ -358,8 +358,8 @@ inline void EndQuarter_Draw() {
     // Slim dark rounded footer bar inside floating rectangle (clean gap from screen bottom)
     c.dl->AddRectFilled(c.P(mL, subTop), c.P(mR, barBot),
                         c.C(IM_COL32(14, 16, 23, 250)), cardR, ImDrawFlags_RoundCornersBottom);
-    c.dl->AddLine(c.P(mL, subTop), c.P(mR, subTop), c.C(kWhite, 0.24f), 1.2f * c.s);
-    c.dl->AddRect(c.P(mL, barTop), c.P(mR, barBot), c.C(kWhite, 0.34f), cardR, 0, 1.3f * c.s);
+    c.dl->AddLine(c.P(mL, subTop), c.P(mR, subTop), c.C(kWhite, 0.14f), 1.0f * c.s);
+    c.dl->AddRect(c.P(mL, barTop), c.P(mR, barBot), c.C(kWhite, 0.16f), cardR, 0, 1.0f * c.s);
 
     // Dark brushed-graphite center trapezoid shield with Option B glowing cyan top accent rim
     const float shTopW = 304.0f, shBotW = 248.0f;
@@ -375,12 +375,12 @@ inline void EndQuarter_Draw() {
     };
     c.dl->AddConvexPolyFilled(shOut, 4, c.C(IM_COL32(0, 0, 0, 155)));
     c.dl->AddConvexPolyFilled(shIn, 4, c.C(IM_COL32(20, 23, 30, 255)));
-    c.dl->AddPolyline(shIn, 4, c.C(kWhite, 0.32f), ImDrawFlags_Closed, 1.4f * c.s);
-    // Glowing cyan Option B accent rim along the top of center shield
+    c.dl->AddPolyline(shIn, 4, c.C(kWhite, 0.18f), ImDrawFlags_Closed, 1.0f * c.s);
+    // Softened cyan accent rim along the top of center shield
     c.dl->AddLine(c.P(midX - shTopW * 0.5f + 4.0f, shTop + 1.0f),
-                  c.P(midX + shTopW * 0.5f - 4.0f, shTop + 1.0f), c.C(kCyan, 0.95f), 3.0f * c.s);
+                  c.P(midX + shTopW * 0.5f - 4.0f, shTop + 1.0f), c.C(kCyan, 0.62f), 2.2f * c.s);
     c.dl->AddLine(c.P(midX - shTopW * 0.5f + 16.0f, shTop + 4.5f),
-                  c.P(midX + shTopW * 0.5f - 16.0f, shTop + 4.5f), c.C(kCyan, 0.30f), 2.5f * c.s);
+                  c.P(midX + shTopW * 0.5f - 16.0f, shTop + 4.5f), c.C(kCyan, 0.18f), 1.8f * c.s);
 
     // Real game-ready 2k27.png lockup (with fallback to NBA mark + red/white 2K27 text)
     if (g_eqTex.logo2k27.id != 0 && g_eqTex.logo2k27.h > 0) {
@@ -407,7 +407,7 @@ inline void EndQuarter_Draw() {
     c.dl->AddRectFilled(c.P(midX - qPillW * 0.5f, qPillY), c.P(midX + qPillW * 0.5f, qPillY + qPillH),
                         c.C(IM_COL32(12, 16, 24, 248)), 22.0f * c.s);
     c.dl->AddRect(c.P(midX - qPillW * 0.5f, qPillY), c.P(midX + qPillW * 0.5f, qPillY + qPillH),
-                  c.C(kCyan, 0.90f), 22.0f * c.s, 0, 1.6f * c.s);
+                  c.C(kCyan, 0.55f), 22.0f * c.s, 0, 1.2f * c.s);
     big.Text(qTxt, midX, qPillY + 5.0f, 34.0f, 1.0f, kWhite, 0.5f, qPillW - 16.0f, true);
 
     // Bold upright condensed mascot names + giant crisp scores
@@ -419,20 +419,19 @@ inline void EndQuarter_Draw() {
 
     const ImU32 aLabelCol = (lineup_detail::Luma(aBase) > 180.0f) ? kInk : kWhite;
     const ImU32 hLabelCol = (lineup_detail::Luma(hBase) > 180.0f) ? kInk : kWhite;
-    auto drawOutlinedMascot = [&](const char* s, float x, float y, ImU32 fillCol) {
-        const ImU32 outCol = (fillCol == kInk) ? kWhite : IM_COL32(8, 10, 14, 255);
-        const float o = 1.6f;
-        big.Text(s, x - o, y, 54.0f, 1.2f, outCol, 0.5f, 196.0f, false);
-        big.Text(s, x + o, y, 54.0f, 1.2f, outCol, 0.5f, 196.0f, false);
-        big.Text(s, x, y - o, 54.0f, 1.2f, outCol, 0.5f, 196.0f, false);
-        big.Text(s, x, y + o, 54.0f, 1.2f, outCol, 0.5f, 196.0f, false);
-        big.Text(s, x, y,     54.0f, 1.2f, fillCol, 0.5f, 196.0f, false);
+    // Soft single drop shadow + mirror-aligned mascots hugging each score symmetrically
+    auto drawSoftMascot = [&](const char* s, float x, float y, ImU32 fillCol, float align) {
+        const ImU32 shCol = (fillCol == kInk)
+            ? wipe_detail::WithAlpha(kWhite, alpha * 0.42f)
+            : IM_COL32(8, 10, 14, static_cast<int>(alpha * 120.0f));
+        big.Text(s, x + 1.6f, y + 1.8f, 54.0f, 1.2f, shCol, align, 212.0f, false);
+        big.Text(s, x,        y,        54.0f, 1.2f, fillCol, align, 212.0f, false);
     };
-    drawOutlinedMascot(awayMascot, 316.0f, midY - 26.0f, aLabelCol);
+    drawSoftMascot(awayMascot, 404.0f, midY - 21.0f, aLabelCol, 1.0f);
     dig.Text(awayScoreStr, 466.0f, midY - 38.0f, 88.0f, 0.0f, kWhite, 0.5f, 120.0f, true);
 
     dig.Text(homeScoreStr, 878.0f, midY - 38.0f, 88.0f, 0.0f, kWhite, 0.5f, 120.0f, true);
-    drawOutlinedMascot(homeMascot, 1028.0f, midY - 26.0f, hLabelCol);
+    drawSoftMascot(homeMascot, 940.0f, midY - 21.0f, hLabelCol, 0.0f);
 
     // Bottom footer strip: left leader + clean Q1-Q4 line score + right leader
     const float subMidY = (subTop + barBot) * 0.5f;

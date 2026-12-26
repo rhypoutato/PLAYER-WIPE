@@ -514,15 +514,15 @@ inline void TipOff_Draw() {
 
     const float aCx = 258.0f;
     const float hCx = 1086.0f;
-    if (aCity[0]) c.Text(aCity, aCx, barTop + 28.0f, 26.0f, 2.2f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
-    big.Text(aMascot, aCx, barTop + 62.0f, 68.0f, 1.6f, kWhite, 0.5f, 410.0f, true);
-    if (hCity[0]) c.Text(hCity, hCx, barTop + 28.0f, 26.0f, 2.2f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
-    big.Text(hMascot, hCx, barTop + 62.0f, 68.0f, 1.6f, kWhite, 0.5f, 410.0f, true);
+    if (aCity[0]) c.Text(aCity, aCx, barTop + 42.0f, 24.0f, 2.0f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
+    big.Text(aMascot, aCx, barTop + 72.0f, 62.0f, 1.5f, kWhite, 0.5f, 410.0f, true);
+    if (hCity[0]) c.Text(hCity, hCx, barTop + 42.0f, 24.0f, 2.0f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
+    big.Text(hMascot, hCx, barTop + 72.0f, 62.0f, 1.5f, kWhite, 0.5f, 410.0f, true);
 
-    // Much bigger overlapping 3D team logos, auto-equalized visually, ZERO black circle behind them
-    const float logoSz = 246.0f * c.s;
-    const ImVec2 lc = c.P(aCx, barTop - 64.0f);
-    const ImVec2 rc = c.P(hCx, barTop - 64.0f);
+    // Raised slightly & trimmed so logo bottom clears city names (MINNESOTA / LOS ANGELES) cleanly
+    const float logoSz = 220.0f * c.s;
+    const ImVec2 lc = c.P(aCx, barTop - 78.0f);
+    const ImVec2 rc = c.P(hCx, barTop - 78.0f);
     if (g_tipoffTex.awayLogo.id != 0) {
         wipe_detail::DrawLogoNormalized(c.dl, g_tipoffTex.awayLogo, lc.x, lc.y, logoSz, alpha);
     }

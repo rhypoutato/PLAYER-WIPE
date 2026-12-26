@@ -1463,12 +1463,32 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     sb_detail::LookupBroadcastPalette(g_sb.away.abbrev, SB_STYLE_NBC, awayPri, awaySec);
     sb_detail::LookupBroadcastPalette(g_sb.home.abbrev, SB_STYLE_NBC, homePri, homeSec);
 
-    // Merged single-color solid wing backgrounds (zero split seams, zero white corner gaps)
-    const ImU32 awayWing = awayPri;
-    const ImU32 homeWing = sb_detail::MixRgb(homePri, IM_COL32(12, 22, 42, 255), 0.25f);
-    const ImU32 awayNum  = (sb_detail::Luminance(awayWing) > 0.62f) ? IM_COL32(16, 20, 28, 255) : IM_COL32(252, 253, 255, 255);
-    const ImU32 homeNum  = (sb_detail::Luminance(homeSec) > 0.50f && sb_detail::Luminance(homeWing) < 0.45f)
-                           ? homeSec : IM_COL32(252, 253, 255, 255);
+    // Contrasting outer wing vs. inner semicircle pill (e.g. Mavs: outer white, inner blue; vice versa on opposite side)
+    auto pickNbcContrast = [&](ImU32 pri, ImU32 sec, bool lightOuter, ImU32& outWing, ImU32& outInner) {
+        const float lPri = sb_detail::Luminance(pri);
+        const float lSec = sb_detail::Luminance(sec);
+        ImU32 darkCol  = (lPri <= lSec) ? pri : sec;
+        ImU32 lightCol = (lPri <= lSec) ? sec : pri;
+        if (std::fabs(lPri - lSec) < 0.22f) {
+            if (lPri > 0.58f) {
+                lightCol = IM_COL32(248, 250, 254, 255);
+                darkCol  = sb_detail::MixRgb(pri, IM_COL32(14, 22, 38, 255), 0.72f);
+            } else {
+                darkCol  = pri;
+                lightCol = IM_COL32(248, 250, 254, 255);
+            }
+        }
+        if (lightOuter) { outWing = lightCol; outInner = darkCol; }
+        else            { outWing = darkCol;  outInner = lightCol; }
+    };
+    ImU32 awayWing = awayPri, awayInner = IM_COL32(248, 250, 254, 255);
+    ImU32 homeWing = homePri, homeInner = IM_COL32(248, 250, 254, 255);
+    pickNbcContrast(awayPri, awaySec, true,  awayWing, awayInner);
+    pickNbcContrast(homePri, homeSec, false, homeWing, homeInner);
+    const ImU32 aTagCol = (sb_detail::Luminance(awayWing)  > 0.58f) ? IM_COL32(16, 20, 28, 255) : IM_COL32(252, 253, 255, 255);
+    const ImU32 hTagCol = (sb_detail::Luminance(homeWing)  > 0.58f) ? IM_COL32(16, 20, 28, 255) : IM_COL32(252, 253, 255, 255);
+    const ImU32 awayNum = (sb_detail::Luminance(awayInner) > 0.58f) ? IM_COL32(16, 20, 28, 255) : IM_COL32(252, 253, 255, 255);
+    const ImU32 homeNum = (sb_detail::Luminance(homeInner) > 0.58f) ? IM_COL32(16, 20, 28, 255) : IM_COL32(252, 253, 255, 255);
 
     const double bElapsed = now - g_sb.burstStart;
     const bool   bLive    = bElapsed >= 0.0 && bElapsed < g_sb.burstDur;
@@ -1485,7 +1505,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(clkL + 1.0f * scale, yMid), awayWing, outerR, ImDrawFlags_RoundCornersTopLeft);
     dl->AddRectFilled(ImVec2(clkR - 1.0f * scale, y0), ImVec2(x0 + sbW, yMid), homeWing, outerR, ImDrawFlags_RoundCornersTopRight);
 
-    // Subtle semicircle-ended inner shape contour (1000025715.png arch kept!) — SAME merged wing color
+    // Semicircle-ended inner pill (1000025715.png arch kept!) filled with contrasting inner team color
     const float inY0  = y0 + 4.0f * scale;
     const float inY1  = yMid - 4.0f * scale;
     const float inH   = inY1 - inY0;
@@ -1493,8 +1513,10 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     const float archR = inH * 0.5f;
     const float aArcX1 = x0 + tagW + 108.0f * scale;
     const float hArcX0 = x0 + sbW - tagW - 108.0f * scale;
-    dl->AddRect(ImVec2(x0 + tagW, inY0), ImVec2(aArcX1, inY1), IM_COL32(255, 255, 255, 72), archR, ImDrawFlags_RoundCornersLeft, 1.3f * scale);
-    dl->AddRect(ImVec2(hArcX0, inY0), ImVec2(x0 + sbW - tagW, inY1), IM_COL32(255, 255, 255, 72), archR, ImDrawFlags_RoundCornersRight, 1.3f * scale);
+    dl->AddRectFilled(ImVec2(x0 + tagW, inY0), ImVec2(clkL + 1.0f * scale, inY1), awayInner, archR, ImDrawFlags_RoundCornersLeft);
+    dl->AddRectFilled(ImVec2(clkR - 1.0f * scale, inY0), ImVec2(x0 + sbW - tagW, inY1), homeInner, archR, ImDrawFlags_RoundCornersRight);
+    dl->AddRect(ImVec2(x0 + tagW, inY0), ImVec2(clkL + 1.0f * scale, inY1), IM_COL32(255, 255, 255, 52), archR, ImDrawFlags_RoundCornersLeft, 1.1f * scale);
+    dl->AddRect(ImVec2(clkR - 1.0f * scale, inY0), ImVec2(x0 + sbW - tagW, inY1), IM_COL32(255, 255, 255, 52), archR, ImDrawFlags_RoundCornersRight, 1.1f * scale);
 
     // Score sweeps preserved
     const float wingW = clkL - x0;
@@ -1514,8 +1536,8 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     char aAb[12], hAb[12];
     sb_detail::UpperCopy(aAb, sizeof(aAb), g_sb.away.abbrev);
     sb_detail::UpperCopy(hAb, sizeof(hAb), g_sb.home.abbrev);
-    sb_detail::DrawRotatedText(dl, condFont, 32.0f * scale, ImVec2(x0 + tagW * 0.5f, inCy), awayNum, aAb, -1.5707963f);
-    sb_detail::DrawRotatedText(dl, condFont, 32.0f * scale, ImVec2(x0 + sbW - tagW * 0.5f, inCy), IM_COL32(252, 253, 255, 255), hAb, +1.5707963f);
+    sb_detail::DrawRotatedText(dl, condFont, 32.0f * scale, ImVec2(x0 + tagW * 0.5f, inCy), aTagCol, aAb, -1.5707963f);
+    sb_detail::DrawRotatedText(dl, condFont, 32.0f * scale, ImVec2(x0 + sbW - tagW * 0.5f, inCy), hTagCol, hAb, +1.5707963f);
 
     // CHUNKY BOLD wideFont scores (distinct from softer condFont clock! unclipped!)
     const float aScX0 = aArcX1 + 2.0f * scale;
