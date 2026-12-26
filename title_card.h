@@ -299,20 +299,28 @@ inline void TitleCard_Draw() {
 static constexpr double kTipOffBarSec = 2.6;
 
 struct TipOffBarState {
-    bool              active = false;
-    double            start  = 0.0;
+    bool       active = false;
+    double     start  = 0.0;
     LineupData data{};
 };
 
-inline TipOffBarState g_tipoff = {};
+struct TipOffTexCache {
+    bool          loaded = false;
+    CachedTexture awayLogo{};
+    CachedTexture homeLogo{};
+};
+
+inline TipOffBarState g_tipoff    = {};
+inline TipOffTexCache g_tipoffTex = {};
 
 inline void TipOff_Dismiss() {
     g_tipoff.active = false;
 }
 
 inline void TipOff_Trigger(const LineupData& data) {
+    g_tipoffTex     = {};
     g_tipoff.data   = data;
-    g_tipoff.start  = MonotonicNowSec();
+    g_tipoff.start  = ImGui::GetTime();
     g_tipoff.active = true;
 }
 
@@ -332,7 +340,6 @@ inline void SplitCityMascot(const char* fullName, const char* key,
     for (char& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
     const size_t sp = s.rfind(' ');
     if (sp != std::string::npos && sp > 0 && sp + 1 < s.size()) {
-        // Keep "TRAIL BLAZERS" together
         const std::string tail = s.substr(sp + 1);
         if (tail == "BLAZERS") {
             const size_t sp2 = s.rfind(' ', sp - 1);
@@ -352,8 +359,7 @@ inline void SplitCityMascot(const char* fullName, const char* key,
 
 inline void TipOff_Draw() {
     if (!g_tipoff.active) return;
-    const double now     = MonotonicNowSec();
-    const double elapsed = now - g_tipoff.start;
+    const double elapsed = ImGui::GetTime() - g_tipoff.start;
     if (elapsed < 0.0 || elapsed >= kTipOffBarSec) {
         g_tipoff.active = false;
         return;
@@ -367,17 +373,11 @@ inline void TipOff_Draw() {
 
     const LineupTeam& away = g_tipoff.data.away;
     const LineupTeam& home = g_tipoff.data.home;
-    const char* awayKey = away.logoKey[0] ? away.logoKey : title_detail::ResolveTeamKey(away.teamName);
-    const char* homeKey = home.logoKey[0] ? home.logoKey : title_detail::ResolveTeamKey(home.teamName);
 
-    if (!g_titleTex.loaded ||
-        std::strcmp(g_titleTex.awayKey, awayKey) != 0 ||
-        std::strcmp(g_titleTex.homeKey, homeKey) != 0) {
-        std::snprintf(g_titleTex.awayKey, sizeof(g_titleTex.awayKey), "%s", awayKey);
-        std::snprintf(g_titleTex.homeKey, sizeof(g_titleTex.homeKey), "%s", homeKey);
-        g_titleTex.awayLogo = Wipe_GetTexture(kLogoDir, kLogoDirAlt, awayKey, "logo");
-        g_titleTex.homeLogo = Wipe_GetTexture(kLogoDir, kLogoDirAlt, homeKey, "logo");
-        g_titleTex.loaded   = true;
+    if (!g_tipoffTex.loaded) {
+        g_tipoffTex.loaded   = true;
+        g_tipoffTex.awayLogo = Wipe_LoadTeamLogo(away.logoKey, away.teamName);
+        g_tipoffTex.homeLogo = Wipe_LoadTeamLogo(home.logoKey, home.teamName);
     }
 
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
@@ -388,12 +388,12 @@ inline void TipOff_Draw() {
     c.ox    = (sz.x - 1344.0f * c.s) * 0.5f;
     c.oy    = (sz.y - 756.0f * c.s) * 0.5f;
     c.alpha = alpha;
-    c.font  = ImGui::GetIO().FontDefault;
+    c.font  = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : ImGui::GetFont();
     lineup_detail::Canvas big = c;
     if (g_wipeNameFont) big.font = g_wipeNameFont;
 
-    const float fullL = -c.ox / c.s;
-    const float fullR = (sz.x - c.ox) / c.s;
+    const float fullL  = -c.ox / c.s;
+    const float fullR  = (sz.x - c.ox) / c.s;
     const float barTop = 602.0f + slideY;
     const float barBot = (sz.y - c.oy) / c.s + 4.0f;
     const float midX   = 672.0f;
@@ -444,8 +444,8 @@ inline void TipOff_Draw() {
 
     // City + bold mascot names on left (away) and right (home) wings
     char aCity[48], aMascot[48], hCity[48], hMascot[48];
-    tipoff_detail::SplitCityMascot(away.teamName, awayKey, aCity, sizeof(aCity), aMascot, sizeof(aMascot));
-    tipoff_detail::SplitCityMascot(home.teamName, homeKey, hCity, sizeof(hCity), hMascot, sizeof(hMascot));
+    tipoff_detail::SplitCityMascot(away.teamName, away.logoKey, aCity, sizeof(aCity), aMascot, sizeof(aMascot));
+    tipoff_detail::SplitCityMascot(home.teamName, home.logoKey, hCity, sizeof(hCity), hMascot, sizeof(hMascot));
 
     const float aCx = 278.0f;
     const float hCx = 1066.0f;
@@ -458,12 +458,12 @@ inline void TipOff_Draw() {
     const float logoSz = 224.0f * c.s;
     const ImVec2 lc = c.P(aCx, barTop - 74.0f);
     const ImVec2 rc = c.P(hCx, barTop - 74.0f);
-    if (g_titleTex.awayLogo.id != 0) {
+    if (g_tipoffTex.awayLogo.id != 0) {
         c.dl->AddCircleFilled(ImVec2(lc.x, lc.y + 4.0f * c.s), 86.0f * c.s, c.C(IM_COL32(0, 0, 0, 82)));
-        wipe_detail::DrawLogo(c.dl, g_titleTex.awayLogo, lc.x, lc.y, logoSz, alpha);
+        wipe_detail::DrawLogo(c.dl, g_tipoffTex.awayLogo, lc.x, lc.y, logoSz, alpha);
     }
-    if (g_titleTex.homeLogo.id != 0) {
+    if (g_tipoffTex.homeLogo.id != 0) {
         c.dl->AddCircleFilled(ImVec2(rc.x, rc.y + 4.0f * c.s), 86.0f * c.s, c.C(IM_COL32(0, 0, 0, 82)));
-        wipe_detail::DrawLogo(c.dl, g_titleTex.homeLogo, rc.x, rc.y, logoSz, alpha);
+        wipe_detail::DrawLogo(c.dl, g_tipoffTex.homeLogo, rc.x, rc.y, logoSz, alpha);
     }
 }
