@@ -622,12 +622,14 @@ inline void DrawTeamCrestScene(
     const bool isDarkTeam = (lum < 0.23f) || isMono;
 
     // Deep matte obsidian-charcoal outer edges fading into dark team primary center (Option A bg)
-    const ImU32 bgOuter = IM_COL32(8, 9, 12, static_cast<int>(alpha * 255.0f));
+    const ImU32 bgOuter = isMono
+        ? IM_COL32(18, 22, 28, static_cast<int>(alpha * 255.0f))
+        : Darken(primary, 0.18f, alpha);
     const ImU32 bgCore  = isMono
-        ? IM_COL32(28, 32, 38, static_cast<int>(alpha * 255.0f))
+        ? IM_COL32(52, 58, 70, static_cast<int>(alpha * 255.0f))
         : (isDarkTeam
-            ? MixColor(IM_COL32(14, 16, 22, 255), primary, 0.56f, alpha)
-            : Darken(primary, 0.34f, alpha));
+            ? MixColor(IM_COL32(28, 34, 48, 255), primary, 0.68f, alpha)
+            : Darken(primary, 0.52f, alpha));
 
     // Accent colors for city label + double underline
     ImU32 linePri = primary;
@@ -649,7 +651,7 @@ inline void DrawTeamCrestScene(
     const int rings = 10;
     for (int i = rings; i >= 1; --i) {
         const float rFrac = static_cast<float>(i) / static_cast<float>(rings);
-        const float rA = alpha * (1.0f - rFrac * rFrac) * 0.26f;
+        const float rA = alpha * (1.0f - rFrac * rFrac) * 0.52f;
         dl->AddCircleFilled(ImVec2(cx, bgCy), sh * (0.28f + 0.78f * rFrac), WithAlpha(bgCore, rA), 64);
     }
 
@@ -678,7 +680,6 @@ inline void DrawTeamCrestScene(
     const float logoCy = sh * 0.40f + (1.0f - pop) * 14.0f * scale;
     const float crestSz = sh * (0.43f + 0.04f * pop);
     if (logo.id != 0) {
-        dl->AddCircleFilled(ImVec2(cx, logoCy + 10.0f * scale), crestSz * 0.34f, WithAlpha(IM_COL32(0, 0, 0, 120), alpha * 0.55f), 48);
         DrawLogo(dl, logo, cx, logoCy, crestSz, alpha);
     } else {
         const char* tFallback = (teamName && teamName[0]) ? teamName : "NBA";

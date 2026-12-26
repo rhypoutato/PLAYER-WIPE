@@ -401,7 +401,7 @@ inline void TipOff_Draw() {
     const float ctrW   = 338.0f;
     const float ctrL   = midX - ctrW * 0.5f;
     const float ctrR   = midX + ctrW * 0.5f;
-    const float ctrTop = 556.0f + slideY;
+    const float ctrTop = 544.0f + slideY;
 
     const ImU32 kWhite  = IM_COL32(255, 255, 255, 255);
     const ImU32 kBarBg  = IM_COL32(22, 24, 29, 246);
@@ -436,8 +436,18 @@ inline void TipOff_Draw() {
     c.dl->AddCircleFilled(c.P(midX, ctrTop + 54.0f), 74.0f * c.s, c.C(kRed, 0.14f));
     c.dl->AddCircleFilled(c.P(midX, ctrTop + 54.0f), 44.0f * c.s, c.C(kRed, 0.20f));
 
-    // Bold Option A 2K27 mark + tracked arena + bold cyan TIP-OFF tag
-    big.Text("2K27", midX, ctrTop + 14.0f, 70.0f, 1.8f, kWhite, 0.5f, ctrW - 28.0f, true);
+    // Bold Option A NBA + 2K27 lockup + tracked arena + bold cyan TIP-OFF tag
+    {
+        const CachedTexture nbaMark = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
+        if (nbaMark.id != 0) {
+            const float nbaH = 66.0f * c.s;
+            const ImVec2 markPos = c.P(midX - 88.0f, ctrTop + 49.0f);
+            wipe_detail::DrawLogo(c.dl, nbaMark, markPos.x, markPos.y, nbaH, alpha);
+            big.Text("2K27", midX + 26.0f, ctrTop + 16.0f, 68.0f, 1.6f, kWhite, 0.5f, ctrW - 96.0f, true);
+        } else {
+            big.Text("2K27", midX, ctrTop + 16.0f, 70.0f, 1.8f, kWhite, 0.5f, ctrW - 28.0f, true);
+        }
+    }
     const char* arenaFull = title_detail::LookupArena(home.teamName, home.logoKey);
     char arenaBuf[96];
     std::snprintf(arenaBuf, sizeof(arenaBuf), "%s", arenaFull && arenaFull[0] ? arenaFull : "NBA ARENA");

@@ -139,7 +139,8 @@ inline void Halftime_Draw() {
     c.alpha = alpha;
 
     lineup_detail::Canvas big = c;
-    if (g_wipeNameFont) big.font = g_wipeNameFont;
+    // Option A: clean upright condensed (no slant) for sharper Halftime readability
+    big.font = g_wipeNarrowFont ? g_wipeNarrowFont : c.font;
     lineup_detail::Canvas hud = c;
     hud.font = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : c.font;
     lineup_detail::Canvas dig = c;
@@ -294,11 +295,11 @@ inline void Halftime_Draw() {
 
     if (g_htTex.awayLogo.id != 0)
         wipe_detail::DrawLogo(c.dl, g_htTex.awayLogo, c.P(132, sbMidY).x, c.P(132, sbMidY).y, 62.0f * c.s, alpha);
-    big.Text(d.away.abbrev, 182.0f, sbMidY - 24.0f, 48.0f, 1.0f, kWhite, 0.0f, 120.0f, true);
-    dig.Text(aScoreStr, 314.0f, sbMidY - 31.0f, 62.0f, 0.0f, LiftTextColor(awayCol), 0.0f, 120.0f, true);
+    big.Text(d.away.abbrev, 182.0f, sbMidY - 19.0f, 38.0f, 1.2f, kWhite, 0.0f, 120.0f, true);
+    dig.Text(aScoreStr, 314.0f, sbMidY - 26.0f, 52.0f, 0.0f, LiftTextColor(awayCol), 0.0f, 120.0f, true);
 
-    dig.Text(hScoreStr, 1030.0f, sbMidY - 31.0f, 62.0f, 0.0f, LiftTextColor(homeCol), 1.0f, 120.0f, true);
-    big.Text(d.home.abbrev, 1162.0f, sbMidY - 24.0f, 48.0f, 1.0f, kWhite, 1.0f, 120.0f, true);
+    dig.Text(hScoreStr, 1030.0f, sbMidY - 26.0f, 52.0f, 0.0f, LiftTextColor(homeCol), 1.0f, 120.0f, true);
+    big.Text(d.home.abbrev, 1162.0f, sbMidY - 19.0f, 38.0f, 1.2f, kWhite, 1.0f, 120.0f, true);
     if (g_htTex.homeLogo.id != 0)
         wipe_detail::DrawLogo(c.dl, g_htTex.homeLogo, c.P(1212, sbMidY).x, c.P(1212, sbMidY).y, 62.0f * c.s, alpha);
 
@@ -365,9 +366,9 @@ inline void Halftime_Draw() {
     c.Text("HALFTIME LEADER", rMidX, rT + 33.0f, 19.0f, 1.1f,
            lineup_detail::OnColor(leadCol), 0.5f, bW - 20.0f, false);
 
-    // Massive condensed italic last name (BarlowCondensed-BlackItalic)
+    // Option A: Crisp upright condensed last name (no slant, clean breathing room)
     big.Text(lead.valid ? lead.lastName : leadTeam.teamName,
-             rMidX, rT + 72.0f, 108.0f, 1.2f, kWhite, 0.5f, (rR - rL) - 48.0f, true);
+             rMidX, rT + 84.0f, 84.0f, 1.8f, kWhite, 0.5f, (rR - rL) - 48.0f, true);
 
     // Clean upright wide-tracked subtitle (Barlow-SemiBold)
     char subLine[96];

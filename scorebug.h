@@ -15,9 +15,10 @@ inline ImFont* g_sbWideFont = nullptr; // EurostileExtendedBlack.ttf
 inline ImFont* g_sbCondFont = nullptr; // BarlowCondensed-Bold.ttf
 
 enum SbDrawerMode {
-    SB_DRAWER_NONE = 0,
-    SB_DRAWER_SUB  = 1,
-    SB_DRAWER_BIO  = 2
+    SB_DRAWER_NONE    = 0,
+    SB_DRAWER_SUB     = 1,
+    SB_DRAWER_BIO     = 2,
+    SB_DRAWER_INSIGHT = 3
 };
 
 enum SbPillMode {
@@ -88,6 +89,15 @@ struct ScorebugState {
     SbPlayerSlot subIn        = {};
     SbPlayerSlot subOut       = {};
     SbPlayerSlot bioPlayer    = {};
+
+    // Broadcast Insight rotating card (Run / Drought / Team FG / Team Stats / Watch / Lead / Quarter)
+    char         insHeader[48] = "";
+    char         insTag[20]    = "";
+    char         insLine1[64]  = "";
+    char         insLine2[64]  = "";
+    ImU32        insAccent     = IM_COL32(245, 197, 24, 255);
+    bool         insHasPort    = false;
+    SbPlayerSlot insPlayer     = {};
 
     // Top pill (Timeout / Bonus)
     SbPillMode pillMode       = SB_PILL_NONE;
@@ -523,8 +533,9 @@ inline void DrawScoreTransition(ImDrawList* dl, ImFont* wideFont,
                                 float scale) {
     char sBuf[16];
     std::snprintf(sBuf, sizeof(sBuf), "%d", std::max(0, score));
-    const float fs = FitFontSize(wideFont, 60.0f * scale, 30.0f * scale, sBuf, w - 10.0f * scale);
-    const ImVec2 center(x0 + w * 0.5f, y0 + h * 0.50f);
+    const float maxScoreFs = std::min(62.0f * scale, h * 0.80f);
+    const float fs = FitFontSize(wideFont, maxScoreFs, 30.0f * scale, sBuf, w - 12.0f * scale);
+    const ImVec2 center(x0 + w * 0.5f, y0 + h * 0.485f);
     const float step = h * (34.0f / 120.0f);
 
     const float sVis = (burstPts == 3 && frame >= 0.0f)
@@ -536,7 +547,7 @@ inline void DrawScoreTransition(ImDrawList* dl, ImFont* wideFont,
         const float k = Smooth(0.0f, 10.0f, frame);
         char oBuf[16];
         std::snprintf(oBuf, sizeof(oBuf), "%d", std::max(0, oldScore));
-        const float oFs = FitFontSize(wideFont, 54.0f * scale, 28.0f * scale, oBuf, w - 10.0f * scale);
+        const float oFs = FitFontSize(wideFont, maxScoreFs, 30.0f * scale, oBuf, w - 12.0f * scale);
         DrawCenteredText(dl, wideFont, oFs, ImVec2(center.x, center.y - step * k),
                          WithAlpha(numCol, (1.0f - k) * sVis), oBuf);
     } else if (frame >= 10.0f && frame < 22.0f) { // new score slides in from below
@@ -653,6 +664,25 @@ inline void Scorebug_TriggerSub(bool isAway, const SbPlayerSlot& inP, const SbPl
     g_sb.subOut      = outP;
     g_sb.drawerStart = ImGui::GetTime();
     g_sb.drawerDur   = dur;
+}
+
+inline void Scorebug_TriggerInsight(
+    bool isAway, const char* header, const char* tag,
+    const char* line1, const char* line2,
+    ImU32 accentCol, const SbPlayerSlot* optPlayer = nullptr, double dur = 4.6
+) {
+    g_sb.drawerMode   = SB_DRAWER_INSIGHT;
+    g_sb.drawerIsAway = isAway;
+    g_sb.drawerStart  = ImGui::GetTime();
+    g_sb.drawerDur    = std::max(2.4, dur);
+    std::snprintf(g_sb.insHeader, sizeof(g_sb.insHeader), "%s", (header && header[0]) ? header : "INSIGHT");
+    std::snprintf(g_sb.insTag,    sizeof(g_sb.insTag),    "%s", (tag && tag[0])       ? tag    : "");
+    std::snprintf(g_sb.insLine1,  sizeof(g_sb.insLine1),  "%s", (line1 && line1[0])   ? line1  : "");
+    std::snprintf(g_sb.insLine2,  sizeof(g_sb.insLine2),  "%s", (line2 && line2[0])   ? line2  : "");
+    g_sb.insAccent  = accentCol ? accentCol : IM_COL32(245, 197, 24, 255);
+    g_sb.insHasPort = (optPlayer && optPlayer->valid);
+    if (g_sb.insHasPort) g_sb.insPlayer = *optPlayer;
+    else                 g_sb.insPlayer = {};
 }
 
 inline void Scorebug_DismissToast() {
@@ -995,6 +1025,8 @@ inline void Scorebug_Draw() {
             char hdrName[64] = "";
             if (g_sb.drawerMode == SB_DRAWER_SUB) {
                 std::snprintf(hdrName, sizeof(hdrName), "SUBSTITUTION");
+            } else if (g_sb.drawerMode == SB_DRAWER_INSIGHT) {
+                sb_detail::UpperCopy(hdrName, sizeof(hdrName), g_sb.insHeader);
             } else {
                 const SbPlayerSlot& p = g_sb.bioPlayer;
                 char rawName[64] = "";
@@ -1092,6 +1124,44 @@ inline void Scorebug_Draw() {
                                                     ImVec2(ccx, ry + pSz - 12.0f * scale),
                                                     sb_detail::WithAlpha(goldCol, slide), vb);
                     }
+                }
+            } else if (g_sb.drawerMode == SB_DRAWER_INSIGHT) {
+                // Broadcast Insight card (bigger phone-readable headline + supporting line)
+                float tx0 = dX0 + 12.0f * scale;
+                if (g_sb.insHasPort) {
+                    const float pW = 78.0f * scale;
+                    const float pH = 80.0f * scale;
+                    const float px = dX0 + 6.0f * scale;
+                    const float py = dY0 + (coreH - pH) * 0.5f;
+                    sb_detail::DrawPortrait(dl, g_sb.insPlayer, ImVec2(px, py), ImVec2(px + pW, py + pH),
+                                            3.0f * scale, IM_COL32(255, 255, 255, 80), true, slide);
+                    tx0 = px + pW + 12.0f * scale;
+                } else {
+                    // Thin team-accent vertical bar when no portrait
+                    dl->AddRectFilled(ImVec2(dX0 + 4.0f * scale, dY0 + 10.0f * scale),
+                                      ImVec2(dX0 + 8.5f * scale, dY1 - 10.0f * scale),
+                                      sb_detail::WithAlpha(g_sb.insAccent, slide), 2.0f * scale);
+                    tx0 = dX0 + 16.0f * scale;
+                }
+                const float maxW = std::max(60.0f, dX1 - 10.0f * scale - tx0);
+                ImFont* headFont = g_wipeNameFont ? g_wipeNameFont : condFont;
+                const float l1Fs = sb_detail::FitFontSize(headFont, 34.0f * scale, 18.0f * scale, g_sb.insLine1, maxW);
+                const float l2Fs = sb_detail::FitFontSize(condFont, 21.5f * scale, 13.5f * scale, g_sb.insLine2, maxW);
+                char l1Draw[64], l2Draw[64];
+                sb_detail::TrimTextToWidth(headFont, l1Fs, g_sb.insLine1, maxW, l1Draw, sizeof(l1Draw));
+                sb_detail::TrimTextToWidth(condFont, l2Fs, g_sb.insLine2, maxW, l2Draw, sizeof(l2Draw));
+                const float hasL2 = (l2Draw[0] != '\0') ? 1.0f : 0.0f;
+                const float y1 = hasL2 ? (dY0 + coreH * 0.34f - l1Fs * 0.50f) : (dY0 + (coreH - l1Fs) * 0.50f);
+                const float y2 = dY0 + coreH * 0.72f - l2Fs * 0.50f;
+                dl->AddText(headFont, l1Fs, ImVec2(tx0 + 1.0f * scale, y1 + 1.2f * scale),
+                            sb_detail::WithAlpha(IM_COL32(0, 0, 0, 195), slide), l1Draw);
+                dl->AddText(headFont, l1Fs, ImVec2(tx0, y1),
+                            sb_detail::WithAlpha(IM_COL32(255, 255, 255, 255), slide), l1Draw);
+                if (l2Draw[0]) {
+                    dl->AddText(condFont, l2Fs, ImVec2(tx0 + 0.8f * scale, y2 + 1.0f * scale),
+                                sb_detail::WithAlpha(IM_COL32(0, 0, 0, 180), slide), l2Draw);
+                    dl->AddText(condFont, l2Fs, ImVec2(tx0, y2),
+                                sb_detail::WithAlpha(g_sb.insAccent, slide), l2Draw);
                 }
             } else {
                 // Player Stats / Bio card (60x64 portrait + white labels / yellow values)
@@ -1337,18 +1407,13 @@ inline void Scorebug_Draw() {
         const float maxW = logoW - 4.0f * scale;
         const float fs = sb_detail::FitFontSize(abbrFont, 34.0f * scale, 24.0f * scale, txt, maxW);
         const ImVec2 sz = abbrFont->CalcTextSizeA(fs, FLT_MAX, 0.0f, txt);
-        const float tx = cx - sz.x * 0.5f;
-        const float ty = cy - sz.y * 0.52f;
-        const float dx = 0.85f * scale;
-        const float dy = 0.35f * scale;
-        // Shadow + heavier multi-pass thickening so SAS/GSW fill the bottom strip tall & bold
-        abbrFont->RenderText(dl, fs, ImVec2(tx + 0.9f * scale, ty + 1.1f * scale),
-                             IM_COL32(0, 0, 0, 185), ImVec4(0, 0, 1e6f, 1e6f), txt, nullptr);
-        dl->AddText(abbrFont, fs, ImVec2(tx - dx, ty),      IM_COL32(255, 255, 255, 235), txt);
-        dl->AddText(abbrFont, fs, ImVec2(tx + dx, ty),      IM_COL32(255, 255, 255, 235), txt);
-        dl->AddText(abbrFont, fs, ImVec2(tx, ty - dy),      IM_COL32(255, 255, 255, 210), txt);
-        dl->AddText(abbrFont, fs, ImVec2(tx, ty + dy),      IM_COL32(255, 255, 255, 210), txt);
-        dl->AddText(abbrFont, fs, ImVec2(tx, ty),           IM_COL32(255, 255, 255, 255), txt);
+        const float tx = std::floor(cx - sz.x * 0.5f + 0.5f);
+        const float ty = std::floor(cy - sz.y * 0.52f + 0.5f);
+        // Clean crisp outline shadow + single sharp white pass (same font & size, zero smeared counters)
+        dl->AddText(abbrFont, fs, ImVec2(tx + 1.2f * scale, ty + 1.4f * scale), IM_COL32(0, 0, 0, 225), txt);
+        dl->AddText(abbrFont, fs, ImVec2(tx - 0.6f * scale, ty),                IM_COL32(0, 0, 0, 145), txt);
+        dl->AddText(abbrFont, fs, ImVec2(tx + 0.6f * scale, ty),                IM_COL32(0, 0, 0, 145), txt);
+        dl->AddText(abbrFont, fs, ImVec2(tx, ty),                               IM_COL32(255, 255, 255, 255), txt);
     };
     drawThickAbbrev(xALogo + logoW * 0.5f, subY + subH * 0.50f, aAb);
     sb_detail::DrawTimeoutAndFouls(dl, xAScore, subY, scoreW, subH,
