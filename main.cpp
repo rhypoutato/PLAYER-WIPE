@@ -156,6 +156,12 @@ static AssocTeamInt_t      g_assocConf         = nullptr;
 static AssocTeamFloat_t    g_assocGamesBack    = nullptr;
 static AssocMatchupInt_t   g_assocMatchupW     = nullptr;
 static AssocMatchupInt_t   g_assocMatchupL     = nullptr;
+using GetUserTeam_t        = const void* (*)();
+using GetUserTeamFlag_t    = int (*)(const void* team);
+using GetPlayerPos_t       = int (*)(const void* pd);
+static GetUserTeam_t       g_getUserTeam       = nullptr;
+static GetUserTeamFlag_t   g_getUserTeamFlag   = nullptr;
+static GetPlayerPos_t      g_getPlayerPos      = nullptr;
 
 static int LookupNbaConferenceByAbbrev(const char* abbrev) {
     if (!abbrev || !abbrev[0]) return -1;
@@ -915,7 +921,8 @@ static bool ReadPlayerDataSnapshot(const void* pd, LiveScorerData& out) {
     }
 
     uint64_t raw58 = *reinterpret_cast<const uint64_t*>(bytes + 0x58);
-    const char* pos = PositionLabel((raw58 >> 8) & 0x7u);
+    const int engPos = g_getPlayerPos ? g_getPlayerPos(pd) : -1;
+    const char* pos = (engPos >= 0 && engPos <= 4) ? PositionLabel(static_cast<uint64_t>(engPos)) : PositionLabel((raw58 >> 8) & 0x7u);
     std::snprintf(out.posNum, sizeof(out.posNum), "%s | #%d", pos, jersey);
 
     out.pts = g_getPts ? g_getPts(pd) : 0;
@@ -1889,6 +1896,21 @@ static void SubFillRow(SubPlayerRow& row, const void* pd) {
 }
 
 static void SubMenu_RefreshCb(SubMenuState& st) {
+    // Auto-lock Subs Menu to the user-controlled team (home=0, away=1 in UI)
+    const void* homeTm = g_getHomeTeam ? g_getHomeTeam() : nullptr;
+    const void* awayTm = g_getAwayTeam ? g_getAwayTeam() : nullptr;
+    if (homeTm && awayTm) {
+        if (g_getUserTeamFlag) {
+            const bool uHome = (g_getUserTeamFlag(homeTm) != 0);
+            const bool uAway = (g_getUserTeamFlag(awayTm) != 0);
+            if (uAway && !uHome) st.teamIdx = 1;
+            else if (uHome && !uAway) st.teamIdx = 0;
+        } else if (g_getUserTeam) {
+            const void* ut = g_getUserTeam();
+            if (ut == awayTm) st.teamIdx = 1;
+            else if (ut == homeTm) st.teamIdx = 0;
+        }
+    }
     st.canSubNow = g_subAreAllowed ? g_subAreAllowed() : false;
     if (g_subGetAuto) st.autoSubs = g_subGetAuto(st.teamIdx == 0 ? 1 : 0);
     for (int i = 0; i < kSubMaxCourt; ++i) st.court[i] = {};
@@ -3298,6 +3320,9 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_assocGamesBack    = reinterpret_cast<AssocTeamFloat_t>(dlsym(h, "_Z33TeamData_GetGamesBackInConferencePK8TEAMDATA"));
             g_assocMatchupW     = reinterpret_cast<AssocMatchupInt_t>(dlsym(h, "_Z27MatchupData_GetNumberOfWinsPK8TEAMDATAS1_"));
             g_assocMatchupL     = reinterpret_cast<AssocMatchupInt_t>(dlsym(h, "_Z29MatchupData_GetNumberOfLossesPK8TEAMDATAS1_"));
+            g_getUserTeam       = reinterpret_cast<GetUserTeam_t>(dlsym(h, "_Z33GameMode_GetFirstUserSelectedTeamv"));
+            g_getUserTeamFlag   = reinterpret_cast<GetUserTeamFlag_t>(dlsym(h, "_Z32GameMode_GetUserSelectedTeamFlagPK8TEAMDATA"));
+            g_getPlayerPos      = reinterpret_cast<GetPlayerPos_t>(dlsym(h, "_Z27PlayerData_GetAwardPositionPK10PLAYERDATA"));
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
             g_getHomeScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetHomeTeamScorev"));
