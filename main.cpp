@@ -172,10 +172,6 @@ static PauseBoolFn_t       g_pauseTimeoutOk    = nullptr;
 static PauseCallToFn_t     g_pauseCallTimeout  = nullptr;
 static PauseBoolFn_t       g_assocIsPlayoffs   = nullptr;
 static void*               g_pauseProc         = nullptr;
-using LayoutDrawFn_t       = void (*)(void* layout, void* proc);
-using VcuiDrawFn_t         = void (*)(void* elem, int filter, uint32_t flags);
-static LayoutDrawFn_t      g_origLayoutDraw    = nullptr;
-static VcuiDrawFn_t        g_origVcuiDraw      = nullptr;
 
 static int LookupNbaConferenceByAbbrev(const char* abbrev) {
     if (!abbrev || !abbrev[0]) return -1;
@@ -2278,60 +2274,6 @@ static void SetSbPaused(bool paused) {
     g_sbPendingPaused = paused;
     pthread_mutex_unlock(&g_wipeMutex);
 }
-static inline bool ShouldHideStockPauseUi() {
-    if (!g_sb.isPaused || !g_cfg.pauseMenu || g_pauseMenu.dismissed) return false;
-    return g_pauseIsMain ? g_pauseIsMain() : true;
-}
-#if defined(__aarch64__)
-static bool InstallArm64Detour16(void* target, void* detour, void** origOut, const uint32_t expected[4], const char* tag) {
-    if (!target || !detour || !origOut || *origOut) return false;
-    const uint32_t* src = reinterpret_cast<const uint32_t*>(target);
-    if (!IsMapped(target, 16)) return false;
-    for (int i = 0; i < 4; ++i) {
-        if (src[i] != expected[i]) {
-            LOGI("skip %s detour: prologue[%d]=0x%08x != 0x%08x", tag, i, src[i], expected[i]);
-            return false;
-        }
-    }
-    const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
-    uint8_t* tramp = static_cast<uint8_t*>(
-        mmap(nullptr, page, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
-    if (tramp == MAP_FAILED) return false;
-    std::memcpy(tramp, src, 16);
-    uint32_t* tj = reinterpret_cast<uint32_t*>(tramp + 16);
-    tj[0] = 0x58000050u; // ldr x16, #8
-    tj[1] = 0xd61f0200u; // br  x16
-    const uint64_t retAddr = reinterpret_cast<uint64_t>(target) + 16u;
-    std::memcpy(tramp + 24, &retAddr, sizeof(retAddr));
-    __builtin___clear_cache(reinterpret_cast<char*>(tramp), reinterpret_cast<char*>(tramp + 32));
-
-    const uintptr_t addr   = reinterpret_cast<uintptr_t>(target);
-    const uintptr_t pStart = addr & ~(static_cast<uintptr_t>(page) - 1u);
-    const uintptr_t pEnd   = (addr + 16u + page - 1u) & ~(static_cast<uintptr_t>(page) - 1u);
-    if (mprotect(reinterpret_cast<void*>(pStart), pEnd - pStart, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-        munmap(tramp, page);
-        return false;
-    }
-    *origOut = tramp;
-    uint32_t patch[4];
-    patch[0] = 0x58000050u; // ldr x16, #8
-    patch[1] = 0xd61f0200u; // br  x16
-    const uint64_t dstAddr = reinterpret_cast<uint64_t>(detour);
-    std::memcpy(&patch[2], &dstAddr, sizeof(dstAddr));
-    std::memcpy(target, patch, sizeof(patch));
-    __builtin___clear_cache(reinterpret_cast<char*>(target), reinterpret_cast<char*>(target) + 16);
-    LOGI("installed ARM64 detour for %s", tag);
-    return true;
-}
-#endif
-static void hooked_LayoutDraw(void* layout, void* proc) {
-    if (ShouldHideStockPauseUi()) return;
-    if (g_origLayoutDraw) g_origLayoutDraw(layout, proc);
-}
-static void hooked_VcuiDraw(void* elem, int filter, uint32_t flags) {
-    if (ShouldHideStockPauseUi()) return;
-    if (g_origVcuiDraw) g_origVcuiDraw(elem, filter, flags);
-}
 static void hooked_PauseMainInit(void* proc) {
     g_pauseProc = proc;
     PauseMenu_ResetDismiss();
@@ -3449,22 +3391,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pauseTimeoutOk    = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z26PauseMenu_IsTimeoutAllowedv"));
             g_pauseCallTimeout  = reinterpret_cast<PauseCallToFn_t>(dlsym(h, "_Z21Simulator_CallTimeoutP16PROCESS_INSTANCE13SIM_TEAM_TYPE5_bool"));
             g_assocIsPlayoffs   = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19GameMode_IsPlayoffsv"));
-#if defined(__aarch64__)
-            if (!g_origLayoutDraw) {
-                static const uint32_t kLayoutPrologue[4] = { 0xa9be4ff4u, 0xa9017bfdu, 0x910043fdu, 0xaa0103f3u };
-                InstallArm64Detour16(dlsym(h, "_Z11Layout_DrawP6LAYOUTP16PROCESS_INSTANCE"),
-                                     reinterpret_cast<void*>(&hooked_LayoutDraw),
-                                     reinterpret_cast<void**>(&g_origLayoutDraw),
-                                     kLayoutPrologue, "Layout_Draw");
-            }
-            if (!g_origVcuiDraw) {
-                static const uint32_t kVcuiPrologue[4] = { 0xa9bb67fau, 0xa9015ff8u, 0xa90257f6u, 0xa9034ff4u };
-                InstallArm64Detour16(dlsym(h, "_ZN4VCUI4DrawEP11VCUIELEMENT16VCUI_DRAW_FILTERj"),
-                                     reinterpret_cast<void*>(&hooked_VcuiDraw),
-                                     reinterpret_cast<void**>(&g_origVcuiDraw),
-                                     kVcuiPrologue, "VCUI::Draw");
-            }
-#endif
+
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
             g_getHomeScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetHomeTeamScorev"));
@@ -3754,12 +3681,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origPauseSlideExit && std::strcmp(name, "_Z30SlideOnNav_PauseMenu_Main_ExitP16PROCESS_INSTANCEPK29MENU_NAVIGATION_INSTANCE_ITEM") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_PauseSlideExit),
                              reinterpret_cast<void**>(&g_origPauseSlideExit), page)) LOGI("hooked SlideOnNav_PauseMenu_Main_Exit");
-        } else if (!g_origLayoutDraw && std::strcmp(name, "_Z11Layout_DrawP6LAYOUTP16PROCESS_INSTANCE") == 0) {
-            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_LayoutDraw),
-                             reinterpret_cast<void**>(&g_origLayoutDraw), page)) LOGI("hooked Layout_Draw");
-        } else if (!g_origVcuiDraw && std::strcmp(name, "_ZN4VCUI4DrawEP11VCUIELEMENT16VCUI_DRAW_FILTERj") == 0) {
-            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_VcuiDraw),
-                             reinterpret_cast<void**>(&g_origVcuiDraw), page)) LOGI("hooked VCUI::Draw");
+
         } else if (!g_origHistSingleSub && std::strcmp(name, "_Z43History_HandleSinglePlayerSubstitutionEventPK10PLAYERDATAS1_") == 0) {
             PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_HistSingleSub),
                          reinterpret_cast<void**>(&g_origHistSingleSub), page);
