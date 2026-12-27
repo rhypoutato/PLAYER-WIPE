@@ -1481,7 +1481,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
                              const CachedTexture& awayLogo, const CachedTexture& homeLogo,
                              ImFont* wideFont, ImFont* condFont) {
     const float scale  = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
-    const float sbW    = 912.0f * scale; // wider so score boxes gain +40% width cleanly
+    const float sbW    = 802.0f * scale; // -12% tighter width (removes empty gap between braces & scores)
     const float topH   = 96.0f * scale;
     const float botH   = 48.0f * scale;  // taller footer for crisp +20% nba.png height
     const float sbH    = topH + botH;
@@ -1683,7 +1683,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     const float remY0 = dashY + dashH + 1.0f * scale;
     const float remCy = (remY0 + yBot) * 0.5f;
     const float bFs   = 32.0f * scale;
-    const float cFs   = 36.0f * scale; // ~+40% scaled up center label filling footer height
+    const float cFs   = 44.5f * scale; // matched visually to nba.png height
 
     auto drawBold = [&](float x, float yCenter, float fs, ImU32 col, const char* txt) {
         dl->AddText(condFont, fs, ImVec2(x + 0.9f * scale, yCenter - fs * 0.50f), col, txt);
@@ -1709,7 +1709,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
         if (s_nbcNbaTex.id == 0) s_nbcNbaTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "nba", "nba_root");
     }
     const CachedTexture nbaTex = s_nbcNbaTex;
-    const float nbH = ((yBot - remY0) - 2.0f * scale) * 1.20f; // +20% taller nba.png badge, true aspect ratio
+    const float nbH = cFs * 0.88f; // locked to NBA ON NBC • TIP-OFF cap-height
     const float nbW = (nbaTex.id != 0 && nbaTex.h > 0) ? (nbH * (static_cast<float>(nbaTex.w) / static_cast<float>(nbaTex.h))) : 0.0f;
 
     const char* midL = "NBA ON NBC";
@@ -1741,7 +1741,7 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
                                  const CachedTexture& awayLogo, const CachedTexture& homeLogo,
                                  ImFont* /*wideFont*/, ImFont* condFont) {
     const float scale = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
-    const float u = std::min(scale * 1.128f, (sw * 0.88f) / 1040.0f); // +40% Sportsnet overall size
+    const float u = std::min(scale * 0.790f, (sw * 0.88f) / 1040.0f); // -30% sleek Sportsnet size
     const float sbW = 1040.0f * u;
     const float barH = 92.0f * u;
     const float stripH = 26.0f * u;

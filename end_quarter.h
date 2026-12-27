@@ -133,6 +133,58 @@ inline void DrawLogoLockup(const lineup_detail::Canvas& c, const lineup_detail::
     big.Text("27", x + k2kW + 2.0f, textY, fSize, -1.0f, IM_COL32(255, 255, 255, 255), 0.0f, 0.0f, true);
 }
 
+inline ImU32 LookupTeamMainColor(const char* logoKey, const char* teamName) {
+    struct Entry { const char* key; ImU32 col; };
+    static const Entry kTable[] = {
+        {"hawks",      IM_COL32(200,  16,  46, 255)}, {"atl", IM_COL32(200,  16,  46, 255)},
+        {"celtics",    IM_COL32(  0, 122,  51, 255)}, {"bos", IM_COL32(  0, 122,  51, 255)},
+        {"nets",       IM_COL32( 35,  39,  47, 255)}, {"bkn", IM_COL32( 35,  39,  47, 255)},
+        {"hornets",    IM_COL32(  0, 120, 140, 255)}, {"cha", IM_COL32(  0, 120, 140, 255)},
+        {"bulls",      IM_COL32(206,  17,  65, 255)}, {"chi", IM_COL32(206,  17,  65, 255)},
+        {"cavaliers",  IM_COL32(134,   0,  56, 255)}, {"cle", IM_COL32(134,   0,  56, 255)},
+        {"mavericks",  IM_COL32(  0,  83, 140, 255)}, {"dal", IM_COL32(  0,  83, 140, 255)},
+        {"nuggets",    IM_COL32( 14,  34,  64, 255)}, {"den", IM_COL32( 14,  34,  64, 255)},
+        {"pistons",    IM_COL32(200,  16,  46, 255)}, {"det", IM_COL32(200,  16,  46, 255)},
+        {"warriors",   IM_COL32( 29,  66, 138, 255)}, {"gsw", IM_COL32( 29,  66, 138, 255)},
+        {"rockets",    IM_COL32(206,  17,  65, 255)}, {"hou", IM_COL32(206,  17,  65, 255)},
+        {"pacers",     IM_COL32(  0,  45,  98, 255)}, {"ind", IM_COL32(  0,  45,  98, 255)},
+        {"clippers",   IM_COL32( 29,  66, 138, 255)}, {"lac", IM_COL32( 29,  66, 138, 255)},
+        {"lakers",     IM_COL32( 85,  37, 131, 255)}, {"lal", IM_COL32( 85,  37, 131, 255)},
+        {"grizzlies",  IM_COL32( 93, 118, 169, 255)}, {"mem", IM_COL32( 93, 118, 169, 255)},
+        {"heat",       IM_COL32(152,   0,  46, 255)}, {"mia", IM_COL32(152,   0,  46, 255)},
+        {"bucks",      IM_COL32(  0,  71,  27, 255)}, {"mil", IM_COL32(  0,  71,  27, 255)},
+        {"timberwolves", IM_COL32(12, 35,  64, 255)}, {"min", IM_COL32( 12,  35,  64, 255)},
+        {"pelicans",   IM_COL32( 12,  35,  64, 255)}, {"nop", IM_COL32( 12,  35,  64, 255)},
+        {"knicks",     IM_COL32(  0, 107, 182, 255)}, {"nyk", IM_COL32(  0, 107, 182, 255)},
+        {"thunder",    IM_COL32(  0, 122, 193, 255)}, {"okc", IM_COL32(  0, 122, 193, 255)},
+        {"magic",      IM_COL32(  0, 119, 192, 255)}, {"orl", IM_COL32(  0, 119, 192, 255)},
+        {"76ers",      IM_COL32(  0, 107, 182, 255)}, {"phi", IM_COL32(  0, 107, 182, 255)},
+        {"sixers",     IM_COL32(  0, 107, 182, 255)},
+        {"suns",       IM_COL32( 29,  17,  96, 255)}, {"phx", IM_COL32( 29,  17,  96, 255)},
+        {"blazers",    IM_COL32(224,  58,  62, 255)}, {"por", IM_COL32(224,  58,  62, 255)},
+        {"kings",      IM_COL32( 90,  45, 129, 255)}, {"sac", IM_COL32( 90,  45, 129, 255)},
+        {"spurs",      IM_COL32( 47,  53,  64, 255)}, {"sas", IM_COL32( 47,  53,  64, 255)},
+        {"raptors",    IM_COL32(206,  17,  65, 255)}, {"tor", IM_COL32(206,  17,  65, 255)},
+        {"jazz",       IM_COL32(  0,  43,  92, 255)}, {"uta", IM_COL32(  0,  43,  92, 255)},
+        {"wizards",    IM_COL32(  0,  43,  92, 255)}, {"was", IM_COL32(  0,  43,  92, 255)},
+    };
+    auto match = [&](const char* s) -> ImU32 {
+        if (!s || !s[0]) return 0;
+        char low[64];
+        size_t n = 0;
+        for (const char* p = s; *p && n + 1 < sizeof(low); ++p)
+            low[n++] = static_cast<char>(std::tolower(static_cast<unsigned char>(*p)));
+        low[n] = '\0';
+        for (const auto& e : kTable) {
+            if (std::strstr(low, e.key) != nullptr) return e.col;
+        }
+        return 0;
+    };
+    ImU32 hit = match(logoKey);
+    if (!hit) hit = match(teamName);
+    return hit;
+}
+
 inline void MakeAbbrev(const char* teamName, const char* logoKey, char* out, size_t outCap) {
     if (!out || outCap < 4) return;
     struct Pair { const char* key; const char* abbr; };
@@ -305,10 +357,13 @@ inline void EndQuarter_Draw() {
         const float l = lineup_detail::Luma(c);
         return (l >= 42.0f && l <= 205.0f);
     };
-    aBase = validWingCol(awayCol) ? awayCol
-          : (validWingCol(d.away.primary) ? d.away.primary : IM_COL32(28, 76, 178, 255));
-    ImU32 hBase = validWingCol(homeCol) ? homeCol
-                : (validWingCol(d.home.primary) ? d.home.primary : IM_COL32(204, 34, 46, 255));
+    // Fixed 30-team primary broadcast color overrides jersey tint (e.g. GSW always royal blue, TOR always red)
+    const ImU32 aFixed = report_detail::LookupTeamMainColor(d.away.logoKey, d.away.teamName);
+    const ImU32 hFixed = report_detail::LookupTeamMainColor(d.home.logoKey, d.home.teamName);
+    aBase = aFixed ? aFixed : (validWingCol(awayCol) ? awayCol
+          : (validWingCol(d.away.primary) ? d.away.primary : IM_COL32(28, 76, 178, 255)));
+    ImU32 hBase = hFixed ? hFixed : (validWingCol(homeCol) ? homeCol
+                : (validWingCol(d.home.primary) ? d.home.primary : IM_COL32(204, 34, 46, 255)));
     const ImU32 kWhite  = IM_COL32(255, 255, 255, 255);
     const ImU32 kCyan   = IM_COL32(42, 212, 248, 255);
     const ImU32 kRed2K  = IM_COL32(232, 42, 46, 255);
