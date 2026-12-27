@@ -2,6 +2,10 @@
 // Phase 1: Starting Five (away, then home) — Bulls City × Broadcast Hybrid
 // Include after player_wipe.h and scorebug.h.
 #include "player_wipe.h"
+// Forward-declared because halftime_report.h -> end_quarter.h -> starting_lineup.h
+// is included one line before scorebug.h in main.cpp.
+extern ImFont* g_sbWideFont;
+extern ImFont* g_sbCondFont;
 #include <algorithm>
 #include <cctype>
 #include <cmath>
