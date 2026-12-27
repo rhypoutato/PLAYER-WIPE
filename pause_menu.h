@@ -270,7 +270,7 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
         g_pauseMenu.touchDown = false;
         return;
     }
-    if (g_pauseMenu.dismissed || g_subMenu.open || g_modMenu.open) return;
+    if (g_pauseMenu.dismissed) return;
 
     g_pauseMenu.open = true;
     ImDrawList* dl = ImGui::GetForegroundDrawList();

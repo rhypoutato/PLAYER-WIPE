@@ -172,12 +172,7 @@ static PauseBoolFn_t       g_pauseTimeoutOk    = nullptr;
 static PauseCallToFn_t     g_pauseCallTimeout  = nullptr;
 static PauseBoolFn_t       g_assocIsPlayoffs   = nullptr;
 using PauseEndFn_t         = void (*)(int reason);
-using PauseMenuItemFn_t    = void (*)(void* proc, void* item);
 static PauseEndFn_t        g_pauseEndFn        = nullptr;
-static PauseMenuItemFn_t   g_optCameraFn       = nullptr;
-static PauseMenuItemFn_t   g_optControllerFn   = nullptr;
-static PauseMenuItemFn_t   g_optControlsFn     = nullptr;
-static PauseMenuItemFn_t   g_optPresentationFn = nullptr;
 static void*               g_pauseProc         = nullptr;
 
 static int LookupNbaConferenceByAbbrev(const char* abbrev) {
@@ -2166,33 +2161,17 @@ static void PauseMenu_OpenSubsCb() {
     SubMenu_RefreshCb(g_subMenu);
 }
 static void PauseMenu_OpenCameraCb() {
-    if (g_optCameraFn && g_pauseProc) {
-        g_pauseMenu.dismissed = true;
-        g_optCameraFn(g_pauseProc, nullptr);
-    } else {
-        g_pauseMenu.dismissed = true;
-    }
+    // Safe fallback: reveal native 2K20 screen without passing nullptr item (prevents 0x2c SIGSEGV)
+    g_pauseMenu.dismissed = true;
 }
 static void PauseMenu_OptionItemCb(int optIdx) {
     if (optIdx == 0) {
-        // In-house Game Settings drawer (zero stock white/red menu!)
+        // In-house Game Settings drawer renders cleanly ON TOP of A3-V2 (zero white/red stock flash)
         g_modMenu.open = true;
         return;
     }
-    if (optIdx == 1 && g_optControllerFn && g_pauseProc) {
-        g_pauseMenu.dismissed = true;
-        g_optControllerFn(g_pauseProc, nullptr);
-    } else if (optIdx == 2 && g_optControlsFn && g_pauseProc) {
-        g_pauseMenu.dismissed = true;
-        g_optControlsFn(g_pauseProc, nullptr);
-    } else if (optIdx == 3) {
-        PauseMenu_OpenCameraCb();
-    } else if (optIdx == 4 && g_optPresentationFn && g_pauseProc) {
-        g_pauseMenu.dismissed = true;
-        g_optPresentationFn(g_pauseProc, nullptr);
-    } else {
-        g_pauseMenu.dismissed = true;
-    }
+    // Native Controller / Controls / Camera / Presentation screens require real MENU_NAVIGATION_SUBITEM*
+    g_pauseMenu.dismissed = true;
 }
 static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_ResumeCb,
@@ -2337,6 +2316,39 @@ static void hooked_PauseSlideExit(void* proc, const void* item) {
     if (g_origPauseSlideExit) g_origPauseSlideExit(proc, item);
 }
 // =========================================================================
+
+
+// Fix VCGlobalAsyncTh SIGSEGV at 0x10 during pause/resume context teardown:
+// VCTexture_GetNewestFrameNumber (0x1e654d8) crashes at +0x94 (ldr x10, [x8, #0x10])
+// when tex->0x68 or node->0x8 is NULL (never null-checks x8 against sentinel tex+0x60).
+using VCTexNewestFrame_t = int (*)(const void* tex);
+static VCTexNewestFrame_t g_origVCTexNewestFrame = nullptr;
+
+static int hooked_VCTexture_GetNewestFrameNumber(const void* tex) {
+    if (!IsPlausiblePtr(tex) || !IsMapped(tex, 0xc4)) return 0;
+    const auto* t = reinterpret_cast<const uint8_t*>(tex);
+    const int fallback = *reinterpret_cast<const int*>(t + 0xc0);
+    const uint8_t* sentinel = t + 0x60;
+    const uint8_t* node = *reinterpret_cast<const uint8_t* const*>(t + 0x68);
+    if (!IsPlausiblePtr(node)) return fallback;
+
+    int steps = 0;
+    while (node != sentinel) {
+        if (!IsPlausiblePtr(node) || !IsMapped(node, 0x18) || ++steps > 256) return fallback;
+        const uint8_t* obj = *reinterpret_cast<const uint8_t* const*>(node + 0x10);
+        if (IsPlausiblePtr(obj) && IsMapped(obj, 0x38)) {
+            const uint8_t* s30 = *reinterpret_cast<const uint8_t* const*>(obj + 0x30);
+            if (IsPlausiblePtr(s30) && IsMapped(s30, 0x60)) {
+                const uint8_t* s58 = *reinterpret_cast<const uint8_t* const*>(s30 + 0x58);
+                if (!IsPlausiblePtr(s58) || !IsMapped(s58, 0x28)) return fallback;
+                const uint8_t* s20 = *reinterpret_cast<const uint8_t* const*>(s58 + 0x20);
+                if (!IsPlausiblePtr(s20) || !IsMapped(s20, 0x20)) return fallback;
+            }
+        }
+        node = *reinterpret_cast<const uint8_t* const*>(node + 0x8);
+    }
+    return g_origVCTexNewestFrame ? g_origVCTexNewestFrame(tex) : fallback;
+}
 
 static uintptr_t hooked_GameEndedInt(int reason) {
     const uintptr_t r = g_origGameEndedInt ? g_origGameEndedInt(reason) : 0;
@@ -3134,12 +3146,12 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             const CachedTexture subLogo = subTm.logoKey[0]
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
-            SubMenu_Draw(allowPill, kSubCallbacks, subLogo, subTm.primary);
             if (g_cfg.pauseMenu) {
                 const CachedTexture pAway = g_sb.away.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
                 const CachedTexture pHome = g_sb.home.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
                 PauseMenu_Draw(pAway, pHome);
             }
+            SubMenu_Draw(allowPill, kSubCallbacks, subLogo, subTm.primary);
         }
         ModMenu_Draw(allowGear);
         if (kDebugMode) DrawDebugBar();
@@ -3432,10 +3444,6 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pauseCallTimeout  = reinterpret_cast<PauseCallToFn_t>(dlsym(h, "_Z21Simulator_CallTimeoutP16PROCESS_INSTANCE13SIM_TEAM_TYPE5_bool"));
             g_assocIsPlayoffs   = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19GameMode_IsPlayoffsv"));
             g_pauseEndFn        = reinterpret_cast<PauseEndFn_t>(dlsym(h, "_Z22CON_HandlePauseMenuEndi"));
-            g_optCameraFn       = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z42SlideOnNav_OptionsMenu_ItemActivate_CameraP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
-            g_optControllerFn   = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z58SlideOnNav_OptionsMenu_ActivateItem_ControllerSettingsMenuP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
-            g_optControlsFn     = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z56SlideOnNav_OptionsMenu_ActivateItem_AdvancedControlsMenuP16PROCESS_INSTANCEP29MENU_NAVIGATION_INSTANCE_ITEM"));
-            g_optPresentationFn = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z48SlideOnNav_OptionsMenu_ActivateItem_PresentationP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
 
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
@@ -3814,6 +3822,11 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origEvtHandlerOob && std::strcmp(name, "_Z26EVT_BallHandlerOutOfBoundsP9AI_PLAYERj") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtHandlerOob),
                              reinterpret_cast<void**>(&g_origEvtHandlerOob), page)) LOGI("hooked EVT_BallHandlerOutOfBounds");
+        } else if (!g_origVCTexNewestFrame && std::strcmp(name, "_Z30VCTexture_GetNewestFrameNumberPK9VCTEXTURE") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_VCTexture_GetNewestFrameNumber),
+                             reinterpret_cast<void**>(&g_origVCTexNewestFrame), page)) {
+                LOGI("hooked VCTexture_GetNewestFrameNumber in %s", info->dlpi_name);
+            }
         } else if (!g_origAInputGetEvent && std::strcmp(name, "AInputQueue_getEvent") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_AInputQueue_getEvent),
                              reinterpret_cast<void**>(&g_origAInputGetEvent), page)) LOGI("hooked AInputQueue_getEvent (PLT)");
