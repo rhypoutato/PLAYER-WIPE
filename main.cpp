@@ -170,6 +170,11 @@ static PauseVoidFn_t       g_pauseResume       = nullptr;
 static PauseBoolFn_t       g_pauseIsMain       = nullptr;
 static PauseBoolFn_t       g_pauseTimeoutOk    = nullptr;
 static PauseCallToFn_t     g_pauseCallTimeout  = nullptr;
+static void*               g_pauseProc         = nullptr;
+using LayoutDrawFn_t       = void (*)(void* layout, void* proc);
+using VcuiDrawFn_t         = void (*)(void* elem, int filter, uint32_t flags);
+static LayoutDrawFn_t      g_origLayoutDraw    = nullptr;
+static VcuiDrawFn_t        g_origVcuiDraw      = nullptr;
 
 static int LookupNbaConferenceByAbbrev(const char* abbrev) {
     if (!abbrev || !abbrev[0]) return -1;
@@ -195,9 +200,15 @@ static void UpdateAssocState(double now) {
     static double s_lastAssocPoll = -10.0;
     static const void* s_lastHome = nullptr;
     static const void* s_lastAway = nullptr;
+    // Strict loading-screen safety: require real mapped teams + loaded abbreviations before calling any Association getter
+    if (!g_sb.away.abbrev[0] || !g_sb.home.abbrev[0]) {
+        g_assoc.valid = false;
+        return;
+    }
     const void* home = g_getHomeTeam ? g_getHomeTeam() : nullptr;
     const void* away = g_getAwayTeam ? g_getAwayTeam() : nullptr;
-    if (!home || !away) {
+    if (!IsPlausiblePtr(home) || !IsMapped(home, 0x100) ||
+        !IsPlausiblePtr(away) || !IsMapped(away, 0x100)) {
         g_assoc.valid = false;
         return;
     }
@@ -2121,13 +2132,37 @@ static const SubMenuCallbacks kSubCallbacks = {
     &SubMenu_SetAutoSubsCb
 };
 
+static void PauseMenu_ResumeCb() {
+    if (g_pauseResume && g_pauseProc) g_pauseResume(g_pauseProc);
+}
+static void PauseMenu_TimeoutCb() {
+    if (g_pauseTimeoutOk && !g_pauseTimeoutOk()) return;
+    if (g_pauseCallTimeout && g_pauseProc) {
+        const int simTeam = (g_subMenu.teamIdx == 1) ? 1 : 0;
+        g_pauseCallTimeout(g_pauseProc, simTeam, true);
+    }
+}
+static void PauseMenu_OpenSubsCb() {
+    g_subMenu.open = true;
+    SubMenu_RefreshCb(g_subMenu.teamIdx);
+}
+static const PauseMenuCallbacks kPauseCallbacks = {
+    &PauseMenu_ResumeCb,
+    &PauseMenu_TimeoutCb,
+    &PauseMenu_OpenSubsCb,
+    nullptr, // Options: dismisses custom pause menu to reveal stock Options menu
+    nullptr, // Camera: dismisses custom pause menu to reveal stock Camera menu
+    nullptr  // Quit: dismisses custom pause menu to reveal stock Quit dialog
+};
+
 static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** outEvent) {
     if (!g_origAInputGetEvent) return -1;
     // Loop instead of returning -1 when we eat a button tap (returning -1 breaks the game's input drain loop!)
     for (int tries = 0; tries < 8; ++tries) {
         const int32_t rc = g_origAInputGetEvent(queue, outEvent);
         if (rc < 0 || !outEvent || !*outEvent) return rc;
-        const bool anyOverlay = g_ht.active || g_eq.active;
+        const bool pauseActive = g_sb.isPaused && g_cfg.pauseMenu && !g_pauseMenu.dismissed;
+        const bool anyOverlay = g_ht.active || g_eq.active || pauseActive;
         if (!anyOverlay && !g_modMenu.gearShown && !g_modMenu.open && !g_subMenu.pillShown && !g_subMenu.open) return rc;
         if (!g_fnInputGetType || !g_fnMotionGetAction || !g_fnMotionGetX) return rc;
         AInputEvent* ev = *outEvent;
@@ -2170,6 +2205,7 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
         bool eat = false;
         if (ModMenu_HandleTouch(x, y, a)) eat = true;
         else if (SubMenu_HandleTouch(x, y, a, kSubCallbacks)) eat = true;
+        else if (PauseMenu_HandleTouch(x, y, a, kPauseCallbacks)) eat = true;
         else if (a == 0 && (g_ht.active || g_eq.active)) {
             if (g_ht.active) Halftime_Dismiss();
             if (g_eq.active) EndQuarter_Dismiss();
@@ -2230,19 +2266,37 @@ static void SetSbPaused(bool paused) {
     g_sbPendingPaused = paused;
     pthread_mutex_unlock(&g_wipeMutex);
 }
+static inline bool ShouldHideStockPauseUi() {
+    if (!g_sb.isPaused || !g_cfg.pauseMenu || g_pauseMenu.dismissed) return false;
+    return g_pauseIsMain ? g_pauseIsMain() : true;
+}
+static void hooked_LayoutDraw(void* layout, void* proc) {
+    if (ShouldHideStockPauseUi()) return;
+    if (g_origLayoutDraw) g_origLayoutDraw(layout, proc);
+}
+static void hooked_VcuiDraw(void* elem, int filter, uint32_t flags) {
+    if (ShouldHideStockPauseUi()) return;
+    if (g_origVcuiDraw) g_origVcuiDraw(elem, filter, flags);
+}
 static void hooked_PauseMainInit(void* proc) {
+    g_pauseProc = proc;
+    PauseMenu_ResetDismiss();
     SetSbPaused(true);
     if (g_origPauseMainInit) g_origPauseMainInit(proc);
 }
 static void hooked_PauseMainDeinit(void* proc) {
+    if (g_pauseProc == proc) g_pauseProc = nullptr;
     SetSbPaused(false);
     if (g_origPauseMainDeinit) g_origPauseMainDeinit(proc);
 }
 static void hooked_PauseSlideInit(void* proc) {
+    g_pauseProc = proc;
+    PauseMenu_ResetDismiss();
     SetSbPaused(true);
     if (g_origPauseSlideInit) g_origPauseSlideInit(proc);
 }
 static void hooked_PauseSlideExit(void* proc, const void* item) {
+    if (g_pauseProc == proc) g_pauseProc = nullptr;
     SetSbPaused(false);
     if (g_origPauseSlideExit) g_origPauseSlideExit(proc, item);
 }
@@ -3032,7 +3086,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
         TitleCard_Draw();
         if (g_cfg.lineup)     Lineup_Draw();
-        UpdateAssocState(ImGui::GetTime());
+        if (g_sb.inGame || g_tipoff.active) UpdateAssocState(ImGui::GetTime());
         if (g_cfg.tipOffBar)  TipOff_Draw();
         SubMenu_FlushPendingWhistleSub();
         g_sb.style = static_cast<ScorebugStyle>(std::clamp(g_cfg.scorebugStyle, 0, 3));
@@ -3629,6 +3683,12 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origPauseSlideExit && std::strcmp(name, "_Z30SlideOnNav_PauseMenu_Main_ExitP16PROCESS_INSTANCEPK29MENU_NAVIGATION_INSTANCE_ITEM") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_PauseSlideExit),
                              reinterpret_cast<void**>(&g_origPauseSlideExit), page)) LOGI("hooked SlideOnNav_PauseMenu_Main_Exit");
+        } else if (!g_origLayoutDraw && std::strcmp(name, "_Z11Layout_DrawP6LAYOUTP16PROCESS_INSTANCE") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_LayoutDraw),
+                             reinterpret_cast<void**>(&g_origLayoutDraw), page)) LOGI("hooked Layout_Draw");
+        } else if (!g_origVcuiDraw && std::strcmp(name, "_ZN4VCUI4DrawEP11VCUIELEMENT16VCUI_DRAW_FILTERj") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_VcuiDraw),
+                             reinterpret_cast<void**>(&g_origVcuiDraw), page)) LOGI("hooked VCUI::Draw");
         } else if (!g_origHistSingleSub && std::strcmp(name, "_Z43History_HandleSinglePlayerSubstitutionEventPK10PLAYERDATAS1_") == 0) {
             PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_HistSingleSub),
                          reinterpret_cast<void**>(&g_origHistSingleSub), page);

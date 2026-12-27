@@ -35,14 +35,14 @@ inline void PauseMenu_ResetDismiss() {
     g_pauseMenu.showStats = false;
 }
 
-inline void PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMenuCallbacks& cb) {
-    if (action != 0) return; // ACTION_DOWN only
-    if (!g_sb.isPaused || g_pauseMenu.dismissed) return;
-    if (g_subMenu.open || g_modMenu.open) return;
+inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMenuCallbacks& cb) {
+    if (!g_sb.isPaused || !g_cfg.pauseMenu || g_pauseMenu.dismissed) return false;
+    if (g_subMenu.open || g_modMenu.open) return false;
+    if (action != 0) return false; // ACTION_DOWN only
 
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
     const float sw = sz.x, sh = sz.y;
-    if (sw <= 10.0f || sh <= 10.0f) return;
+    if (sw <= 10.0f || sh <= 10.0f) return false;
     const float s = std::clamp(sh / 720.0f, 0.55f, 1.85f);
 
     const float railW = 104.0f * s;
@@ -53,7 +53,7 @@ inline void PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
         g_pauseMenu.showStats = false;
         g_pauseMenu.dismissed = true;
         if (cb.onResume) cb.onResume();
-        return;
+        return true;
     }
 
     // Tile strip geometry (6 square tiles)
@@ -73,7 +73,7 @@ inline void PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
             g_pauseMenu.subItem = (ty < dy0 + itemH) ? 0 : 1;
             g_pauseMenu.statsTab = g_pauseMenu.subItem;
             g_pauseMenu.showStats = true;
-            return;
+            return true;
         }
     }
 
@@ -93,18 +93,24 @@ inline void PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
                     if (cb.onOpenSubs) cb.onOpenSubs();
                 } else if (i == 3) {
                     g_pauseMenu.showStats = false;
+                    g_pauseMenu.dismissed = true;
                     if (cb.onOpenOptions) cb.onOpenOptions();
                 } else if (i == 4) {
+                    g_pauseMenu.showStats = false;
                     g_pauseMenu.dismissed = true;
                     if (cb.onOpenCamera) cb.onOpenCamera();
                 } else if (i == 5) {
+                    g_pauseMenu.showStats = false;
                     g_pauseMenu.dismissed = true;
                     if (cb.onQuit) cb.onQuit();
                 }
-                return;
+                return true;
             }
         }
     }
+    // Consume taps inside the left rail / top bar / stats panel so they don't hit hidden stock buttons
+    if (tx <= railW || ty <= topH) return true;
+    return false;
 }
 
 namespace pause_detail {

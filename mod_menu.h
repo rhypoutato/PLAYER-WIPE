@@ -121,7 +121,7 @@ inline bool* ModMenu_FieldPtr(int idx) {
         case 6: return &g_cfg.halftime;
         case 7: return &g_cfg.playerWipe;
         case 8: return &g_cfg.subMenu;
-        case 9: return &g_cfg.compactMode;
+        case 9: return &g_cfg.pauseMenu;
         default: return nullptr;
     }
 }
@@ -254,7 +254,7 @@ inline void ModMenu_Draw(bool allowGear) {
 
     static const char* kLabels[10] = {
         "Scorebug", "Shot Clock", "Insights", "Tip-Off Bar", "Lineup",
-        "Qtr Banners", "Halftime", "Player Wipe", "Sub Menu", "Compact"
+        "Qtr Banners", "Halftime", "Player Wipe", "Sub Menu", "Pause Menu"
     };
 
     float ry = y0 + hdrH;
