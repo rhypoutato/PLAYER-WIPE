@@ -25,8 +25,8 @@
 #include "barlow_cond_font_data.h"
 #include "player_wipe.h"
 #include "halftime_report.h"
-#include "title_card.h"
 #include "scorebug.h"
+#include "title_card.h"
 #include "mod_menu.h"
 #include "sub_menu.h"
 
@@ -2939,7 +2939,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                                 fired = true;
                             } else if (at.summaryLine[0]) {
                                 std::snprintf(l1, sizeof(l1), "%s", at.summaryLine);
-                                std::snprintf(l2, sizeof(l2), g_assoc.footerBanner[0] ? g_assoc.footerBanner : "ASSOCIATION");
+                                std::snprintf(l2, sizeof(l2), "%s", g_assoc.footerBanner[0] ? g_assoc.footerBanner : "ASSOCIATION");
                                 Scorebug_TriggerInsight(pickAway, g_assoc.isPlayoff ? "PLAYOFFS" : "STANDINGS",
                                                         tm.abbrev, l1, l2, gold, nullptr, 4.6);
                                 fired = true;
@@ -2967,7 +2967,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                     }
                 }
             }
-            UpdateAssocState(now);
+            UpdateAssocState(ImGui::GetTime());
             if (g_subMenu.open) Scorebug_DismissToast();
             if (!g_sb.suppressHud && g_cfg.scorebug) Scorebug_Draw();
         }
