@@ -2327,27 +2327,37 @@ static VCTexNewestFrame_t g_origVCTexNewestFrame = nullptr;
 static int hooked_VCTexture_GetNewestFrameNumber(const void* tex) {
     if (!IsPlausiblePtr(tex) || !IsMapped(tex, 0xc4)) return 0;
     const auto* t = reinterpret_cast<const uint8_t*>(tex);
-    const int fallback = *reinterpret_cast<const int*>(t + 0xc0);
+    uint32_t newest = *reinterpret_cast<const uint32_t*>(t + 0xc0);
     const uint8_t* sentinel = t + 0x60;
     const uint8_t* node = *reinterpret_cast<const uint8_t* const*>(t + 0x68);
-    if (!IsPlausiblePtr(node)) return fallback;
+    if (!IsPlausiblePtr(node)) return static_cast<int>(newest);
 
+    // Compute newest directly instead of calling g_origVCTexNewestFrame so a
+    // concurrent teardown cannot race between our check and the game's +0x94 walk.
     int steps = 0;
     while (node != sentinel) {
-        if (!IsPlausiblePtr(node) || !IsMapped(node, 0x18) || ++steps > 256) return fallback;
+        if (!IsPlausiblePtr(node) || !IsMapped(node, 0x18) || ++steps > 256) break;
         const uint8_t* obj = *reinterpret_cast<const uint8_t* const*>(node + 0x10);
         if (IsPlausiblePtr(obj) && IsMapped(obj, 0x38)) {
             const uint8_t* s30 = *reinterpret_cast<const uint8_t* const*>(obj + 0x30);
             if (IsPlausiblePtr(s30) && IsMapped(s30, 0x60)) {
                 const uint8_t* s58 = *reinterpret_cast<const uint8_t* const*>(s30 + 0x58);
-                if (!IsPlausiblePtr(s58) || !IsMapped(s58, 0x28)) return fallback;
-                const uint8_t* s20 = *reinterpret_cast<const uint8_t* const*>(s58 + 0x20);
-                if (!IsPlausiblePtr(s20) || !IsMapped(s20, 0x20)) return fallback;
+                if (IsPlausiblePtr(s58) && IsMapped(s58, 0x28)) {
+                    const uint8_t* s20 = *reinterpret_cast<const uint8_t* const*>(s58 + 0x20);
+                    if (IsPlausiblePtr(s20) && IsMapped(s20, 0x20)) {
+                        const uint32_t f = *reinterpret_cast<const uint32_t*>(s20 + 0x1c);
+                        if (newest == 0) {
+                            newest = f;
+                        } else if (f != 0 && static_cast<int32_t>(newest - f) < 0) {
+                            newest = f;
+                        }
+                    }
+                }
             }
         }
         node = *reinterpret_cast<const uint8_t* const*>(node + 0x8);
     }
-    return g_origVCTexNewestFrame ? g_origVCTexNewestFrame(tex) : fallback;
+    return static_cast<int>(newest);
 }
 
 static uintptr_t hooked_GameEndedInt(int reason) {
