@@ -2362,6 +2362,17 @@ static int hooked_VCTexture_GetNewestFrameNumber(const void* tex) {
     return static_cast<int>(newest);
 }
 
+// Fix VCGlobalAsyncTh SIGSEGV at 0x20 during resume/context teardown:
+// VCEFFECT_SAMPLER_REFERENCE::SetTextureNonThreadSafe(VCTEXTURE*, _bool) at +0x2c
+// executes ldr x8, [x19, #0x20] with x0/this == NULL (called by VCTexture_UnlinkSamplers).
+using SetTexNonThreadSafe_t = void (*)(void* self, void* tex, int flag);
+static SetTexNonThreadSafe_t g_origSetTexNTS = nullptr;
+
+static void hooked_SetTextureNonThreadSafe(void* self, void* tex, int flag) {
+    if (!IsPlausiblePtr(self) || !IsMapped(self, 0x28)) return;
+    if (g_origSetTexNTS) g_origSetTexNTS(self, tex, flag);
+}
+
 static uintptr_t hooked_GameEndedInt(int reason) {
     const uintptr_t r = g_origGameEndedInt ? g_origGameEndedInt(reason) : 0;
     pthread_mutex_lock(&g_wipeMutex);
@@ -3836,6 +3847,11 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origEvtHandlerOob && std::strcmp(name, "_Z26EVT_BallHandlerOutOfBoundsP9AI_PLAYERj") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_EvtHandlerOob),
                              reinterpret_cast<void**>(&g_origEvtHandlerOob), page)) LOGI("hooked EVT_BallHandlerOutOfBounds");
+        } else if (!g_origSetTexNTS && std::strcmp(name, "_ZN26VCEFFECT_SAMPLER_REFERENCE23SetTextureNonThreadSafeEP9VCTEXTURE5_bool") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_SetTextureNonThreadSafe),
+                             reinterpret_cast<void**>(&g_origSetTexNTS), page)) {
+                LOGI("hooked SetTextureNonThreadSafe in %s", info->dlpi_name);
+            }
         } else if (!g_origVCTexNewestFrame && std::strcmp(name, "_Z30VCTexture_GetNewestFrameNumberPK9VCTEXTURE") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_VCTexture_GetNewestFrameNumber),
                              reinterpret_cast<void**>(&g_origVCTexNewestFrame), page)) {
