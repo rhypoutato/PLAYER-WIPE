@@ -196,6 +196,9 @@ static int LookupNbaConferenceByAbbrev(const char* abbrev) {
     return -1;
 }
 
+static bool IsPlausiblePtr(const void* p);
+static bool IsMapped(const void* p, size_t n);
+
 static void UpdateAssocState(double now) {
     static double s_lastAssocPoll = -10.0;
     static const void* s_lastHome = nullptr;
@@ -2144,7 +2147,7 @@ static void PauseMenu_TimeoutCb() {
 }
 static void PauseMenu_OpenSubsCb() {
     g_subMenu.open = true;
-    SubMenu_RefreshCb(g_subMenu.teamIdx);
+    SubMenu_RefreshCb(g_subMenu);
 }
 static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_ResumeCb,
