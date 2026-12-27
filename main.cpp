@@ -171,6 +171,13 @@ static PauseBoolFn_t       g_pauseIsMain       = nullptr;
 static PauseBoolFn_t       g_pauseTimeoutOk    = nullptr;
 static PauseCallToFn_t     g_pauseCallTimeout  = nullptr;
 static PauseBoolFn_t       g_assocIsPlayoffs   = nullptr;
+using PauseEndFn_t         = void (*)(int reason);
+using PauseMenuItemFn_t    = void (*)(void* proc, void* item);
+static PauseEndFn_t        g_pauseEndFn        = nullptr;
+static PauseMenuItemFn_t   g_optCameraFn       = nullptr;
+static PauseMenuItemFn_t   g_optControllerFn   = nullptr;
+static PauseMenuItemFn_t   g_optControlsFn     = nullptr;
+static PauseMenuItemFn_t   g_optPresentationFn = nullptr;
 static void*               g_pauseProc         = nullptr;
 
 static int LookupNbaConferenceByAbbrev(const char* abbrev) {
@@ -2141,7 +2148,11 @@ static const SubMenuCallbacks kSubCallbacks = {
 };
 
 static void PauseMenu_ResumeCb() {
-    if (g_pauseResume && g_pauseProc) g_pauseResume(g_pauseProc);
+    if (g_pauseResume && g_pauseProc) {
+        g_pauseResume(g_pauseProc);
+    } else if (g_pauseEndFn) {
+        g_pauseEndFn(0);
+    }
 }
 static void PauseMenu_TimeoutCb() {
     if (g_pauseTimeoutOk && !g_pauseTimeoutOk()) return;
@@ -2154,13 +2165,42 @@ static void PauseMenu_OpenSubsCb() {
     g_subMenu.open = true;
     SubMenu_RefreshCb(g_subMenu);
 }
+static void PauseMenu_OpenCameraCb() {
+    if (g_optCameraFn && g_pauseProc) {
+        g_pauseMenu.dismissed = true;
+        g_optCameraFn(g_pauseProc, nullptr);
+    } else {
+        g_pauseMenu.dismissed = true;
+    }
+}
+static void PauseMenu_OptionItemCb(int optIdx) {
+    if (optIdx == 0) {
+        // In-house Game Settings drawer (zero stock white/red menu!)
+        g_modMenu.open = true;
+        return;
+    }
+    if (optIdx == 1 && g_optControllerFn && g_pauseProc) {
+        g_pauseMenu.dismissed = true;
+        g_optControllerFn(g_pauseProc, nullptr);
+    } else if (optIdx == 2 && g_optControlsFn && g_pauseProc) {
+        g_pauseMenu.dismissed = true;
+        g_optControlsFn(g_pauseProc, nullptr);
+    } else if (optIdx == 3) {
+        PauseMenu_OpenCameraCb();
+    } else if (optIdx == 4 && g_optPresentationFn && g_pauseProc) {
+        g_pauseMenu.dismissed = true;
+        g_optPresentationFn(g_pauseProc, nullptr);
+    } else {
+        g_pauseMenu.dismissed = true;
+    }
+}
 static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_ResumeCb,
     &PauseMenu_TimeoutCb,
     &PauseMenu_OpenSubsCb,
-    nullptr, // Options: dismisses custom pause menu to reveal stock Options menu
-    nullptr, // Camera: dismisses custom pause menu to reveal stock Camera menu
-    nullptr  // Quit: dismisses custom pause menu to reveal stock Quit dialog
+    &PauseMenu_OptionItemCb,
+    &PauseMenu_OpenCameraCb,
+    nullptr  // Quit: dismisses A3-V2 to reveal stock Quit dialog
 };
 
 static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** outEvent) {
@@ -3391,6 +3431,11 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pauseTimeoutOk    = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z26PauseMenu_IsTimeoutAllowedv"));
             g_pauseCallTimeout  = reinterpret_cast<PauseCallToFn_t>(dlsym(h, "_Z21Simulator_CallTimeoutP16PROCESS_INSTANCE13SIM_TEAM_TYPE5_bool"));
             g_assocIsPlayoffs   = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19GameMode_IsPlayoffsv"));
+            g_pauseEndFn        = reinterpret_cast<PauseEndFn_t>(dlsym(h, "_Z22CON_HandlePauseMenuEndi"));
+            g_optCameraFn       = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z42SlideOnNav_OptionsMenu_ItemActivate_CameraP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
+            g_optControllerFn   = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z58SlideOnNav_OptionsMenu_ActivateItem_ControllerSettingsMenuP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
+            g_optControlsFn     = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z56SlideOnNav_OptionsMenu_ActivateItem_AdvancedControlsMenuP16PROCESS_INSTANCEP29MENU_NAVIGATION_INSTANCE_ITEM"));
+            g_optPresentationFn = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z48SlideOnNav_OptionsMenu_ActivateItem_PresentationP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
 
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));

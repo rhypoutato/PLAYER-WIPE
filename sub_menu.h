@@ -245,10 +245,7 @@ inline void SubMenu_DrawRow(ImDrawList* dl, ImFont* font, ImFont* bold,
 
 inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const CachedTexture& teamLogo, ImU32 teamCol) {
     g_subMenu.pillShown = allowPill;
-    if (!allowPill) {
-        g_subMenu.open = false;
-        return;
-    }
+    if (!allowPill && !g_subMenu.open) return;
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
     if (sz.x <= 1.0f || sz.y <= 1.0f) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -260,13 +257,17 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     // Upper-right compact SUBS pill (live gameplay only, clear of top-left 2K27 watermark)
     const float pw = 98.0f * s, ph = 34.0f * s;
     const float px0 = sz.x - margin - pw, py0 = margin;
-    g_subMenu.pillX0 = px0; g_subMenu.pillY0 = py0;
-    g_subMenu.pillX1 = px0 + pw; g_subMenu.pillY1 = py0 + ph;
-    dl->AddRectFilled(ImVec2(px0, py0), ImVec2(px0 + pw, py0 + ph), IM_COL32(20, 23, 30, 232), ph * 0.5f);
-    dl->AddRect(ImVec2(px0, py0), ImVec2(px0 + pw, py0 + ph),
-                g_subMenu.open ? IM_COL32(224, 52, 62, 255) : IM_COL32(255, 255, 255, 96), ph * 0.5f, 0, 1.3f * s);
-    const ImVec2 pillTxtSz = bold->CalcTextSizeA(15.0f * s, FLT_MAX, 0.0f, "SUBS");
-    dl->AddText(bold, 15.0f * s, ImVec2(px0 + (pw - pillTxtSz.x) * 0.5f, py0 + (ph - pillTxtSz.y) * 0.5f), IM_COL32(255, 255, 255, 255), "SUBS");
+    if (allowPill) {
+        g_subMenu.pillX0 = px0; g_subMenu.pillY0 = py0;
+        g_subMenu.pillX1 = px0 + pw; g_subMenu.pillY1 = py0 + ph;
+        dl->AddRectFilled(ImVec2(px0, py0), ImVec2(px0 + pw, py0 + ph), IM_COL32(20, 23, 30, 232), ph * 0.5f);
+        dl->AddRect(ImVec2(px0, py0), ImVec2(px0 + pw, py0 + ph),
+                    g_subMenu.open ? IM_COL32(224, 52, 62, 255) : IM_COL32(255, 255, 255, 96), ph * 0.5f, 0, 1.3f * s);
+        const ImVec2 pillTxtSz = bold->CalcTextSizeA(15.0f * s, FLT_MAX, 0.0f, "SUBS");
+        dl->AddText(bold, 15.0f * s, ImVec2(px0 + (pw - pillTxtSz.x) * 0.5f, py0 + (ph - pillTxtSz.y) * 0.5f), IM_COL32(255, 255, 255, 255), "SUBS");
+    } else {
+        g_subMenu.pillX0 = g_subMenu.pillY0 = g_subMenu.pillX1 = g_subMenu.pillY1 = 0.0f;
+    }
 
     if (!g_subMenu.open) return;
 
