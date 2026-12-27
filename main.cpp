@@ -3232,8 +3232,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             const CachedTexture subLogo = subTm.logoKey[0]
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
-            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed &&
-                                        g_pauseIsMain && g_pauseIsMain();
+            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed;
             UpdateStockPauseVisibility(hideStockPause);
             if (g_cfg.pauseMenu) {
                 const CachedTexture pAway = g_sb.away.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
