@@ -507,30 +507,63 @@ inline void TipOff_Draw() {
            midX, cyanTop - 32.0f, 22.0f, 2.0f, IM_COL32(226, 232, 240, 255), 0.5f, ctrTopW - 24.0f, true);
     big.Text("TIP-OFF", midX, cyanTop + 5.0f, 32.0f, 2.2f, kInk, 0.5f, ctrTopW - 36.0f, true);
 
-    // City + bold upright mascot names on left (away) and right (home) wings
+    // Option A: Side-Logo Broadcast Pill Card (outer logos + aligned city/mascot + solid seed pill)
     char aCity[48], aMascot[48], hCity[48], hMascot[48];
     Wipe_SplitCityMascot(away.teamName, away.logoKey, aCity, sizeof(aCity), aMascot, sizeof(aMascot));
     Wipe_SplitCityMascot(home.teamName, home.logoKey, hCity, sizeof(hCity), hMascot, sizeof(hMascot));
 
-    const float aCx = 258.0f;
-    const float hCx = 1086.0f;
-    if (aCity[0]) c.Text(aCity, aCx, barTop + 42.0f, 24.0f, 2.0f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
-    big.Text(aMascot, aCx, barTop + 72.0f, 62.0f, 1.5f, kWhite, 0.5f, 410.0f, true);
-    if (hCity[0]) c.Text(hCity, hCx, barTop + 42.0f, 24.0f, 2.0f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
-    big.Text(hMascot, hCx, barTop + 72.0f, 62.0f, 1.5f, kWhite, 0.5f, 410.0f, true);
-    if (g_assoc.valid) {
-        if (g_assoc.away.summaryLine[0]) {
-            c.Text(g_assoc.away.summaryLine, aCx, barTop + 136.0f, 21.0f, 1.6f, IM_COL32(220, 228, 240, 245), 0.5f, 390.0f, true);
-        }
-        if (g_assoc.home.summaryLine[0]) {
-            c.Text(g_assoc.home.summaryLine, hCx, barTop + 136.0f, 21.0f, 1.6f, IM_COL32(220, 228, 240, 245), 0.5f, 390.0f, true);
-        }
-    }
+    const float aTextX = 212.0f;
+    const float hTextX = 1132.0f;
+    if (aCity[0]) c.Text(aCity, aTextX, barTop + 26.0f, 22.0f, 2.0f, IM_COL32(210, 218, 230, 255), 0.0f, 290.0f, true);
+    big.Text(aMascot, aTextX, barTop + 52.0f, 54.0f, 1.4f, kWhite, 0.0f, 300.0f, true);
+    if (hCity[0]) c.Text(hCity, hTextX, barTop + 26.0f, 22.0f, 2.0f, IM_COL32(210, 218, 230, 255), 1.0f, 290.0f, true);
+    big.Text(hMascot, hTextX, barTop + 52.0f, 54.0f, 1.4f, kWhite, 1.0f, 300.0f, true);
 
-    // Raised slightly & trimmed so logo bottom clears city names (MINNESOTA / LOS ANGELES) cleanly
-    const float logoSz = 220.0f * c.s;
-    const ImVec2 lc = c.P(aCx, barTop - 78.0f);
-    const ImVec2 rc = c.P(hCx, barTop - 78.0f);
+    auto drawSeedPill = [&](const SbAssocTeam& at, ImU32 badgeCol, float xAnchor, bool rightAlign) {
+        if (!g_assoc.valid || !at.valid) return;
+        const int rk = (at.seed > 0) ? at.seed : at.confRank;
+        const char* confStr = (at.conf == 0) ? "EAST" : ((at.conf == 1) ? "WEST" : "");
+        char seedTxt[12], detailTxt[48];
+        if (rk > 0) std::snprintf(seedTxt, sizeof(seedTxt), "#%d", rk);
+        else seedTxt[0] = '\0';
+        if (at.l10W >= 0 && at.l10L >= 0) {
+            std::snprintf(detailTxt, sizeof(detailTxt), "L10 %d-%d%s%s", at.l10W, at.l10L, confStr[0] ? "  " : "", confStr);
+        } else if (confStr[0]) {
+            std::snprintf(detailTxt, sizeof(detailTxt), "%s", confStr);
+        } else {
+            detailTxt[0] = '\0';
+        }
+        if (!seedTxt[0] && !detailTxt[0]) return;
+
+        ImFont* pf = c.font ? c.font : ImGui::GetFont();
+        const float pFs = 21.0f * c.s;
+        const float bW  = seedTxt[0] ? (pf->CalcTextSizeA(pFs, FLT_MAX, 0.0f, seedTxt).x + 18.0f * c.s) : 0.0f;
+        const float dW  = detailTxt[0] ? (pf->CalcTextSizeA(pFs, FLT_MAX, 0.0f, detailTxt).x + 22.0f * c.s) : 0.0f;
+        const float pH  = 31.0f * c.s;
+        const float totW = bW + dW;
+        const ImVec2 base = c.P(xAnchor, barTop + 114.0f);
+        const float px0 = rightAlign ? (base.x - totW) : base.x;
+        const float py0 = base.y;
+
+        c.dl->AddRectFilled(ImVec2(px0, py0), ImVec2(px0 + totW, py0 + pH), c.C(IM_COL32(18, 22, 30, 240)), 5.0f * c.s);
+        c.dl->AddRect(ImVec2(px0, py0), ImVec2(px0 + totW, py0 + pH), c.C(IM_COL32(255, 255, 255, 58)), 5.0f * c.s, 0, 1.0f * c.s);
+        if (bW > 0.0f) {
+            c.dl->AddRectFilled(ImVec2(px0, py0), ImVec2(px0 + bW, py0 + pH), c.C(badgeCol), 5.0f * c.s, ImDrawFlags_RoundCornersLeft);
+            const ImVec2 ssz = pf->CalcTextSizeA(pFs, FLT_MAX, 0.0f, seedTxt);
+            c.dl->AddText(pf, pFs, ImVec2(px0 + (bW - ssz.x) * 0.5f, py0 + (pH - ssz.y) * 0.5f), c.C(kWhite), seedTxt);
+        }
+        if (dW > 0.0f) {
+            const ImVec2 dsz = pf->CalcTextSizeA(pFs, FLT_MAX, 0.0f, detailTxt);
+            c.dl->AddText(pf, pFs, ImVec2(px0 + bW + 10.0f * c.s, py0 + (pH - dsz.y) * 0.5f), c.C(IM_COL32(236, 240, 246, 255)), detailTxt);
+        }
+    };
+    drawSeedPill(g_assoc.away, awayLine, aTextX, false);
+    drawSeedPill(g_assoc.home, homeLine, hTextX, true);
+
+    // Outer team logos framed right on the wing edges
+    const float logoSz = 162.0f * c.s;
+    const ImVec2 lc = c.P(110.0f, barTop + 80.0f);
+    const ImVec2 rc = c.P(1234.0f, barTop + 80.0f);
     if (g_tipoffTex.awayLogo.id != 0) {
         wipe_detail::DrawLogoNormalized(c.dl, g_tipoffTex.awayLogo, lc.x, lc.y, logoSz, alpha);
     }

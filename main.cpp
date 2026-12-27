@@ -168,7 +168,8 @@ static void UpdateAssocState(double now) {
         return;
     }
     const bool teamsChanged = (home != s_lastHome || away != s_lastAway);
-    if (!teamsChanged && (now - s_lastAssocPoll) < 2.0) return;
+    const double minPoll = g_assoc.valid ? 2.0 : 0.30;
+    if (!teamsChanged && (now - s_lastAssocPoll) < minPoll) return;
     s_lastAssocPoll = now;
     s_lastHome = home;
     s_lastAway = away;
@@ -295,8 +296,12 @@ static void UpdateAssocState(double now) {
             else if (hw > aw) std::snprintf(leadBuf, sizeof(leadBuf), "%s LEADS %d-%d", hAb, hw, aw);
             else              std::snprintf(leadBuf, sizeof(leadBuf), "TIED %d-%d", aw, hw);
 
-            const char* rNames[] = {"PLAYOFFS", "ROUND 1", "SEMIS", "CONF FINALS", "FINALS"};
-            const char* rStr = (out.playoffRound >= 1 && out.playoffRound <= 4) ? rNames[out.playoffRound] : rNames[0];
+            const bool isWest = (out.home.conf == 1);
+            const char* rStr = "PLAYOFFS";
+            if      (out.playoffRound == 1) rStr = isWest ? "WQF" : "EQF";
+            else if (out.playoffRound == 2) rStr = isWest ? "WSF" : "ESF";
+            else if (out.playoffRound == 3) rStr = isWest ? "WCF" : "ECF";
+            else if (out.playoffRound == 4) rStr = "NBA FINALS";
             if (out.seriesGameNum > 0)
                 std::snprintf(out.footerBanner, sizeof(out.footerBanner), "%s · GM %d · %s", rStr, out.seriesGameNum, leadBuf);
             else
@@ -304,10 +309,14 @@ static void UpdateAssocState(double now) {
         } else {
             const SbAssocTeam& h = out.home;
             const SbAssocTeam& a = out.away;
-            if (a.compactTag[0] && h.compactTag[0]) {
-                std::snprintf(out.footerBanner, sizeof(out.footerBanner), "%s %s  •  %s %s",
-                              g_sb.away.abbrev[0] ? g_sb.away.abbrev : "AWY", a.compactTag,
-                              g_sb.home.abbrev[0] ? g_sb.home.abbrev : "HME", h.compactTag);
+            const char* aConf = (a.conf == 0) ? "EAST" : ((a.conf == 1) ? "WEST" : "");
+            const char* hConf = (h.conf == 0) ? "EAST" : ((h.conf == 1) ? "WEST" : "");
+            const int aRk = (a.seed > 0) ? a.seed : a.confRank;
+            const int hRk = (h.seed > 0) ? h.seed : h.confRank;
+            if (aRk > 0 && hRk > 0) {
+                std::snprintf(out.footerBanner, sizeof(out.footerBanner), "%s #%d%s%s  |  %s #%d%s%s",
+                              g_sb.away.abbrev[0] ? g_sb.away.abbrev : "AWY", aRk, aConf[0] ? " · " : "", aConf,
+                              g_sb.home.abbrev[0] ? g_sb.home.abbrev : "HME", hRk, hConf[0] ? " · " : "", hConf);
             } else if (h.summaryLine[0]) {
                 std::snprintf(out.footerBanner, sizeof(out.footerBanner), "%s", h.summaryLine);
             }
@@ -2967,12 +2976,12 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                     }
                 }
             }
-            UpdateAssocState(ImGui::GetTime());
             if (g_subMenu.open) Scorebug_DismissToast();
             if (!g_sb.suppressHud && g_cfg.scorebug) Scorebug_Draw();
         }
         TitleCard_Draw();
         if (g_cfg.lineup)     Lineup_Draw();
+        UpdateAssocState(ImGui::GetTime());
         if (g_cfg.tipOffBar)  TipOff_Draw();
         SubMenu_FlushPendingWhistleSub();
         g_sb.style = static_cast<ScorebugStyle>(std::clamp(g_cfg.scorebugStyle, 0, 3));

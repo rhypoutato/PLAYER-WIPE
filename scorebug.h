@@ -1798,7 +1798,7 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     const float u = std::min(scale * 0.869f, (sw * 0.92f) / 1040.0f); // +10% balanced Sportsnet size
     const float sbW = 1040.0f * u;
     const float barH = 92.0f * u;
-    const float stripH = 26.0f * u;
+    const float stripH = 38.0f * u; // taller readable strip for 720p + assoc banner
     const float totalH = barH + stripH;
     const float x0 = std::floor((sw - sbW) * 0.5f);
     const float y0 = std::floor(sh - 24.0f * scale - totalH);
@@ -1867,10 +1867,16 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     char aF[20], hF[20];
     std::snprintf(aF, sizeof(aF), "F:%d", g_sb.away.fouls);
     std::snprintf(hF, sizeof(hF), "F:%d", g_sb.home.fouls);
-    const float fFs = 22.0f * u; // larger readable F:X at 720p
-    dl->AddText(condFont, fFs, ImVec2(x0 + 38.0f * u, yMid + 2.0f * u), IM_COL32(244, 247, 252, 245), aF);
+    const float fFs = 24.0f * u; // larger readable F:X at 720p
+    const float stripCy = (yMid + yBot) * 0.5f;
+    dl->AddText(condFont, fFs, ImVec2(x0 + 38.0f * u, stripCy - fFs * 0.50f), IM_COL32(244, 247, 252, 245), aF);
     const ImVec2 hfsz = condFont->CalcTextSizeA(fFs, FLT_MAX, 0.0f, hF);
-    dl->AddText(condFont, fFs, ImVec2(x0 + sbW - 38.0f * u - hfsz.x, yMid + 2.0f * u), IM_COL32(244, 247, 252, 245), hF);
+    dl->AddText(condFont, fFs, ImVec2(x0 + sbW - 38.0f * u - hfsz.x, stripCy - fFs * 0.50f), IM_COL32(244, 247, 252, 245), hF);
+    if (g_assoc.valid && g_assoc.footerBanner[0]) {
+        const float maxW = std::max(80.0f * u, clkW + 140.0f * u);
+        const float aFs = sb_detail::FitFontSize(condFont, 25.0f * u, 16.0f * u, g_assoc.footerBanner, maxW);
+        sb_detail::DrawCenteredText(dl, condFont, aFs, ImVec2(centerX, stripCy), IM_COL32(250, 252, 255, 255), g_assoc.footerBanner);
+    }
 
     // Continuous 2-pass silver-metallic chrome bevel ring around entire capsule-pill
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + sbW, yBot), IM_COL32(218, 224, 234, 235), pillR, 0, 2.8f * u);
@@ -2198,6 +2204,7 @@ inline void Scorebug_Draw2K25(ImDrawList* dl, float sw, float sh, double now,
         if (!drewInline && g_sb.toastActive) {
             const double tElapsed = now - g_sb.toastStart;
             if (tElapsed >= 0.0 && tElapsed < g_sb.toastDur) {
+                drewInline = true;
                 const float tx = tkX0 + 12.0f * scale;
                 const float bw = 58.0f * scale, bh = 28.0f * scale;
                 dl->AddRectFilled(ImVec2(tx, cy - bh * 0.5f), ImVec2(tx + bw, cy + bh * 0.5f),
@@ -2208,6 +2215,11 @@ inline void Scorebug_Draw2K25(ImDrawList* dl, float sw, float sh, double now,
                 const float mFs = sb_detail::FitFontSize(condFont, 28.0f * scale, 16.0f * scale, g_sb.toastLabel, (tkX1 - 14.0f * scale) - (tx + bw + 12.0f * scale));
                 dl->AddText(condFont, mFs, ImVec2(tx + bw + 12.0f * scale, cy - mFs * 0.5f), IM_COL32(252, 253, 255, 255), g_sb.toastLabel);
             }
+        }
+        if (!drewInline && g_assoc.valid && g_assoc.footerBanner[0]) {
+            const float aFs = sb_detail::FitFontSize(condFont, 26.0f * scale, 15.0f * scale, g_assoc.footerBanner, (tkX1 - tkX0) - 24.0f * scale);
+            sb_detail::DrawCenteredText(dl, condFont, aFs, ImVec2((tkX0 + tkX1) * 0.5f, cy),
+                                        IM_COL32(246, 248, 252, 255), g_assoc.footerBanner);
         }
         dl->PopClipRect();
     }
