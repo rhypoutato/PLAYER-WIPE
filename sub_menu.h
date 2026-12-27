@@ -277,11 +277,12 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
         cb.refresh(g_subMenu);
     }
 
-    // Upper-right compact floating card (clear of 2K27, scorebug & bottom-right controls)
+    // Upper-right compact floating card (shifted down cleanly below stock top-right gear icon)
+    const float topClearY = py0 + ph + 46.0f * s;
     const float cw = std::min(640.0f * s, sz.x * 0.62f);
-    const float ch = std::min(346.0f * s, sz.y - (py0 + ph + 16.0f * s) - 24.0f * s);
+    const float ch = std::min(346.0f * s, sz.y - topClearY - 24.0f * s);
     const float x0 = std::max(margin, sz.x - margin - cw);
-    const float y0 = py0 + ph + 10.0f * s;
+    const float y0 = topClearY;
     g_subMenu.panX0 = x0; g_subMenu.panY0 = y0; g_subMenu.panX1 = x0 + cw; g_subMenu.panY1 = y0 + ch;
 
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + cw, y0 + ch), IM_COL32(16, 19, 25, 246), 10.0f * s);

@@ -355,7 +355,7 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
     if (g_pauseMenu.inOptions) {
         float tx0, ty0, tx1, ty1;
         pause_detail::TileRect(L, 3, tx0, ty0, tx1, ty1);
-        const float ddW  = std::max(L.tileW + 46.0f * L.s, 198.0f * L.s);
+        const float ddW  = std::max(L.tileW + 104.0f * L.s, 260.0f * L.s);
         const float ddX0 = std::clamp(tx0, 12.0f * L.s, std::max(12.0f * L.s, L.sw - 12.0f * L.s - ddW));
         const float ddY0 = ty1 + 6.0f * L.s;
         for (int i = 0; i < 6; ++i) {
@@ -567,7 +567,7 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
     if (g_pauseMenu.inOptions && !g_pauseMenu.inAudio) {
         float tx0, ty0, tx1, ty1;
         pause_detail::TileRect(L, 3, tx0, ty0, tx1, ty1);
-        const float ddW  = std::max(L.tileW + 46.0f * s, 198.0f * s);
+        const float ddW  = std::max(L.tileW + 104.0f * s, 260.0f * s);
         const float ddX0 = std::clamp(tx0, 12.0f * s, std::max(12.0f * s, L.sw - 12.0f * s - ddW));
         const float ddY0 = ty1 + 6.0f * s;
         static const char* kOptLabels[6] = {
@@ -579,7 +579,7 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
             const bool isFirst = (i == 0);
             dl->AddRectFilled(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + L.ddRowH), isFirst ? kGold : kTileBg, 5.0f * s);
             dl->AddRect(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + L.ddRowH), isFirst ? kGold : kBorder, 5.0f * s, 0, 1.0f);
-            const float fs = sb_detail::FitFontSize(wf, 14.5f * s, 10.5f * s, kOptLabels[i], ddW - 30.0f * s);
+            const float fs = sb_detail::FitFontSize(wf, 14.5f * s, 10.5f * s, kOptLabels[i], ddW - 44.0f * s);
             dl->AddText(wf, fs, ImVec2(ddX0 + 14.0f * s, ry0 + (L.ddRowH - fs) * 0.5f), isFirst ? kDarkTxt : kWhite, kOptLabels[i]);
             dl->AddText(wf, 14.0f * s, ImVec2(ddX0 + ddW - 22.0f * s, ry0 + (L.ddRowH - 14.0f * s) * 0.5f),
                         isFirst ? kDarkTxt : kMuted, ">");
