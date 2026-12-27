@@ -607,10 +607,11 @@ inline void DrawScoreTransition(ImDrawList* dl, ImFont* wideFont,
                                 float x0, float y0, float w, float h,
                                 int score, ImU32 numCol,
                                 int burstPts, int oldScore, float frame,
-                                float scale) {
+                                float scale, bool tallBoost = false) {
     char sBuf[16];
     std::snprintf(sBuf, sizeof(sBuf), "%d", std::max(0, score));
-    const float maxScoreFs = std::min(62.0f * scale, h * 0.80f);
+    const float maxScoreFs = tallBoost ? std::min(96.0f * scale, h * 0.96f)
+                                       : std::min(62.0f * scale, h * 0.80f);
     const float fs = FitFontSize(wideFont, maxScoreFs, 30.0f * scale, sBuf, w - 12.0f * scale);
     const ImVec2 center(x0 + w * 0.5f, y0 + h * 0.485f);
     const float step = h * (34.0f / 120.0f);
@@ -1200,7 +1201,9 @@ inline void Scorebug_DrawNbcDrawer(ImDrawList* dl, float sw, double now,
         sb_detail::DrawZoomedLogo(dl, dLogo, ImVec2(x0, y0 + hdrH), ImVec2(x0 + w, y1), 1.45f, 0.5f, 0.08f * slide);
     }
 
-    // Thin vertical gold/team accent strip on left edge (matches 1000025699.jpg)
+    // Sleek team-color top accent bar + left edge accent strip
+    dl->AddRectFilled(ImVec2(x0 + 2.0f * u, y0), ImVec2(x0 + w - 2.0f * u, y0 + 3.5f * u),
+                      sb_detail::WithAlpha(accentCol, slide), rad, ImDrawFlags_RoundCornersTop);
     dl->AddRectFilled(ImVec2(x0, y0 + 2.0f * u), ImVec2(x0 + 5.0f * u, y1),
                       sb_detail::WithAlpha(accentCol, slide));
     dl->AddLine(ImVec2(x0, y0 + hdrH), ImVec2(x0 + w, y0 + hdrH),
@@ -1272,16 +1275,49 @@ inline void Scorebug_DrawNbcDrawer(ImDrawList* dl, float sw, double now,
         const char* l2  = (g_sb.drawerMode == SB_DRAWER_INSIGHT) ? g_sb.insLine2 : "";
         sb_detail::DrawCenteredText(dl, condFont, 23.0f * u, ImVec2(x0 + w * 0.5f, y0 + hdrH * 0.5f),
                                     sb_detail::WithAlpha(IM_COL32(252, 253, 255, 255), slide), hdr);
-        if (l1 && l1[0]) {
-            const float f1 = sb_detail::FitFontSize(condFont, 29.0f * u, 16.0f * u, l1, w - 42.0f * u);
-            sb_detail::DrawCenteredText(dl, condFont, f1, ImVec2(x0 + w * 0.5f, y0 + hdrH + (l2 && l2[0] ? 19.0f : 32.0f) * u),
-                                        sb_detail::WithAlpha(IM_COL32(252, 253, 255, 255), slide), l1);
-        }
-        if (l2 && l2[0]) {
-            const float f2 = sb_detail::FitFontSize(condFont, 26.0f * u, 15.0f * u, l2, w - 42.0f * u);
-            sb_detail::DrawCenteredText(dl, condFont, f2, ImVec2(x0 + w * 0.5f, y0 + hdrH + 46.0f * u),
-                                        sb_detail::WithAlpha(IM_COL32(226, 232, 244, 250), slide), l2);
-        }
+        auto drawStatRow = [&](const char* line, float ry, float cellH, float maxFs, ImU32 txtCol) {
+            if (!line || !line[0]) return;
+            // Split pipe-delimited stat strings into clean boxed broadcast cells
+            const char* parts[8];
+            int lens[8], count = 0;
+            const char* p = line;
+            while (*p && count < 8) {
+                while (*p == ' ' || *p == '|') ++p;
+                if (!*p) break;
+                const char* st = p;
+                while (*p && *p != '|') ++p;
+                const char* en = p;
+                while (en > st && *(en - 1) == ' ') --en;
+                if (en > st) { parts[count] = st; lens[count] = static_cast<int>(en - st); ++count; }
+            }
+            if (count <= 1) {
+                const float fs = sb_detail::FitFontSize(condFont, maxFs, 15.0f * u, line, w - 42.0f * u);
+                sb_detail::DrawCenteredText(dl, condFont, fs, ImVec2(x0 + w * 0.5f, ry),
+                                            sb_detail::WithAlpha(txtCol, slide), line);
+                return;
+            }
+            const float padX = 18.0f * u;
+            const float gapX = 8.0f * u;
+            const float availW = w - padX * 2.0f - gapX * (count - 1);
+            const float cellW = availW / static_cast<float>(count);
+            for (int i = 0; i < count; ++i) {
+                char cell[48];
+                const int n = std::min(lens[i], 47);
+                std::memcpy(cell, parts[i], static_cast<size_t>(n));
+                cell[n] = '\0';
+                const float cx0 = x0 + padX + i * (cellW + gapX);
+                dl->AddRectFilled(ImVec2(cx0, ry - cellH * 0.5f), ImVec2(cx0 + cellW, ry + cellH * 0.5f),
+                                  sb_detail::WithAlpha(IM_COL32(255, 255, 255, 16), slide), 4.0f * u);
+                dl->AddRect(ImVec2(cx0, ry - cellH * 0.5f), ImVec2(cx0 + cellW, ry + cellH * 0.5f),
+                            sb_detail::WithAlpha(IM_COL32(255, 255, 255, 34), slide), 4.0f * u, 0, 1.0f);
+                const float fs = sb_detail::FitFontSize(condFont, maxFs, 14.0f * u, cell, cellW - 8.0f * u);
+                sb_detail::DrawCenteredText(dl, condFont, fs, ImVec2(cx0 + cellW * 0.5f, ry),
+                                            sb_detail::WithAlpha(txtCol, slide), cell);
+            }
+        };
+        const bool hasL2 = (l2 && l2[0]);
+        if (l1 && l1[0]) drawStatRow(l1, y0 + hdrH + (hasL2 ? 17.5f : 32.0f) * u, 26.0f * u, 23.0f * u, IM_COL32(252, 253, 255, 255));
+        if (hasL2)       drawStatRow(l2, y0 + hdrH + 46.5f * u, 24.0f * u, 20.5f * u, IM_COL32(226, 232, 244, 250));
     }
     (void)scale;
 }
@@ -1445,9 +1481,9 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
                              const CachedTexture& awayLogo, const CachedTexture& homeLogo,
                              ImFont* wideFont, ImFont* condFont) {
     const float scale  = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
-    const float sbW    = 799.0f * scale; // 15% shorter than 940px -> zero dead horizontal space
+    const float sbW    = 912.0f * scale; // wider so score boxes gain +40% width cleanly
     const float topH   = 96.0f * scale;
-    const float botH   = 44.0f * scale;  // slightly taller for +40% readable footer + nba.png
+    const float botH   = 48.0f * scale;  // taller footer for crisp +20% nba.png height
     const float sbH    = topH + botH;
     const float x0     = std::floor((sw - sbW) * 0.5f);
     const float y0     = std::floor(sh - 18.0f * scale - sbH);
@@ -1457,7 +1493,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     const float clkW   = 156.0f * scale;
     const float clkL   = cx - clkW * 0.5f;
     const float clkR   = cx + clkW * 0.5f;
-    const float tagW   = 48.0f * scale; // wider for bolder MIA/UTA sideways tags
+    const float tagW   = 58.0f * scale; // +40% thicker/stretchier sideways team tags
     const float outerR = 10.0f * scale;
 
     ImU32 awayPri = g_sb.away.primary, awaySec = g_sb.away.secondary;
@@ -1487,8 +1523,13 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     ImU32 homeWing = homePri, homeInner = IM_COL32(248, 250, 254, 255);
     pickNbcContrast(awayPri, awaySec, true,  awayWing, awayInner);
     pickNbcContrast(homePri, homeSec, false, homeWing, homeInner);
-    const ImU32 aTagCol = (sb_detail::Luminance(awayWing)  > 0.58f) ? IM_COL32(16, 20, 28, 255) : IM_COL32(252, 253, 255, 255);
-    const ImU32 hTagCol = (sb_detail::Luminance(homeWing)  > 0.58f) ? IM_COL32(16, 20, 28, 255) : IM_COL32(252, 253, 255, 255);
+    // Team tag text uses the INNER pill color (e.g. GSW outer yellow -> blue GSW text!)
+    const ImU32 aTagCol = (std::fabs(sb_detail::Luminance(awayInner) - sb_detail::Luminance(awayWing)) >= 0.16f)
+                        ? awayInner
+                        : ((sb_detail::Luminance(awayWing) > 0.58f) ? IM_COL32(16, 20, 28, 255) : IM_COL32(252, 253, 255, 255));
+    const ImU32 hTagCol = (std::fabs(sb_detail::Luminance(homeInner) - sb_detail::Luminance(homeWing)) >= 0.16f)
+                        ? homeInner
+                        : ((sb_detail::Luminance(homeWing) > 0.58f) ? IM_COL32(16, 20, 28, 255) : IM_COL32(252, 253, 255, 255));
     const ImU32 awayNum = (sb_detail::Luminance(awayInner) > 0.58f) ? IM_COL32(16, 20, 28, 255) : IM_COL32(252, 253, 255, 255);
     const ImU32 homeNum = (sb_detail::Luminance(homeInner) > 0.58f) ? IM_COL32(16, 20, 28, 255) : IM_COL32(252, 253, 255, 255);
 
@@ -1538,24 +1579,49 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     char aAb[12], hAb[12];
     sb_detail::UpperCopy(aAb, sizeof(aAb), g_sb.away.abbrev);
     sb_detail::UpperCopy(hAb, sizeof(hAb), g_sb.home.abbrev);
-    // Wider + bolder sideways 3-letter team tags (~25% boost)
-    const float tagFs = 38.0f * scale;
-    const float tagBold = 1.0f * scale;
+    // +40% thicker/stretchier sideways 3-letter team tags (3-pass faux-bold)
+    const float tagFs = 50.0f * scale;
+    const float tagBold = 1.4f * scale;
     sb_detail::DrawRotatedText(dl, condFont, tagFs, ImVec2(x0 + tagW * 0.5f - tagBold, inCy), aTagCol, aAb, -1.5707963f);
+    sb_detail::DrawRotatedText(dl, condFont, tagFs, ImVec2(x0 + tagW * 0.5f,           inCy), aTagCol, aAb, -1.5707963f);
     sb_detail::DrawRotatedText(dl, condFont, tagFs, ImVec2(x0 + tagW * 0.5f + tagBold, inCy), aTagCol, aAb, -1.5707963f);
     sb_detail::DrawRotatedText(dl, condFont, tagFs, ImVec2(x0 + sbW - tagW * 0.5f - tagBold, inCy), hTagCol, hAb, +1.5707963f);
+    sb_detail::DrawRotatedText(dl, condFont, tagFs, ImVec2(x0 + sbW - tagW * 0.5f,           inCy), hTagCol, hAb, +1.5707963f);
     sb_detail::DrawRotatedText(dl, condFont, tagFs, ImVec2(x0 + sbW - tagW * 0.5f + tagBold, inCy), hTagCol, hAb, +1.5707963f);
 
-    // Softer, rounder, chunkier NBC scores (native 128px g_wipeNameFont, taller height, unclipped)
+    // Mirrored curly { / } divider braces between logos and scores (1000016588.jpg NBC look)
+    auto drawCurlyBrace = [&](float bx, float yTop, float yBottom, bool flipRight, ImU32 col) {
+        const float midY = (yTop + yBottom) * 0.5f;
+        const float dir  = flipRight ? 1.0f : -1.0f;
+        const float amp  = 7.5f * scale;
+        const float th   = 2.2f * scale;
+        const float padY = 6.0f * scale;
+        ImVec2 pts[7] = {
+            ImVec2(bx + dir * 2.0f * scale, yTop + padY),
+            ImVec2(bx, yTop + padY + 9.0f * scale),
+            ImVec2(bx, midY - 7.0f * scale),
+            ImVec2(bx + dir * amp, midY),
+            ImVec2(bx, midY + 7.0f * scale),
+            ImVec2(bx, yBottom - padY - 9.0f * scale),
+            ImVec2(bx + dir * 2.0f * scale, yBottom - padY)
+        };
+        dl->AddPolyline(pts, 7, col, 0, th);
+    };
+    const ImU32 aBraceCol = (sb_detail::Luminance(awayInner) > 0.58f) ? IM_COL32(16, 20, 28, 175) : IM_COL32(252, 253, 255, 205);
+    const ImU32 hBraceCol = (sb_detail::Luminance(homeInner) > 0.58f) ? IM_COL32(16, 20, 28, 175) : IM_COL32(252, 253, 255, 205);
+    drawCurlyBrace(aArcX1 + 6.0f * scale, inY0, inY1, false, aBraceCol);
+    drawCurlyBrace(hArcX0 - 6.0f * scale, inY0, inY1, true,  hBraceCol);
+
+    // +50% bigger rounded chunky NBC scores inside +40% wider score pods
     ImFont* nbcScoreFont = g_wipeNameFont ? g_wipeNameFont : wideFont;
-    const float aScX0 = aArcX1 + 2.0f * scale;
+    const float aScX0 = aArcX1 + 12.0f * scale;
     const float aScW  = clkL - aScX0;
     const float hScX0 = clkR;
-    const float hScW  = (hArcX0 - 2.0f * scale) - clkR;
+    const float hScW  = (hArcX0 - 12.0f * scale) - clkR;
     sb_detail::DrawScoreTransition(dl, nbcScoreFont, aScX0, inY0, aScW, inH,
-                                   g_sb.away.score, awayNum, g_sb.burstPts, g_sb.burstOldScore, aFrame, scale * 1.56f);
+                                   g_sb.away.score, awayNum, g_sb.burstPts, g_sb.burstOldScore, aFrame, scale * 1.48f, true);
     sb_detail::DrawScoreTransition(dl, nbcScoreFont, hScX0, inY0, hScW, inH,
-                                   g_sb.home.score, homeNum, g_sb.burstPts, g_sb.burstOldScore, hFrame, scale * 1.56f);
+                                   g_sb.home.score, homeNum, g_sb.burstPts, g_sb.burstOldScore, hFrame, scale * 1.48f, true);
     if (g_sb.burstPts == 3) {
         sb_detail::DrawThreeHand(dl, nbcScoreFont, aScX0 + aScW * 0.5f, yMid, topH, awayPri, awaySec, false, aFrame);
         sb_detail::DrawThreeHand(dl, nbcScoreFont, hScX0 + hScW * 0.5f, yMid, topH, homePri, homeSec, true, hFrame);
@@ -1643,8 +1709,8 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
         if (s_nbcNbaTex.id == 0) s_nbcNbaTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "nba", "nba_root");
     }
     const CachedTexture nbaTex = s_nbcNbaTex;
-    const float nbH = (yBot - remY0) - 4.0f * scale;
-    const float nbW = (nbaTex.id != 0 && nbaTex.h > 0) ? std::min(nbH * (static_cast<float>(nbaTex.w) / static_cast<float>(nbaTex.h)), 26.0f * scale) : 0.0f;
+    const float nbH = ((yBot - remY0) - 2.0f * scale) * 1.20f; // +20% taller nba.png badge, true aspect ratio
+    const float nbW = (nbaTex.id != 0 && nbaTex.h > 0) ? (nbH * (static_cast<float>(nbaTex.w) / static_cast<float>(nbaTex.h))) : 0.0f;
 
     const char* midL = "NBA ON NBC";
     const char* midR = "TIP-OFF";
@@ -1675,7 +1741,7 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
                                  const CachedTexture& awayLogo, const CachedTexture& homeLogo,
                                  ImFont* /*wideFont*/, ImFont* condFont) {
     const float scale = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
-    const float u = scale * 0.806f; // +12% overall bar size
+    const float u = std::min(scale * 1.128f, (sw * 0.88f) / 1040.0f); // +40% Sportsnet overall size
     const float sbW = 1040.0f * u;
     const float barH = 92.0f * u;
     const float stripH = 26.0f * u;
