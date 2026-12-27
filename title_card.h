@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <utility>
 
 static constexpr double kTitleCardDelay = 0.40;
 static constexpr double kTitleCardSec   = 3.20; // 0.40s delay + 2.80s visible
@@ -385,4 +387,235 @@ inline void TitleCard_Draw() {
 
     // Crisp outer border around the whole matchup card
     c.dl->AddRect(c.P(panX, hdrY), c.P(panX + panW, footY + footH), c.C(lineup_detail::kWhite, 0.30f), 0.0f, 0, 1.5f * c.s);
+}
+
+// =========================================================================
+// TIP-OFF BAR
+// =========================================================================
+static constexpr double kTipOffBarSec = 2.6;
+
+struct TipOffBarState {
+    bool       active = false;
+    double     start  = 0.0;
+    char       arenaCache[96] = "";
+    LineupData data{};
+};
+
+struct TipOffTexCache {
+    bool          loaded = false;
+    CachedTexture awayLogo{};
+    CachedTexture homeLogo{};
+};
+
+inline TipOffBarState g_tipoff    = {};
+inline TipOffTexCache g_tipoffTex = {};
+
+inline void TipOff_Dismiss() {
+    g_tipoff.active = false;
+}
+
+inline void TipOff_Trigger(const LineupData& data) {
+    g_tipoffTex     = {};
+    g_tipoff.data   = data;
+    g_tipoff.start  = ImGui::GetTime();
+    g_tipoff.active = true;
+    const char* arenaFull = title_detail::LookupArena(data.home.teamName, data.home.logoKey);
+    std::snprintf(g_tipoff.arenaCache, sizeof(g_tipoff.arenaCache), "%s",
+                  (arenaFull && arenaFull[0]) ? arenaFull : "NBA ARENA");
+    if (char* dash = std::strstr(g_tipoff.arenaCache, " - ")) *dash = '\0';
+    for (int i = 0; g_tipoff.arenaCache[i]; ++i)
+        g_tipoff.arenaCache[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(g_tipoff.arenaCache[i])));
+}
+
+namespace tipoff_detail {
+inline void SplitCityMascot(const char* fullName, const char* key,
+                            char* cityOut, size_t cityCap,
+                            char* mascotOut, size_t mascotCap) {
+    cityOut[0] = '\0';
+    mascotOut[0] = '\0';
+    if (!fullName || !fullName[0]) {
+        std::snprintf(mascotOut, mascotCap, "%s", (key && key[0]) ? key : "TEAM");
+        for (size_t i = 0; mascotOut[i]; ++i)
+            mascotOut[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(mascotOut[i])));
+        return;
+    }
+    std::string s(fullName);
+    for (char& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    const size_t sp = s.rfind(' ');
+    if (sp != std::string::npos && sp > 0 && sp + 1 < s.size()) {
+        const std::string tail = s.substr(sp + 1);
+        if (tail == "BLAZERS") {
+            const size_t sp2 = s.rfind(' ', sp - 1);
+            if (sp2 != std::string::npos) {
+                std::snprintf(cityOut, cityCap, "%s", s.substr(0, sp2).c_str());
+                std::snprintf(mascotOut, mascotCap, "%s", s.substr(sp2 + 1).c_str());
+                return;
+            }
+        }
+        std::snprintf(cityOut, cityCap, "%s", s.substr(0, sp).c_str());
+        std::snprintf(mascotOut, mascotCap, "%s", tail.c_str());
+    } else {
+        std::snprintf(mascotOut, mascotCap, "%s", s.c_str());
+    }
+}
+} // namespace tipoff_detail
+
+inline void TipOff_Draw() {
+    if (!g_tipoff.active) return;
+    const double elapsed = ImGui::GetTime() - g_tipoff.start;
+    if (elapsed < 0.0 || elapsed >= kTipOffBarSec) {
+        g_tipoff.active = false;
+        return;
+    }
+
+    const float inRaw  = std::clamp(static_cast<float>(elapsed / 0.30), 0.0f, 1.0f);
+    const float outT   = std::clamp(static_cast<float>((kTipOffBarSec - elapsed) / 0.25), 0.0f, 1.0f);
+    const float easeIn = wipe_detail::EaseOutCubic(inRaw);
+    const float alpha  = std::min(inRaw * 2.0f, outT);
+    const float slideY = (1.0f - easeIn) * 190.0f;
+
+    const LineupTeam& away = g_tipoff.data.away;
+    const LineupTeam& home = g_tipoff.data.home;
+
+    if (!g_tipoffTex.loaded) {
+        g_tipoffTex.loaded   = true;
+        g_tipoffTex.awayLogo = Wipe_LoadTeamLogo3D(away.logoKey, away.teamName);
+        g_tipoffTex.homeLogo = Wipe_LoadTeamLogo3D(home.logoKey, home.teamName);
+    }
+
+    const ImVec2 sz = ImGui::GetIO().DisplaySize;
+    if (sz.x <= 1.0f || sz.y <= 1.0f) return;
+    lineup_detail::Canvas c;
+    c.dl    = ImGui::GetForegroundDrawList();
+    c.s     = std::min(sz.x / 1344.0f, sz.y / 756.0f);
+    c.ox    = (sz.x - 1344.0f * c.s) * 0.5f;
+    c.oy    = (sz.y - 756.0f * c.s) * 0.5f;
+    c.alpha = alpha;
+    c.font  = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : ImGui::GetFont();
+    lineup_detail::Canvas big = c;
+    if (g_wipeNameFont) big.font = g_wipeNameFont;
+
+    const float fullL  = -c.ox / c.s;
+    const float fullR  = (sz.x - c.ox) / c.s;
+    // Tip-Off Option A: raised taller matte bar with beveled metallic obsidian shield
+    const float barTop  = 540.0f + slideY;
+    const float barBot  = (sz.y - c.oy) / c.s + 4.0f;
+    const float wingBot = 708.0f + slideY;
+    const float midX    = 672.0f;
+    const float ctrW    = 396.0f;
+    const float ctrTopW = 344.0f;
+    const float ctrL    = midX - ctrW * 0.5f;
+    const float ctrR    = midX + ctrW * 0.5f;
+    const float ctrTL   = midX - ctrTopW * 0.5f;
+    const float ctrTR   = midX + ctrTopW * 0.5f;
+    const float ctrTop  = 508.0f + slideY;
+    const float ctrBot  = 720.0f + slideY;
+
+    const ImU32 kWhite   = IM_COL32(255, 255, 255, 255);
+    const ImU32 kInk     = IM_COL32(14, 16, 22, 255);
+    const ImU32 kBarBg   = IM_COL32(22, 24, 30, 248);
+    const ImU32 kBarDeep = IM_COL32(14, 15, 20, 252);
+    const ImU32 kCtrBg   = IM_COL32(16, 18, 24, 254);
+    const ImU32 kCyan    = IM_COL32(42, 212, 248, 255);
+    const ImU32 kCyanHi  = IM_COL32(118, 236, 255, 255);
+    const ImU32 kRed     = IM_COL32(224, 42, 42, 255);
+
+    const ImU32 awayLine = (away.primary & 0x00FFFFFFu) ? away.primary : IM_COL32(118, 66, 188, 255);
+    const ImU32 homeLine = (home.primary & 0x00FFFFFFu) ? home.primary : IM_COL32(224, 42, 42, 255);
+
+    // Subtle top shadow behind bar to separate cleanly from court
+    c.dl->AddRectFilledMultiColor(
+        c.P(fullL, barTop - 26.0f), c.P(fullR, barTop),
+        c.C(IM_COL32(0, 0, 0, 0)), c.C(IM_COL32(0, 0, 0, 0)),
+        c.C(IM_COL32(0, 0, 0, 130)), c.C(IM_COL32(0, 0, 0, 130)));
+
+    // Full-width matte dark lower-third wings with gradient depth
+    c.dl->AddRectFilledMultiColor(
+        c.P(fullL, barTop), c.P(fullR, barBot),
+        c.C(kBarBg), c.C(kBarBg), c.C(kBarDeep), c.C(kBarDeep));
+
+    // Subtle angled sheen wedges on far left/right edges
+    const ImVec2 lSheen[4] = { c.P(fullL, barTop + 6.0f), c.P(fullL + 115.0f, barTop + 6.0f),
+                               c.P(fullL + 58.0f, wingBot), c.P(fullL, wingBot) };
+    const ImVec2 rSheen[4] = { c.P(fullR - 115.0f, barTop + 6.0f), c.P(fullR, barTop + 6.0f),
+                               c.P(fullR, wingBot), c.P(fullR - 58.0f, wingBot) };
+    c.dl->AddConvexPolyFilled(lSheen, 4, c.C(awayLine, 0.22f));
+    c.dl->AddConvexPolyFilled(rSheen, 4, c.C(homeLine, 0.22f));
+
+    // Crisp team-colored top hairline accents with subtle white bottom bevel
+    c.dl->AddLine(c.P(fullL, barTop + 1.0f), c.P(ctrTL + 14.0f, barTop + 1.0f), c.C(awayLine, 0.96f), 3.2f * c.s);
+    c.dl->AddLine(c.P(ctrTR - 14.0f, barTop + 1.0f), c.P(fullR, barTop + 1.0f), c.C(homeLine, 0.96f), 3.2f * c.s);
+    c.dl->AddLine(c.P(fullL, barTop + 4.0f), c.P(ctrTL + 14.0f, barTop + 4.0f), c.C(kWhite, 0.16f), 1.0f * c.s);
+    c.dl->AddLine(c.P(ctrTR - 14.0f, barTop + 4.0f), c.P(fullR, barTop + 4.0f), c.C(kWhite, 0.16f), 1.0f * c.s);
+    c.dl->AddLine(c.P(fullL, wingBot), c.P(fullR, wingBot), c.C(kWhite, 0.18f), 1.2f * c.s);
+
+    // Beveled metallic obsidian center shield (angled sides + top bevel)
+    const float bevelMidY = barTop + 44.0f;
+    const ImVec2 shieldOuter[6] = {
+        c.P(ctrTL - 5.0f, ctrTop - 4.0f), c.P(ctrTR + 5.0f, ctrTop - 4.0f),
+        c.P(ctrR + 5.0f, bevelMidY), c.P(ctrTR + 2.0f, ctrBot + 3.0f),
+        c.P(ctrTL - 2.0f, ctrBot + 3.0f), c.P(ctrL - 5.0f, bevelMidY)
+    };
+    const ImVec2 shieldInner[6] = {
+        c.P(ctrTL, ctrTop), c.P(ctrTR, ctrTop),
+        c.P(ctrR, bevelMidY), c.P(ctrTR - 2.0f, ctrBot - 1.0f),
+        c.P(ctrTL + 2.0f, ctrBot - 1.0f), c.P(ctrL, bevelMidY)
+    };
+    c.dl->AddConvexPolyFilled(shieldOuter, 6, c.C(IM_COL32(150, 162, 178, 220)));
+    c.dl->AddConvexPolyFilled(shieldInner, 6, c.C(kCtrBg));
+    c.dl->AddPolyline(shieldInner, 6, c.C(kWhite, 0.34f), ImDrawFlags_Closed, 1.5f * c.s);
+    c.dl->AddLine(c.P(ctrTL + 12.0f, ctrTop + 3.0f), c.P(ctrTR - 12.0f, ctrTop + 3.0f), c.C(kWhite, 0.42f), 1.6f * c.s);
+
+    // Soft radial crimson glow behind 2K27
+    c.dl->AddCircleFilled(c.P(midX, ctrTop + 62.0f), 90.0f * c.s, c.C(kRed, 0.14f));
+    c.dl->AddCircleFilled(c.P(midX, ctrTop + 62.0f), 54.0f * c.s, c.C(kRed, 0.22f));
+
+    // Vibrant cyan TIP-OFF bottom banner tucked cleanly inside center shield
+    const float cyanTop = ctrBot - 48.0f;
+    const float cyanBot = ctrBot - 6.0f;
+    const ImVec2 cyanBand[4] = {
+        c.P(ctrTL + 6.0f, cyanTop), c.P(ctrTR - 6.0f, cyanTop),
+        c.P(ctrTL + (ctrTopW - 14.0f), cyanBot), c.P(ctrTL + 10.0f, cyanBot)
+    };
+    c.dl->AddConvexPolyFilled(cyanBand, 4, c.C(kCyan));
+    c.dl->AddLine(c.P(ctrTL + 6.0f, cyanTop), c.P(ctrTR - 6.0f, cyanTop), c.C(kCyanHi, 0.90f), 1.8f * c.s);
+
+    // Bold Option A NBA + 2K27 lockup + tracked arena + bold dark TIP-OFF tag on cyan
+    {
+        const CachedTexture nbaMark = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
+        if (nbaMark.id != 0) {
+            const float nbaH = 74.0f * c.s;
+            const ImVec2 markPos = c.P(midX - 102.0f, ctrTop + 56.0f);
+            wipe_detail::DrawLogo(c.dl, nbaMark, markPos.x, markPos.y, nbaH, alpha);
+            big.Text("2K27", midX + 30.0f, ctrTop + 18.0f, 78.0f, 1.8f, kWhite, 0.5f, ctrTopW - 102.0f, true);
+        } else {
+            big.Text("2K27", midX, ctrTop + 18.0f, 80.0f, 2.0f, kWhite, 0.5f, ctrTopW - 28.0f, true);
+        }
+    }
+    c.Text(g_tipoff.arenaCache[0] ? g_tipoff.arenaCache : "NBA ARENA",
+           midX, cyanTop - 32.0f, 22.0f, 2.0f, IM_COL32(226, 232, 240, 255), 0.5f, ctrTopW - 24.0f, true);
+    big.Text("TIP-OFF", midX, cyanTop + 5.0f, 32.0f, 2.2f, kInk, 0.5f, ctrTopW - 36.0f, true);
+
+    // City + bold upright mascot names on left (away) and right (home) wings
+    char aCity[48], aMascot[48], hCity[48], hMascot[48];
+    Wipe_SplitCityMascot(away.teamName, away.logoKey, aCity, sizeof(aCity), aMascot, sizeof(aMascot));
+    Wipe_SplitCityMascot(home.teamName, home.logoKey, hCity, sizeof(hCity), hMascot, sizeof(hMascot));
+
+    const float aCx = 258.0f;
+    const float hCx = 1086.0f;
+    if (aCity[0]) c.Text(aCity, aCx, barTop + 28.0f, 26.0f, 2.2f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
+    big.Text(aMascot, aCx, barTop + 62.0f, 68.0f, 1.6f, kWhite, 0.5f, 410.0f, true);
+    if (hCity[0]) c.Text(hCity, hCx, barTop + 28.0f, 26.0f, 2.2f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
+    big.Text(hMascot, hCx, barTop + 62.0f, 68.0f, 1.6f, kWhite, 0.5f, 410.0f, true);
+
+    // Much bigger overlapping 3D team logos, auto-equalized visually, ZERO black circle behind them
+    const float logoSz = 246.0f * c.s;
+    const ImVec2 lc = c.P(aCx, barTop - 64.0f);
+    const ImVec2 rc = c.P(hCx, barTop - 64.0f);
+    if (g_tipoffTex.awayLogo.id != 0) {
+        wipe_detail::DrawLogoNormalized(c.dl, g_tipoffTex.awayLogo, lc.x, lc.y, logoSz, alpha);
+    }
+    if (g_tipoffTex.homeLogo.id != 0) {
+        wipe_detail::DrawLogoNormalized(c.dl, g_tipoffTex.homeLogo, rc.x, rc.y, logoSz, alpha);
+    }
 }
