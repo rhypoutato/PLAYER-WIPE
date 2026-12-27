@@ -74,6 +74,7 @@ using GetTeamByIndex_t = const void* (*)(int index);
 
 static GetLastScorer_t  g_getLastScorer  = nullptr;
 static GetStatInt_t     g_getPts         = nullptr;
+static GetStatInt_t     g_getPlayerOvr   = nullptr;
 static GetStatInt_t     g_getReb         = nullptr;
 static GetStatInt_t     g_getAst         = nullptr;
 static GetStatInt_t     g_getStl         = nullptr;
@@ -1008,6 +1009,7 @@ static bool ReadLineupTeam(const void* team, LineupTeam& out) {
         std::snprintf(q.posNum,      sizeof(q.posNum),      "%s", p.posNum);
         std::snprintf(q.portraitKey, sizeof(q.portraitKey), "%s", p.portraitKey);
         q.portraitId = p.portraitId;
+        q.ovr = g_getPlayerOvr ? std::clamp(g_getPlayerOvr(pd), 0, 99) : 0;
         if (i == 0) {
             std::snprintf(out.teamName, sizeof(out.teamName), "%s", p.teamName);
             std::snprintf(out.logoKey,  sizeof(out.logoKey),  "%s", p.logoKey);
@@ -3401,6 +3403,8 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         if (h) {
             g_getLastScorer  = reinterpret_cast<GetLastScorer_t>(dlsym(h, "_Z17EVT_GetLastScorerv"));
             g_getPts         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z40BoxScoreMenu_InGame_GetPlayerTotalPointsPK10PLAYERDATA"));
+            g_getPlayerOvr   = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z37PlayerData_GetOverallRatingForDisplayPK10PLAYERDATA"));
+            if (!g_getPlayerOvr) g_getPlayerOvr = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z27PlayerData_GetCachedOverallPK10PLAYERDATA"));
             g_getReb         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z37BoxScoreMenu_InGame_GetPlayerReboundsPK10PLAYERDATA"));
             g_getAst         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z36BoxScoreMenu_InGame_GetPlayerAssistsPK10PLAYERDATA"));
             g_getStl         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z35BoxScoreMenu_InGame_GetPlayerStealsPK10PLAYERDATA"));

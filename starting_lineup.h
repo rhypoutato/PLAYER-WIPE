@@ -22,6 +22,7 @@ struct LineupPlayer {
     char     posNum[24];      // "PG | #30"
     char     portraitKey[64];
     uint16_t portraitId;
+    int      ovr;
 };
 
 struct LineupTeam {
@@ -258,9 +259,9 @@ inline void Column(const Canvas& c, const Canvas& wide, const Canvas& cond, cons
 
     // Huge faded jersey number behind player shoulders (uses 192px digit font)
     if (numStr[0]) {
-        const float dSize = (std::strlen(numStr) >= 2) ? 148.0f : 168.0f;
-        const float dX = x + 6.0f;
-        digits.Text(numStr, dX, cy + 4.0f, dSize, -6.0f, IM_COL32(220, 226, 238, 44), 0.0f, w - 8.0f, false);
+        const float dSize = (std::strlen(numStr) >= 2) ? 124.0f : 146.0f;
+        const float dX = x + 8.0f;
+        digits.Text(numStr, dX, cy + 12.0f, dSize, -4.0f, IM_COL32(220, 226, 238, 40), 0.0f, w - 12.0f, false);
     }
 
     // Player portrait standing cleanly in front of the ghost jersey number
@@ -376,13 +377,13 @@ inline void Lineup_Draw() {
 
     const ImU32 accent = lineup_detail::PickCardAccent(team);
 
-    // Opaque deep-charcoal broadcast backdrop so default 2K lineup never peeks through
+    // Subtle translucent vignette so the live in-game arena/court shows cleanly behind the panel
     c.dl->AddRectFilledMultiColor(
         ImVec2(0, 0), sz,
-        wipe_detail::WithAlpha(IM_COL32(12, 14, 19, 255), bgA),
-        wipe_detail::WithAlpha(IM_COL32(16, 18, 24, 255), bgA),
-        wipe_detail::WithAlpha(IM_COL32(10, 12, 16, 255), bgA),
-        wipe_detail::WithAlpha(IM_COL32(10, 12, 16, 255), bgA)
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 20), bgA),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 20), bgA),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 120), bgA),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 120), bgA)
     );
 
     // Layout constants (1344x756)
@@ -412,12 +413,27 @@ inline void Lineup_Draw() {
     }
     c.dl->PopClipRect();
 
-    // Floating borderless rotated vertical "STARTING 5" (NO container box!)
+    // Floating borderless rotated vertical "STARTING 5" (NO container box!) — auto-fitted to panel height
     ImFont* rotFont = g_sbWideFont ? g_sbWideFont : (g_wipeNameFont ? g_wipeNameFont : c.font);
+    const char* rotLabel = "STARTING 5";
+    float rotFs = 44.0f * c.s;
+    float rotSpace = 2.0f * c.s;
+    float rotW = 0.0f;
+    for (const char* q = rotLabel; *q; ++q) {
+        char ch[2] = { *q, '\0' };
+        rotW += rotFont->CalcTextSizeA(rotFs, FLT_MAX, 0.0f, ch).x;
+        if (q[1]) rotW += rotSpace;
+    }
+    const float maxRotW = (bodyH - 40.0f) * c.s;
+    if (rotW > maxRotW && rotW > 0.0f) {
+        const float k = maxRotW / rotW;
+        rotFs *= k;
+        rotSpace *= k;
+    }
     lineup_detail::DrawRotatedText(
-        c.dl, rotFont, 46.0f * c.s,
+        c.dl, rotFont, rotFs,
         c.P(panelX + 34.0f, bodyY + bodyH * 0.50f),
-        c.C(accent), "STARTING 5", -1.5707963f, 2.5f * c.s
+        c.C(accent), rotLabel, -1.5707963f, rotSpace
     );
 
     // Top header strip: "PRESENTED BY 2K SPORTS" in Bulls City wide geometric font
