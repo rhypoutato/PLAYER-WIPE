@@ -174,6 +174,26 @@ static PauseCallToFn_t     g_pauseCallTimeout  = nullptr;
 static PauseBoolFn_t       g_assocIsPlayoffs   = nullptr;
 using PauseEndFn_t         = void (*)(int reason);
 static PauseEndFn_t        g_pauseEndFn        = nullptr;
+using PauseEvtVoidFn_t     = void (*)();
+using PauseMenuItemFn_t    = void (*)(void* proc, void* item);
+static PauseEvtVoidFn_t    g_evtPauseEnd       = nullptr;
+static PauseBoolFn_t       g_cameraMenuActive  = nullptr;
+static PauseVoidFn_t       g_instantReplayInit = nullptr;
+static PauseMenuItemFn_t   g_optCameraFn       = nullptr;
+static PauseMenuItemFn_t   g_optControllerFn   = nullptr;
+static PauseMenuItemFn_t   g_optControlsFn     = nullptr;
+using LayoutDrawWithOffsetFn_t = void (*)(void* layout, void* proc, const float* offset);
+static LayoutDrawWithOffsetFn_t g_origLayoutDrawWithOffset = nullptr;
+using AudioVoidFn_t        = void (*)();
+using AudioGetFloatFn_t    = float (*)();
+struct AudioChannelSyms {
+    AudioGetFloatFn_t get;
+    AudioVoidFn_t     inc;
+    AudioVoidFn_t     dec;
+};
+static AudioChannelSyms    g_audioCh[8]        = {};
+// Safe zeroed dummy MENU_NAVIGATION_SUBITEM buffer (prevents 0x2c SIGSEGV when launching directly)
+alignas(16) static uint8_t s_dummySubItem[256] = {};
 static void*               g_pauseProc         = nullptr;
 
 static int LookupNbaConferenceByAbbrev(const char* abbrev) {
@@ -2145,7 +2165,9 @@ static const SubMenuCallbacks kSubCallbacks = {
 };
 
 static void PauseMenu_ResumeCb() {
-    if (g_pauseResume && g_pauseProc) {
+    if (g_evtPauseEnd) {
+        g_evtPauseEnd();
+    } else if (g_pauseResume && g_pauseProc) {
         g_pauseResume(g_pauseProc);
     } else if (g_pauseEndFn) {
         g_pauseEndFn(0);
@@ -2163,17 +2185,54 @@ static void PauseMenu_OpenSubsCb() {
     SubMenu_RefreshCb(g_subMenu);
 }
 static void PauseMenu_OpenCameraCb() {
-    // Safe fallback: reveal native 2K20 screen without passing nullptr item (prevents 0x2c SIGSEGV)
     g_pauseMenu.dismissed = true;
+    if (g_optCameraFn && g_pauseProc) {
+        std::memset(s_dummySubItem, 0, sizeof(s_dummySubItem));
+        g_optCameraFn(g_pauseProc, s_dummySubItem);
+    }
 }
 static void PauseMenu_OptionItemCb(int optIdx) {
     if (optIdx == 0) {
-        // In-house Game Settings drawer renders cleanly ON TOP of A3-V2 (zero white/red stock flash)
+        // In-house Game Settings drawer renders cleanly ON TOP of A3-V2
         g_modMenu.open = true;
         return;
     }
-    // Native Controller / Controls / Camera / Presentation screens require real MENU_NAVIGATION_SUBITEM*
+    if (optIdx == 1 && g_optControllerFn && g_pauseProc) {
+        g_pauseMenu.dismissed = true;
+        std::memset(s_dummySubItem, 0, sizeof(s_dummySubItem));
+        g_optControllerFn(g_pauseProc, s_dummySubItem);
+        return;
+    }
+    if (optIdx == 2 && g_optControlsFn && g_pauseProc) {
+        g_pauseMenu.dismissed = true;
+        std::memset(s_dummySubItem, 0, sizeof(s_dummySubItem));
+        g_optControlsFn(g_pauseProc, s_dummySubItem);
+        return;
+    }
+    if (optIdx == 3) {
+        PauseMenu_OpenCameraCb();
+        return;
+    }
+    if (optIdx == 4) {
+        // Presentation = native A3-V2 8-channel audio mixer (live InGameOrFEOption/GlobalData symbols)
+        g_pauseMenu.inAudio = true;
+        return;
+    }
+    if (optIdx == 5 && g_instantReplayInit && g_pauseProc) {
+        g_pauseMenu.dismissed = true;
+        g_instantReplayInit(g_pauseProc);
+        return;
+    }
     g_pauseMenu.dismissed = true;
+}
+static float PauseMenu_GetAudioVolCb(int ch) {
+    if (ch < 0 || ch >= 8 || !g_audioCh[ch].get) return -1.0f;
+    return g_audioCh[ch].get();
+}
+static void PauseMenu_StepAudioVolCb(int ch, int delta) {
+    if (ch < 0 || ch >= 8) return;
+    if (delta > 0 && g_audioCh[ch].inc) g_audioCh[ch].inc();
+    else if (delta < 0 && g_audioCh[ch].dec) g_audioCh[ch].dec();
 }
 static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_ResumeCb,
@@ -2181,7 +2240,9 @@ static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_OpenSubsCb,
     &PauseMenu_OptionItemCb,
     &PauseMenu_OpenCameraCb,
-    nullptr  // Quit: dismisses A3-V2 to reveal stock Quit dialog
+    nullptr, // Quit: dismisses A3-V2 to reveal stock Quit dialog
+    &PauseMenu_GetAudioVolCb,
+    &PauseMenu_StepAudioVolCb
 };
 
 static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** outEvent) {
@@ -2294,6 +2355,13 @@ static void SetSbPaused(bool paused) {
     g_sbPausedSet     = true;
     g_sbPendingPaused = paused;
     pthread_mutex_unlock(&g_wipeMutex);
+}
+// Hides stock Pause Menu sidebar cleanly while 2K27 Pause Menu is active (GOT hook; no .so file patch)
+static void hooked_LayoutDrawWithOffset(void* layout, void* proc, const float* offset) {
+    if (g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed && g_pauseIsMain && g_pauseIsMain()) {
+        return;
+    }
+    if (g_origLayoutDrawWithOffset) g_origLayoutDrawWithOffset(layout, proc, offset);
 }
 static void hooked_PauseMainInit(void* proc) {
     g_pauseProc = proc;
@@ -3172,7 +3240,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             if (g_cfg.pauseMenu) {
                 const CachedTexture pAway = g_sb.away.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
                 const CachedTexture pHome = g_sb.home.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
-                PauseMenu_Draw(pAway, pHome);
+                PauseMenu_Draw(pAway, pHome, &PauseMenu_GetAudioVolCb);
             }
             SubMenu_Draw(allowPill, kSubCallbacks, subLogo, subTm.primary);
         }
@@ -3469,6 +3537,45 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pauseCallTimeout  = reinterpret_cast<PauseCallToFn_t>(dlsym(h, "_Z21Simulator_CallTimeoutP16PROCESS_INSTANCE13SIM_TEAM_TYPE5_bool"));
             g_assocIsPlayoffs   = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19GameMode_IsPlayoffsv"));
             g_pauseEndFn        = reinterpret_cast<PauseEndFn_t>(dlsym(h, "_Z22CON_HandlePauseMenuEndi"));
+            g_evtPauseEnd       = reinterpret_cast<PauseEvtVoidFn_t>(dlsym(h, "_Z16EVT_PauseMenuEndv"));
+            g_cameraMenuActive  = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19CameraMenu_IsActivev"));
+            g_instantReplayInit = reinterpret_cast<PauseVoidFn_t>(dlsym(h, "_Z27InstantReplay_Game_InitMenuP16PROCESS_INSTANCE"));
+            g_optCameraFn       = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z42SlideOnNav_OptionsMenu_ItemActivate_CameraP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
+            g_optControllerFn   = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z58SlideOnNav_OptionsMenu_ActivateItem_ControllerSettingsMenuP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
+            g_optControlsFn     = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z56SlideOnNav_OptionsMenu_ActivateItem_AdvancedControlsMenuP16PROCESS_INSTANCEP29MENU_NAVIGATION_INSTANCE_ITEM"));
+
+            // Verified audio/volume symbols from gamesettings_audio.txt (0..7)
+            auto loadAud = [&](int idx, const char* getSym, const char* incSym, const char* incFb, const char* decSym, const char* decFb) {
+                g_audioCh[idx].get = reinterpret_cast<AudioGetFloatFn_t>(dlsym(h, getSym));
+                g_audioCh[idx].inc = reinterpret_cast<AudioVoidFn_t>(dlsym(h, incSym));
+                if (!g_audioCh[idx].inc && incFb) g_audioCh[idx].inc = reinterpret_cast<AudioVoidFn_t>(dlsym(h, incFb));
+                g_audioCh[idx].dec = reinterpret_cast<AudioVoidFn_t>(dlsym(h, decSym));
+                if (!g_audioCh[idx].dec && decFb) g_audioCh[idx].dec = reinterpret_cast<AudioVoidFn_t>(dlsym(h, decFb));
+            };
+            loadAud(0, "_Z31GlobalData_GetCommentatorVolumev",
+                       "_Z37InGameOrFEOption_IncCommentatorVolumev", "_Z31GlobalData_IncCommentatorVolumev",
+                       "_Z37InGameOrFEOption_DecCommentatorVolumev", "_Z31GlobalData_DecCommentatorVolumev");
+            loadAud(1, "_Z32GlobalData_GetSoundEffectsVolumev",
+                       "_Z38InGameOrFEOption_IncSoundEffectsVolumev", "_Z32GlobalData_IncSoundEffectsVolumev",
+                       "_Z38InGameOrFEOption_DecSoundEffectsVolumev", "_Z32GlobalData_DecSoundEffectsVolumev");
+            loadAud(2, "_Z25GlobalData_GetCrowdVolumev",
+                       "_Z31InGameOrFEOption_IncCrowdVolumev", "_Z25GlobalData_IncCrowdVolumev",
+                       "_Z31InGameOrFEOption_DecCrowdVolumev", "_Z25GlobalData_DecCrowdVolumev");
+            loadAud(3, "_Z22GlobalData_GetPAVolumev",
+                       "_Z28InGameOrFEOption_IncPAVolumev", "_Z22GlobalData_IncPAVolumev",
+                       "_Z28InGameOrFEOption_DecPAVolumev", "_Z22GlobalData_DecPAVolumev");
+            loadAud(4, "_Z27GlobalData_GetPAMusicVolumev",
+                       "_Z27GlobalData_IncPAMusicVolumev", nullptr,
+                       "_Z27GlobalData_DecPAMusicVolumev", nullptr);
+            loadAud(5, "_Z30GlobalData_GetBeatsMusicVolumev",
+                       "_Z36InGameOrFEOption_IncBeatsMusicVolumev", "_Z30GlobalData_IncBeatsMusicVolumev",
+                       "_Z36InGameOrFEOption_DecBeatsMusicVolumev", "_Z30GlobalData_DecBeatsMusicVolumev");
+            loadAud(6, "_Z25GlobalData_GetSmackVolumev",
+                       "_Z31InGameOrFEOption_IncSmackVolumev", "_Z25GlobalData_IncSmackVolumev",
+                       "_Z31InGameOrFEOption_DecSmackVolumev", "_Z25GlobalData_DecSmackVolumev");
+            loadAud(7, "_Z29GlobalData_GetMenuMusicVolumev",
+                       "_Z35InGameOrFEOption_IncMenuMusicVolumev", "_Z29GlobalData_IncMenuMusicVolumev",
+                       "_Z35InGameOrFEOption_DecMenuMusicVolumev", "_Z29GlobalData_DecMenuMusicVolumev");
 
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
@@ -3759,6 +3866,9 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origPauseSlideExit && std::strcmp(name, "_Z30SlideOnNav_PauseMenu_Main_ExitP16PROCESS_INSTANCEPK29MENU_NAVIGATION_INSTANCE_ITEM") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_PauseSlideExit),
                              reinterpret_cast<void**>(&g_origPauseSlideExit), page)) LOGI("hooked SlideOnNav_PauseMenu_Main_Exit");
+        } else if (!g_origLayoutDrawWithOffset && std::strcmp(name, "_Z21Layout_DrawWithOffsetP6LAYOUTP16PROCESS_INSTANCEPKDv4_f") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_LayoutDrawWithOffset),
+                             reinterpret_cast<void**>(&g_origLayoutDrawWithOffset), page)) LOGI("hooked Layout_DrawWithOffset");
 
         } else if (!g_origHistSingleSub && std::strcmp(name, "_Z43History_HandleSinglePlayerSubstitutionEventPK10PLAYERDATAS1_") == 0) {
             PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_HistSingleSub),
