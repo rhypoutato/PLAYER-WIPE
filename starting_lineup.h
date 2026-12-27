@@ -309,8 +309,11 @@ inline void Column(const Canvas& c, const Canvas& wide, const Canvas& cond, cons
 
     // Top row: POS #NUM FIRSTNAME (smaller crisp uppercase)
     cond.Text(metaLine, x + 10.0f, npY + 9.0f, 19.0f, 0.5f, onAcc, 0.0f, w - 20.0f, false);
-    // Bottom row: bold wide geometric LASTNAME (EurostileExtendedBlack)
-    wide.Text(lastUp, x + 10.0f, npY + 32.0f, 25.0f, 0.4f, onAcc, 0.0f, w - 20.0f, true);
+    // Bottom row: bold wide geometric LASTNAME (switch long names >= 10 chars to condensed font)
+    const bool longLast = std::strlen(lastUp) >= 10;
+    const Canvas& lastCv = (longLast && g_sbCondFont) ? cond : wide;
+    lastCv.Text(lastUp, x + 10.0f, npY + (longLast ? 30.0f : 32.0f),
+                longLast ? 28.0f : 25.0f, longLast ? 0.5f : 0.4f, onAcc, 0.0f, w - 20.0f, true);
 
     // Crisp hairline column separator
     c.dl->AddLine(c.P(x + w, cy), c.P(x + w, cy + h), c.C(kWhite, 0.14f), 1.0f * c.s);
@@ -327,7 +330,7 @@ inline void Lineup_Draw() {
 
     const bool  home = elapsed >= first;
     const float t    = static_cast<float>(home ? elapsed - first : elapsed);
-    const float in   = std::min(t / 0.18f, 1.0f);
+    const float in   = std::min(t / 0.22f, 1.0f);
     const float out  = std::min(static_cast<float>((home ? total - first : first) - t) / 0.18f, 1.0f);
     const float bgA  = elapsed > total - 0.18 ? out : 1.0f;
 
@@ -424,15 +427,17 @@ inline void Lineup_Draw() {
         rotW += rotFont->CalcTextSizeA(rotFs, FLT_MAX, 0.0f, ch).x;
         if (q[1]) rotW += rotSpace;
     }
-    const float maxRotW = (bodyH - 40.0f) * c.s;
+    const float rotRawW = rotFont->CalcTextSizeA(rotFs, FLT_MAX, 0.0f, rotLabel).x;
+    rotW = std::max(rotW, rotRawW);
+    const float maxRotW = (bodyH - 72.0f) * c.s;
     if (rotW > maxRotW && rotW > 0.0f) {
-        const float k = maxRotW / rotW;
+        const float k = (maxRotW / rotW) * 0.94f;
         rotFs *= k;
         rotSpace *= k;
     }
     lineup_detail::DrawRotatedText(
         c.dl, rotFont, rotFs,
-        c.P(panelX + 34.0f, bodyY + bodyH * 0.50f),
+        c.P(panelX + 38.0f, bodyY + bodyH * 0.50f),
         c.C(accent), rotLabel, -1.5707963f, rotSpace
     );
 

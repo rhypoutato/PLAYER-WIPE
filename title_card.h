@@ -130,22 +130,17 @@ inline CachedTexture LoadBestStarPortrait(const LineupTeam& team, int& outIdx) {
             }
         }
     }
-    // Primary: playerwipe/ PNG folder (big transparent cutouts)
+    // Pass 1: playerwipe/ strictly by full-name portraitKey (avoids wrong jersey/ID collisions)
     for (int k = 0; k < 5; ++k) {
         const int idx = order[k];
         const LineupPlayer& p = team.players[idx];
         CachedTexture pic = Wipe_GetPortrait(kPwipeDir, kPwipeDirAlt, p.portraitKey, "pm");
-        if (pic.id == 0 && p.portraitId != 0) {
-            char idKey[16];
-            std::snprintf(idKey, sizeof(idKey), "%u", static_cast<unsigned>(p.portraitId));
-            pic = Wipe_GetPortrait(kPwipeDir, kPwipeDirAlt, idKey, "pmid");
-        }
         if (pic.id != 0) {
             outIdx = idx;
             return pic;
         }
     }
-    // Fallback: starting5/ folder if playerwipe/ had no match
+    // Pass 2: starting5/ strictly by full-name portraitKey
     for (int k = 0; k < 5; ++k) {
         const int idx = order[k];
         const LineupPlayer& p = team.players[idx];
@@ -153,6 +148,20 @@ inline CachedTexture LoadBestStarPortrait(const LineupTeam& team, int& outIdx) {
         if (pic.id != 0) {
             outIdx = idx;
             return pic;
+        }
+    }
+    // Pass 3: last-resort numeric portraitId fallback in playerwipe/
+    for (int k = 0; k < 5; ++k) {
+        const int idx = order[k];
+        const LineupPlayer& p = team.players[idx];
+        if (p.portraitId != 0) {
+            char idKey[16];
+            std::snprintf(idKey, sizeof(idKey), "%u", static_cast<unsigned>(p.portraitId));
+            CachedTexture pic = Wipe_GetPortrait(kPwipeDir, kPwipeDirAlt, idKey, "pmid");
+            if (pic.id != 0) {
+                outIdx = idx;
+                return pic;
+            }
         }
     }
     outIdx = order[0];
@@ -283,15 +292,10 @@ inline void TitleCard_Draw() {
     // Accent bottom-left diagonal stripe on away wing
     const ImVec2 aTri[3] = { c.P(panX, bodyY + bodyH - 52.0f), c.P(panX + 52.0f, bodyY + bodyH), c.P(panX, bodyY + bodyH) };
     c.dl->AddConvexPolyFilled(aTri, 3, c.C(awayAcc, 0.90f));
-    if (g_titleTex.awayLogo.id != 0) {
-        wipe_detail::DrawLogo(c.dl, g_titleTex.awayLogo,
-                              c.P(panX + wingW * 0.50f, bodyY + 96.0f).x,
-                              c.P(panX + wingW * 0.50f, bodyY + 96.0f).y,
-                              142.0f * c.s, alpha);
-    }
+
     char awayUp[48];
     lineup_detail::UpperCopy(awayUp, sizeof(awayUp), away.teamName);
-    wide.Text(awayUp, panX + wingW * 0.50f, bodyY + 188.0f, 22.0f, 0.8f,
+    wide.Text(awayUp, panX + wingW * 0.50f, bodyY + 194.0f, 23.0f, 1.0f,
               lineup_detail::OnColor(awayCol), 0.5f, wingW - 24.0f, true);
 
     // 4. Right team wing (home)
@@ -305,15 +309,10 @@ inline void TitleCard_Draw() {
     );
     const ImVec2 hTri[3] = { c.P(panX + panW, bodyY + bodyH - 52.0f), c.P(panX + panW - 52.0f, bodyY + bodyH), c.P(panX + panW, bodyY + bodyH) };
     c.dl->AddConvexPolyFilled(hTri, 3, c.C(homeAcc, 0.90f));
-    if (g_titleTex.homeLogo.id != 0) {
-        wipe_detail::DrawLogo(c.dl, g_titleTex.homeLogo,
-                              c.P(rWingX + wingW * 0.50f, bodyY + 96.0f).x,
-                              c.P(rWingX + wingW * 0.50f, bodyY + 96.0f).y,
-                              142.0f * c.s, alpha);
-    }
+
     char homeUp[48];
     lineup_detail::UpperCopy(homeUp, sizeof(homeUp), home.teamName);
-    wide.Text(homeUp, rWingX + wingW * 0.50f, bodyY + 188.0f, 22.0f, 0.8f,
+    wide.Text(homeUp, rWingX + wingW * 0.50f, bodyY + 194.0f, 23.0f, 1.0f,
               lineup_detail::OnColor(homeCol), 0.5f, wingW - 24.0f, true);
 
     // 5. Center 5-row PLAYER MATCHUP table
@@ -324,7 +323,7 @@ inline void TitleCard_Draw() {
         const float ry = bodyY + i * rowH;
         if (i % 2 == 1) {
             c.dl->AddRectFilled(c.P(midX + 6.0f, ry), c.P(midX + midW - 6.0f, ry + rowH),
-                                c.C(IM_COL32(255, 255, 255, 10)));
+                                c.C(lineup_detail::kWhite, 0.06f));
         }
         if (i > 0) {
             c.dl->AddLine(c.P(midX + 14.0f, ry), c.P(midX + midW - 14.0f, ry),
@@ -337,15 +336,15 @@ inline void TitleCard_Draw() {
         std::snprintf(hTag, sizeof(hTag), "#%s", hNum[0] ? hNum : "-");
 
         // Away side: #NUM  F. LAST (left-aligned near midX)
-        cond.Text(aTag, midX + 20.0f, ry + 13.0f, 19.0f, 0.4f, awayAcc, 0.0f, 44.0f, true);
-        cond.Text(aName, midX + 66.0f, ry + 13.0f, 20.0f, 0.4f, lineup_detail::kWhite, 0.0f, 196.0f, true);
+        cond.Text(aTag, midX + 18.0f, ry + 12.0f, 21.0f, 0.5f, awayAcc, 0.0f, 46.0f, true);
+        cond.Text(aName, midX + 66.0f, ry + 11.0f, 22.0f, 0.6f, lineup_detail::kWhite, 0.0f, 198.0f, true);
 
         // Center position badge (PG/SG/SF/PF/C)
-        wide.Text(kPos[i], cx, ry + 15.0f, 16.0f, 0.6f, IM_COL32(204, 210, 224, 235), 0.5f, 48.0f, true);
+        wide.Text(kPos[i], cx, ry + 14.0f, 17.0f, 0.8f, IM_COL32(220, 226, 238, 245), 0.5f, 50.0f, true);
 
         // Home side: #NUM  F. LAST
-        cond.Text(hTag, cx + 38.0f, ry + 13.0f, 19.0f, 0.4f, homeAcc, 0.0f, 44.0f, true);
-        cond.Text(hName, cx + 84.0f, ry + 13.0f, 20.0f, 0.4f, lineup_detail::kWhite, 0.0f, 196.0f, true);
+        cond.Text(hTag, cx + 36.0f, ry + 12.0f, 21.0f, 0.5f, homeAcc, 0.0f, 46.0f, true);
+        cond.Text(hName, cx + 84.0f, ry + 11.0f, 22.0f, 0.6f, lineup_detail::kWhite, 0.0f, 198.0f, true);
     }
 
     // 6. Metallic silver-white top header bar: [AWAY LOGO]  PLAYER MATCHUP  [HOME LOGO]
@@ -354,20 +353,8 @@ inline void TitleCard_Draw() {
         c.C(IM_COL32(242, 245, 250, 255)), c.C(IM_COL32(252, 253, 255, 255)),
         c.C(IM_COL32(198, 204, 214, 255)), c.C(IM_COL32(188, 194, 206, 255))
     );
-    wide.Text("PLAYER MATCHUP", panX + panW * 0.50f, hdrY + 10.0f, 29.0f, 2.0f,
-              IM_COL32(16, 18, 24, 255), 0.5f, midW - 40.0f, true);
-    if (g_titleTex.awayLogo.id != 0) {
-        wipe_detail::DrawLogo(c.dl, g_titleTex.awayLogo,
-                              c.P(midX + 34.0f, hdrY + hdrH * 0.50f).x,
-                              c.P(midX + 34.0f, hdrY + hdrH * 0.50f).y,
-                              34.0f * c.s, alpha);
-    }
-    if (g_titleTex.homeLogo.id != 0) {
-        wipe_detail::DrawLogo(c.dl, g_titleTex.homeLogo,
-                              c.P(midX + midW - 34.0f, hdrY + hdrH * 0.50f).x,
-                              c.P(midX + midW - 34.0f, hdrY + hdrH * 0.50f).y,
-                              34.0f * c.s, alpha);
-    }
+    wide.Text("PLAYER MATCHUP", panX + panW * 0.50f, hdrY + 8.0f, 32.0f, 2.4f,
+              IM_COL32(14, 16, 22, 255), 0.5f, midW - 24.0f, true);
 
     // 7. Bottom bar: [2K27 badge]  ARENA NAME
     c.dl->AddRectFilled(c.P(panX, footY), c.P(panX + panW, footY + footH), c.C(IM_COL32(14, 17, 23, 248)));
@@ -380,13 +367,24 @@ inline void TitleCard_Draw() {
                               c.P(badgeX + 18.0f, footY + footH * 0.50f).y,
                               22.0f * c.s, alpha);
     }
-    wide.Text("2K27", badgeX + 66.0f, footY + 7.0f, 19.0f, 0.8f, lineup_detail::kWhite, 0.5f, 76.0f, true);
+    wide.Text("2K27", badgeX + 66.0f, footY + 6.0f, 20.0f, 1.0f, lineup_detail::kWhite, 0.5f, 76.0f, true);
     const char* arena = title_detail::LookupArena(home.teamName, home.logoKey);
-    cond.Text(arena, badgeX + badgeW + 18.0f, footY + 8.0f, 18.0f, 0.8f,
-              IM_COL32(226, 230, 238, 235), 0.0f, midW - badgeW - 28.0f, false);
+    cond.Text(arena, badgeX + badgeW + 18.0f, footY + 7.0f, 19.0f, 0.9f,
+              IM_COL32(232, 236, 244, 242), 0.0f, midW - badgeW - 28.0f, false);
 
     // Crisp outer border around the whole matchup card
     c.dl->AddRect(c.P(panX, hdrY), c.P(panX + panW, footY + footH), c.C(lineup_detail::kWhite, 0.30f), 0.0f, 0, 1.5f * c.s);
+
+    // 8. Overlapping team logos — no container, scaled up ~48% (142 -> 210px) overlapping the wing/header edges
+    const float overlapLogoSz = 210.0f * c.s;
+    if (g_titleTex.awayLogo.id != 0) {
+        const ImVec2 lp = c.P(panX + wingW * 0.50f, bodyY + 72.0f);
+        wipe_detail::DrawLogoNormalized(c.dl, g_titleTex.awayLogo, lp.x, lp.y, overlapLogoSz, alpha);
+    }
+    if (g_titleTex.homeLogo.id != 0) {
+        const ImVec2 rp = c.P(rWingX + wingW * 0.50f, bodyY + 72.0f);
+        wipe_detail::DrawLogoNormalized(c.dl, g_titleTex.homeLogo, rp.x, rp.y, overlapLogoSz, alpha);
+    }
 }
 
 // =========================================================================

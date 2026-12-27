@@ -4,6 +4,7 @@
 #include "player_wipe.h"
 #include "scorebug.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -164,6 +165,48 @@ inline void DrawTileIcon(ImDrawList* dl, int idx, ImVec2 c, float r, ImU32 col, 
     }
 }
 
+inline const char* ResolvePauseAbbrev(const char* sbAbbrev, const char* fallbackName, const char* fallbackKey,
+                                      const char* def, char out[8]) {
+    if (sbAbbrev && sbAbbrev[0]) return sbAbbrev;
+    auto keyToAb = [](const char* src, char dst[8]) -> bool {
+        if (!src || !src[0]) return false;
+        struct Map { const char* k; const char* ab; };
+        static const Map kMap[] = {
+            {"hawks","ATL"},{"celtics","BOS"},{"nets","BKN"},{"hornets","CHA"},{"bulls","CHI"},
+            {"cavaliers","CLE"},{"cavs","CLE"},{"mavericks","DAL"},{"mavs","DAL"},{"nuggets","DEN"},
+            {"pistons","DET"},{"warriors","GSW"},{"rockets","HOU"},{"pacers","IND"},{"clippers","LAC"},
+            {"lakers","LAL"},{"grizzlies","MEM"},{"heat","MIA"},{"bucks","MIL"},{"timberwolves","MIN"},
+            {"wolves","MIN"},{"pelicans","NOP"},{"knicks","NYK"},{"thunder","OKC"},{"magic","ORL"},
+            {"76ers","PHI"},{"sixers","PHI"},{"suns","PHX"},{"blazers","POR"},{"kings","SAC"},
+            {"spurs","SAS"},{"raptors","TOR"},{"jazz","UTA"},{"wizards","WAS"}
+        };
+        char lo[48];
+        size_t n = 0;
+        for (; src[n] && n + 1 < sizeof(lo); ++n)
+            lo[n] = static_cast<char>(std::tolower(static_cast<unsigned char>(src[n])));
+        lo[n] = '\0';
+        for (const auto& m : kMap) {
+            if (std::strstr(lo, m.k)) {
+                std::snprintf(dst, 8, "%s", m.ab);
+                return true;
+            }
+        }
+        return false;
+    };
+    if (keyToAb(fallbackKey, out) || keyToAb(fallbackName, out)) return out;
+    const char* raw = (fallbackName && fallbackName[0]) ? fallbackName : fallbackKey;
+    if (raw && raw[0]) {
+        size_t k = 0;
+        for (size_t i = 0; raw[i] && k < 3; ++i) {
+            if (std::isalpha(static_cast<unsigned char>(raw[i])))
+                out[k++] = static_cast<char>(std::toupper(static_cast<unsigned char>(raw[i])));
+        }
+        out[k] = '\0';
+        if (k > 0) return out;
+    }
+    return def;
+}
+
 } // namespace pause_detail
 
 inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMenuCallbacks& cb) {
@@ -182,18 +225,18 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
 
     const bool insideCover = pause_detail::InLeftPanel(L, tx, ty) || pause_detail::InQuitBadge(L, tx, ty);
 
+    // Eat ALL touches while 2K27 PAUSE is open (prevents stray taps from opening the stock red/white menu underneath)
     if (action == 1 || action == 3) {
-        const bool eat = g_pauseMenu.touchDown || insideCover;
         g_pauseMenu.touchDown = false;
-        return (action == 3) ? false : eat;
+        return (action == 3) ? false : true;
     }
     if (action == 2) {
-        return g_pauseMenu.touchDown || insideCover;
+        return true;
     }
     if (action != 0) return false;
 
-    if (!insideCover) return false;
     g_pauseMenu.touchDown = true;
+    if (!insideCover) return true;
 
     // RESUME pill button (or BACK when inside in-house OPTIONS sub-panel)
     if (tx >= L.padX && tx <= L.padX + L.gridW && ty >= L.resY0 && ty <= L.resY0 + L.resH) {
@@ -325,8 +368,13 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
     const float scoreX0 = L.padX + 148.0f * s;
     const ImU32 awayCol = (g_sb.away.primary & 0x00FFFFFFu) ? (g_sb.away.primary | 0xFF000000u) : IM_COL32(60, 42, 118, 255);
     const ImU32 homeCol = (g_sb.home.primary & 0x00FFFFFFu) ? (g_sb.home.primary | 0xFF000000u) : IM_COL32(178, 34, 48, 255);
-    const char* aAb = g_sb.away.abbrev[0] ? g_sb.away.abbrev : "AWY";
-    const char* hAb = g_sb.home.abbrev[0] ? g_sb.home.abbrev : "HME";
+    char aAbBuf[8] = "", hAbBuf[8] = "";
+    const char* aNameFb = g_lineup.data.away.teamName[0] ? g_lineup.data.away.teamName : g_title.lineupData.away.teamName;
+    const char* aKeyFb  = g_sb.away.logoKey[0] ? g_sb.away.logoKey : (g_lineup.data.away.logoKey[0] ? g_lineup.data.away.logoKey : g_title.lineupData.away.logoKey);
+    const char* hNameFb = g_lineup.data.home.teamName[0] ? g_lineup.data.home.teamName : g_title.lineupData.home.teamName;
+    const char* hKeyFb  = g_sb.home.logoKey[0] ? g_sb.home.logoKey : (g_lineup.data.home.logoKey[0] ? g_lineup.data.home.logoKey : g_title.lineupData.home.logoKey);
+    const char* aAb = pause_detail::ResolvePauseAbbrev(g_sb.away.abbrev, aNameFb, aKeyFb, "AWY", aAbBuf);
+    const char* hAb = pause_detail::ResolvePauseAbbrev(g_sb.home.abbrev, hNameFb, hKeyFb, "HME", hAbBuf);
 
     // Away block
     dl->AddRectFilled(ImVec2(scoreX0, blkY), ImVec2(scoreX0 + blkW, blkY + blkH), awayCol, 3.0f * s);
