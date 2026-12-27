@@ -2436,6 +2436,16 @@ static void hooked_SetTextureNonThreadSafe(void* self, void* tex, int flag) {
     if (g_origSetTexNTS) g_origSetTexNTS(self, tex, flag);
 }
 
+// Fix SIGSEGV in VCString_GetLength(wchar_t const*)+4 when LocalizeToString
+// passes a NULL UTF-16 string pointer (e.g. missing team city name in Game_DrawCommon2D).
+using VCStringGetLength_t = size_t (*)(const void* s);
+static VCStringGetLength_t g_origVCStringGetLength = nullptr;
+
+static size_t hooked_VCString_GetLength(const void* s) {
+    if (!IsPlausiblePtr(s) || !IsMapped(s, 2)) return 0;
+    return g_origVCStringGetLength ? g_origVCStringGetLength(s) : 0;
+}
+
 static uintptr_t hooked_GameEndedInt(int reason) {
     const uintptr_t r = g_origGameEndedInt ? g_origGameEndedInt(reason) : 0;
     pthread_mutex_lock(&g_wipeMutex);
@@ -3970,6 +3980,11 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_VCTexture_GetNewestFrameNumber),
                              reinterpret_cast<void**>(&g_origVCTexNewestFrame), page)) {
                 LOGI("hooked VCTexture_GetNewestFrameNumber in %s", info->dlpi_name);
+            }
+        } else if (!g_origVCStringGetLength && std::strcmp(name, "_Z18VCString_GetLengthPKw") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_VCString_GetLength),
+                             reinterpret_cast<void**>(&g_origVCStringGetLength), page)) {
+                LOGI("hooked VCString_GetLength in %s", info->dlpi_name);
             }
         } else if (!g_origAInputGetEvent && std::strcmp(name, "AInputQueue_getEvent") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_AInputQueue_getEvent),
