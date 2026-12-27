@@ -2827,7 +2827,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     const bool allowGear = (g_sb.isPaused || !g_sb.inGame) && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
     const bool allowPill = g_cfg.subMenu && g_sb.inGame && !g_sb.isPaused && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
     const bool sbWantDraw = g_cfg.scorebug && g_sb.inGame && !g_sb.isPaused && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active;
-    if (!kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
+    if (!g_commonDrawPatched && !kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
         !g_tipoff.active && !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting && !sbWantDraw &&
         !allowGear && !allowPill && !g_modMenu.open && !g_subMenu.open) {
         EGLBoolean ok = CallNextSwap(dpy, surface);
@@ -3232,7 +3232,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             const CachedTexture subLogo = subTm.logoKey[0]
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
-            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed;
+            const bool hideStockPause = (g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed) ||
+                                        g_ht.active || g_eq.active;
             UpdateStockPauseVisibility(hideStockPause);
             if (g_cfg.pauseMenu) {
                 const CachedTexture pAway = g_sb.away.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
