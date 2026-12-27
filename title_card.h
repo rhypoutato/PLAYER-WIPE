@@ -518,6 +518,14 @@ inline void TipOff_Draw() {
     big.Text(aMascot, aCx, barTop + 72.0f, 62.0f, 1.5f, kWhite, 0.5f, 410.0f, true);
     if (hCity[0]) c.Text(hCity, hCx, barTop + 42.0f, 24.0f, 2.0f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
     big.Text(hMascot, hCx, barTop + 72.0f, 62.0f, 1.5f, kWhite, 0.5f, 410.0f, true);
+    if (g_assoc.valid) {
+        if (g_assoc.away.summaryLine[0]) {
+            c.Text(g_assoc.away.summaryLine, aCx, barTop + 136.0f, 21.0f, 1.6f, IM_COL32(220, 228, 240, 245), 0.5f, 390.0f, true);
+        }
+        if (g_assoc.home.summaryLine[0]) {
+            c.Text(g_assoc.home.summaryLine, hCx, barTop + 136.0f, 21.0f, 1.6f, IM_COL32(220, 228, 240, 245), 0.5f, 390.0f, true);
+        }
+    }
 
     // Raised slightly & trimmed so logo bottom clears city names (MINNESOTA / LOS ANGELES) cleanly
     const float logoSz = 220.0f * c.s;

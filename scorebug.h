@@ -67,6 +67,44 @@ struct SbTeamInfo {
     bool  prevBonus;
 };
 
+struct SbAssocTeam {
+    bool  valid       = false;
+    int   conf        = -1;     // 0=East, 1=West (best effort from engine)
+    int   confRank    = 0;
+    int   seed        = 0;
+    float winPct      = -1.0f;
+    float gamesBack   = 0.0f;
+    int   winStreak   = 0;
+    int   loseStreak  = 0;
+    int   l10W        = -1;
+    int   l10L        = -1;
+    int   l5W         = 0;
+    int   l5L         = 0;
+    float l5Ppg       = 0.0f;
+    float l5OppPpg    = 0.0f;
+    int   h2hWins     = 0;
+    int   h2hLosses   = 0;
+    char  summaryLine[64] = {}; // e.g. "#3 WEST · .585 · W4"
+    char  compactTag[24]  = {}; // e.g. "#3 · W4"
+    char  lastGame[64]    = {}; // e.g. "W 112-104 vs GSW"
+    char  watchName[48]   = {}; // e.g. "S. BARNES"
+    char  watchStats[48]  = {}; // e.g. "28 PTS · 7 REB · 6 AST"
+};
+
+struct SbAssocState {
+    bool        valid          = false;
+    bool        isPlayoff      = false;
+    int         playoffRound   = 0;
+    int         seriesGameNum  = 0;
+    int         seriesLength   = 0;
+    uint32_t    currentDate    = 0;
+    char        footerBanner[96] = {}; // e.g. "EAST R1 · GM 4 · TOR LEADS 2-1"
+    SbAssocTeam away           = {};
+    SbAssocTeam home           = {};
+};
+
+inline SbAssocState g_assoc = {};
+
 struct ScorebugState {
     bool       inGame         = false;
     bool       isPaused       = false;
@@ -1613,7 +1651,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     drawCurlyBrace(hArcX0 - 6.0f * scale, inY0, inY1, true,  hBraceCol);
 
     // +50% bigger rounded chunky NBC scores inside +40% wider score pods
-    ImFont* nbcScoreFont = g_wipeNameFont ? g_wipeNameFont : wideFont;
+    ImFont* nbcScoreFont = g_wipeDigitFont ? g_wipeDigitFont : (wideFont ? wideFont : condFont);
     const float aScX0 = aArcX1 + 12.0f * scale;
     const float aScW  = clkL - aScX0;
     const float hScX0 = clkR;
@@ -1700,7 +1738,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     const float hfw = condFont->CalcTextSizeA(bFs, FLT_MAX, 0.0f, hFoul).x;
     drawBold(x0 + sbW - 22.0f * scale - hfw, remCy, bFs, IM_COL32(252, 253, 255, 255), hFoul);
 
-    // Center: [nba.png] NBA ON NBC • TIP-OFF
+    // Center: [nba.png] live Association/Playoff banner OR NBA ON NBC • TIP-OFF
     static bool s_nbcNbaLoaded = false;
     static CachedTexture s_nbcNbaTex{};
     if (!s_nbcNbaLoaded) {
@@ -1709,25 +1747,41 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
         if (s_nbcNbaTex.id == 0) s_nbcNbaTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "nba", "nba_root");
     }
     const CachedTexture nbaTex = s_nbcNbaTex;
-    const float nbH = cFs * 0.88f; // locked to NBA ON NBC • TIP-OFF cap-height
+    const float nbH = cFs * 0.88f; // locked to footer text cap-height
     const float nbW = (nbaTex.id != 0 && nbaTex.h > 0) ? (nbH * (static_cast<float>(nbaTex.w) / static_cast<float>(nbaTex.h))) : 0.0f;
-
-    const char* midL = "NBA ON NBC";
-    const char* midR = "TIP-OFF";
-    const float mlw = condFont->CalcTextSizeA(cFs, FLT_MAX, 0.0f, midL).x;
-    const float mrw = condFont->CalcTextSizeA(cFs, FLT_MAX, 0.0f, midR).x;
-    const float dGap = 12.0f * scale;
     const float nbGap = (nbW > 0.0f) ? (nbW + 8.0f * scale) : 0.0f;
-    float mx = cx - (nbGap + mlw + dGap * 2.0f + mrw) * 0.5f;
-    if (nbW > 0.0f && nbaTex.id != 0) {
-        dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(nbaTex.id)),
-                     ImVec2(mx, remCy - nbH * 0.5f), ImVec2(mx + nbW, remCy + nbH * 0.5f),
-                     ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255));
-        mx += nbGap;
+
+    if (g_assoc.valid && g_assoc.footerBanner[0]) {
+        const float maxMidW = (sbW - 260.0f * scale) - nbGap;
+        const float fFs = sb_detail::FitFontSize(condFont, cFs, 20.0f * scale, g_assoc.footerBanner, std::max(80.0f * scale, maxMidW));
+        const float fw = condFont->CalcTextSizeA(fFs, FLT_MAX, 0.0f, g_assoc.footerBanner).x;
+        float mx = cx - (nbGap + fw) * 0.5f;
+        if (nbW > 0.0f && nbaTex.id != 0) {
+            const float ih = fFs * 0.88f;
+            const float iw = ih * (static_cast<float>(nbaTex.w) / static_cast<float>(nbaTex.h));
+            dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(nbaTex.id)),
+                         ImVec2(mx, remCy - ih * 0.5f), ImVec2(mx + iw, remCy + ih * 0.5f),
+                         ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255));
+            mx += iw + 8.0f * scale;
+        }
+        drawBold(mx, remCy, fFs, IM_COL32(252, 253, 255, 255), g_assoc.footerBanner);
+    } else {
+        const char* midL = "NBA ON NBC";
+        const char* midR = "TIP-OFF";
+        const float mlw = condFont->CalcTextSizeA(cFs, FLT_MAX, 0.0f, midL).x;
+        const float mrw = condFont->CalcTextSizeA(cFs, FLT_MAX, 0.0f, midR).x;
+        const float dGap = 12.0f * scale;
+        float mx = cx - (nbGap + mlw + dGap * 2.0f + mrw) * 0.5f;
+        if (nbW > 0.0f && nbaTex.id != 0) {
+            dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(nbaTex.id)),
+                         ImVec2(mx, remCy - nbH * 0.5f), ImVec2(mx + nbW, remCy + nbH * 0.5f),
+                         ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255));
+            mx += nbGap;
+        }
+        drawBold(mx, remCy, cFs, IM_COL32(252, 253, 255, 255), midL);
+        sb_detail::DrawDotSep(dl, ImVec2(mx + mlw + dGap, remCy), 3.0f * scale, IM_COL32(252, 253, 255, 245));
+        drawBold(mx + mlw + dGap * 2.0f, remCy, cFs, IM_COL32(252, 253, 255, 255), midR);
     }
-    drawBold(mx, remCy, cFs, IM_COL32(252, 253, 255, 255), midL);
-    sb_detail::DrawDotSep(dl, ImVec2(mx + mlw + dGap, remCy), 3.0f * scale, IM_COL32(252, 253, 255, 245));
-    drawBold(mx + mlw + dGap * 2.0f, remCy, cFs, IM_COL32(252, 253, 255, 255), midR);
 
     // Subtle 1px silver outer hairline so dark teams pop off dark seats
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + sbW, yBot), IM_COL32(226, 232, 240, 100), outerR, 0, 1.2f * scale);
@@ -1741,7 +1795,7 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
                                  const CachedTexture& awayLogo, const CachedTexture& homeLogo,
                                  ImFont* /*wideFont*/, ImFont* condFont) {
     const float scale = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
-    const float u = std::min(scale * 0.790f, (sw * 0.88f) / 1040.0f); // -30% sleek Sportsnet size
+    const float u = std::min(scale * 0.869f, (sw * 0.92f) / 1040.0f); // +10% balanced Sportsnet size
     const float sbW = 1040.0f * u;
     const float barH = 92.0f * u;
     const float stripH = 26.0f * u;

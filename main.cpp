@@ -115,6 +115,206 @@ static GameEvent_t    g_origGameEndedVoid  = nullptr;
 static HalftimeDraw_t g_origHalftimeDraw   = nullptr;
 static GetTeam_t      g_getHomeTeam      = nullptr;
 static GetTeam_t      g_getAwayTeam      = nullptr;
+
+// Association / MyLeague / Playoff getters (safe dlsym, graceful no-op in Quick Play)
+using AssocGetDate_t        = uint32_t (*)();
+using AssocFindGameOff_t    = const void* (*)(uint32_t date, int offset, const void* team);
+using AssocFindNextGame_t   = const void* (*)(uint32_t date, const void* team);
+using AssocGameBool_t       = bool (*)(const void* game);
+using AssocGamePtr_t        = const void* (*)(const void* game);
+using AssocGameOpp_t        = const void* (*)(const void* game, const void* team);
+using AssocGameScore_t      = int (*)(const void* game, int teamSide);
+using AssocGameInt_t        = int (*)(const void* game);
+using AssocTeamFloat_t      = float (*)(const void* team);
+using AssocTeamInt_t        = int (*)(const void* team);
+using AssocTeamIntArg_t     = int (*)(const void* team, int arg);
+using AssocTeamConfRank_t   = int (*)(const void* team, int* outRank, bool* outTied);
+using AssocMatchupInt_t     = int (*)(const void* teamA, const void* teamB);
+
+static AssocGetDate_t      g_assocGetDate      = nullptr;
+static AssocFindGameOff_t  g_assocFindGameOff  = nullptr;
+static AssocFindNextGame_t g_assocFindNextGame = nullptr;
+static AssocGameBool_t     g_assocGamePlayed   = nullptr;
+static AssocGameBool_t     g_assocGamePlayoff  = nullptr;
+static AssocGamePtr_t      g_assocGameHome     = nullptr;
+static AssocGamePtr_t      g_assocGameAway     = nullptr;
+static AssocGamePtr_t      g_assocGameWinner   = nullptr;
+static AssocGameOpp_t      g_assocGameOpp      = nullptr;
+static AssocGameScore_t    g_assocGameScore    = nullptr;
+static AssocGameBool_t     g_assocGameOT       = nullptr;
+static AssocGameInt_t      g_assocPlayoffRound = nullptr;
+static AssocGameInt_t      g_assocSeriesLen    = nullptr;
+static AssocGameInt_t      g_assocSeriesGameNo = nullptr;
+static AssocTeamInt_t      g_assocPlayoffSeed  = nullptr;
+static AssocTeamFloat_t    g_assocWinPct       = nullptr;
+static AssocTeamInt_t      g_assocWinStreak    = nullptr;
+static AssocTeamInt_t      g_assocLoseStreak   = nullptr;
+static AssocTeamIntArg_t   g_assocLast10W      = nullptr;
+static AssocTeamIntArg_t   g_assocLast10L      = nullptr;
+static AssocTeamConfRank_t g_assocConfRank     = nullptr;
+static AssocTeamInt_t      g_assocConf         = nullptr;
+static AssocTeamFloat_t    g_assocGamesBack    = nullptr;
+static AssocMatchupInt_t   g_assocMatchupW     = nullptr;
+static AssocMatchupInt_t   g_assocMatchupL     = nullptr;
+
+static void UpdateAssocState(double now) {
+    static double s_lastAssocPoll = -10.0;
+    static const void* s_lastHome = nullptr;
+    static const void* s_lastAway = nullptr;
+    const void* home = g_getHomeTeam ? g_getHomeTeam() : nullptr;
+    const void* away = g_getAwayTeam ? g_getAwayTeam() : nullptr;
+    if (!home || !away) {
+        g_assoc.valid = false;
+        return;
+    }
+    const bool teamsChanged = (home != s_lastHome || away != s_lastAway);
+    if (!teamsChanged && (now - s_lastAssocPoll) < 2.0) return;
+    s_lastAssocPoll = now;
+    s_lastHome = home;
+    s_lastAway = away;
+
+    SbAssocState out{};
+    const uint32_t curDate = g_assocGetDate ? g_assocGetDate() : 0u;
+    out.currentDate = curDate;
+    if (curDate == 0u) {
+        g_assoc = out;
+        return;
+    }
+
+    auto fillTeam = [&](SbAssocTeam& dst, const void* team, const void* opp) {
+        dst.valid = true;
+        if (g_assocConf) dst.conf = g_assocConf(team);
+        if (g_assocConfRank) {
+            int rk = 0; bool tied = false;
+            g_assocConfRank(team, &rk, &tied);
+            if (rk >= 0 && rk < 30) dst.confRank = rk + 1;
+        }
+        if (g_assocPlayoffSeed) {
+            const int sd = g_assocPlayoffSeed(team);
+            if (sd > 0 && sd <= 16) dst.seed = sd;
+        }
+        if (g_assocWinPct) {
+            const float wp = g_assocWinPct(team);
+            if (wp >= 0.0f && wp <= 1.0f) dst.winPct = wp;
+        }
+        if (g_assocGamesBack) {
+            const float gb = g_assocGamesBack(team);
+            if (gb >= 0.0f && gb < 82.0f) dst.gamesBack = gb;
+        }
+        if (g_assocWinStreak) dst.winStreak = g_assocWinStreak(team);
+        if (g_assocLoseStreak) dst.loseStreak = g_assocLoseStreak(team);
+        if (g_assocLast10W && g_assocLast10L) {
+            const int w10 = g_assocLast10W(team, 0);
+            const int l10 = g_assocLast10L(team, 0);
+            if (w10 >= 0 && l10 >= 0 && (w10 + l10) <= 10) {
+                dst.l10W = w10;
+                dst.l10L = l10;
+            }
+        }
+        if (g_assocMatchupW && g_assocMatchupL) {
+            const int mw = g_assocMatchupW(team, opp);
+            const int ml = g_assocMatchupL(team, opp);
+            if (mw >= 0 && ml >= 0 && (mw + ml) <= 82) {
+                dst.h2hWins = mw;
+                dst.h2hLosses = ml;
+            }
+        }
+
+        // Last 5 played games -> exact PPG / OPP PPG + last game result
+        if (g_assocFindGameOff && g_assocGamePlayed && g_assocGameScore && g_assocGameWinner && g_assocGameHome) {
+            int sumFor = 0, sumOpp = 0, cnt = 0;
+            for (int off = -1; off >= -5; --off) {
+                const void* gm = g_assocFindGameOff(curDate, off, team);
+                if (!gm || !g_assocGamePlayed(gm)) continue;
+                const bool isHome = (g_assocGameHome(gm) == team);
+                const int scFor = g_assocGameScore(gm, isHome ? 1 : 0);
+                const int scOpp = g_assocGameScore(gm, isHome ? 0 : 1);
+                if (scFor <= 0 && scOpp <= 0) continue;
+                sumFor += scFor;
+                sumOpp += scOpp;
+                const bool won = (g_assocGameWinner(gm) == team);
+                if (won) dst.l5W++; else dst.l5L++;
+                if (cnt == 0) {
+                    const bool ot = g_assocGameOT ? g_assocGameOT(gm) : false;
+                    std::snprintf(dst.lastGame, sizeof(dst.lastGame), "%s %d-%d%s",
+                                  won ? "W" : "L", scFor, scOpp, ot ? " (OT)" : "");
+                }
+                cnt++;
+            }
+            if (cnt > 0) {
+                dst.l5Ppg = static_cast<float>(sumFor) / static_cast<float>(cnt);
+                dst.l5OppPpg = static_cast<float>(sumOpp) / static_cast<float>(cnt);
+            }
+        }
+
+        // Compact, high-contrast 720p-readable lines
+        const char* confStr = (dst.conf == 0) ? "EAST" : ((dst.conf == 1) ? "WEST" : "");
+        const int rkShow = (dst.seed > 0) ? dst.seed : dst.confRank;
+        char stkBuf[12] = {};
+        if (dst.winStreak > 0) std::snprintf(stkBuf, sizeof(stkBuf), "W%d", dst.winStreak);
+        else if (dst.loseStreak > 0) std::snprintf(stkBuf, sizeof(stkBuf), "L%d", dst.loseStreak);
+
+        if (rkShow > 0 && dst.winPct >= 0.0f) {
+            const int pct3 = static_cast<int>(dst.winPct * 1000.0f + 0.5f);
+            if (dst.l10W >= 0 && dst.l10L >= 0) {
+                std::snprintf(dst.summaryLine, sizeof(dst.summaryLine), "#%d%s%s · .%03d · L10 %d-%d%s%s",
+                              rkShow, confStr[0] ? " " : "", confStr, pct3, dst.l10W, dst.l10L,
+                              stkBuf[0] ? " · " : "", stkBuf);
+            } else {
+                std::snprintf(dst.summaryLine, sizeof(dst.summaryLine), "#%d%s%s · .%03d%s%s",
+                              rkShow, confStr[0] ? " " : "", confStr, pct3,
+                              stkBuf[0] ? " · " : "", stkBuf);
+            }
+            std::snprintf(dst.compactTag, sizeof(dst.compactTag), "#%d%s%s", rkShow, stkBuf[0] ? " · " : "", stkBuf);
+        }
+    };
+
+    fillTeam(out.away, away, home);
+    fillTeam(out.home, home, away);
+
+    if (g_assocFindNextGame && g_assocGamePlayoff) {
+        const void* nextGm = g_assocFindNextGame(curDate, home);
+        if (nextGm && g_assocGamePlayoff(nextGm)) {
+            out.isPlayoff = true;
+            if (g_assocPlayoffRound) out.playoffRound = g_assocPlayoffRound(nextGm);
+            if (g_assocSeriesLen)    out.seriesLength = g_assocSeriesLen(nextGm);
+            if (g_assocSeriesGameNo) out.seriesGameNum = g_assocSeriesGameNo(nextGm);
+        }
+    }
+
+    const bool hasAnyData = (out.away.winPct >= 0.0f || out.home.winPct >= 0.0f || out.isPlayoff);
+    out.valid = hasAnyData;
+
+    if (out.valid) {
+        if (out.isPlayoff) {
+            const int aw = out.away.h2hWins, hw = out.home.h2hWins;
+            const char* aAb = g_sb.away.abbrev[0] ? g_sb.away.abbrev : "AWY";
+            const char* hAb = g_sb.home.abbrev[0] ? g_sb.home.abbrev : "HME";
+            char leadBuf[32];
+            if (aw > hw)      std::snprintf(leadBuf, sizeof(leadBuf), "%s LEADS %d-%d", aAb, aw, hw);
+            else if (hw > aw) std::snprintf(leadBuf, sizeof(leadBuf), "%s LEADS %d-%d", hAb, hw, aw);
+            else              std::snprintf(leadBuf, sizeof(leadBuf), "TIED %d-%d", aw, hw);
+
+            const char* rNames[] = {"PLAYOFFS", "ROUND 1", "SEMIS", "CONF FINALS", "FINALS"};
+            const char* rStr = (out.playoffRound >= 1 && out.playoffRound <= 4) ? rNames[out.playoffRound] : rNames[0];
+            if (out.seriesGameNum > 0)
+                std::snprintf(out.footerBanner, sizeof(out.footerBanner), "%s · GM %d · %s", rStr, out.seriesGameNum, leadBuf);
+            else
+                std::snprintf(out.footerBanner, sizeof(out.footerBanner), "%s · %s", rStr, leadBuf);
+        } else {
+            const SbAssocTeam& h = out.home;
+            const SbAssocTeam& a = out.away;
+            if (a.compactTag[0] && h.compactTag[0]) {
+                std::snprintf(out.footerBanner, sizeof(out.footerBanner), "%s %s  •  %s %s",
+                              g_sb.away.abbrev[0] ? g_sb.away.abbrev : "AWY", a.compactTag,
+                              g_sb.home.abbrev[0] ? g_sb.home.abbrev : "HME", h.compactTag);
+            } else if (h.summaryLine[0]) {
+                std::snprintf(out.footerBanner, sizeof(out.footerBanner), "%s", h.summaryLine);
+            }
+        }
+    }
+    g_assoc = out;
+}
 using GetPeriodAndTime_t = void (*)(int*, float*);
 static GetPeriodAndTime_t g_getPeriodAndTime = nullptr;
 static double         g_sbLastClockTickAt = 0.0;
@@ -2724,6 +2924,28 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         Scorebug_TriggerInsight(pickAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 4.6);
                         fired = true;
                     }
+                    // 2.5: Association / Playoff Team Info & Last Game Result
+                    static int s_assocInsFlip = 0;
+                    if (!fired && g_assoc.valid && ((++s_assocInsFlip & 1) == 0)) {
+                        const SbAssocTeam& at = pickAway ? g_assoc.away : g_assoc.home;
+                        if (at.summaryLine[0] || at.lastGame[0]) {
+                            char l1[64], l2[64];
+                            if (at.lastGame[0] && at.l5Ppg > 0.0f) {
+                                std::snprintf(l1, sizeof(l1), "LAST GAME: %s", at.lastGame);
+                                std::snprintf(l2, sizeof(l2), "L5 AVG: %.1f PPG  |  %.1f OPP  (%d-%d)",
+                                              at.l5Ppg, at.l5OppPpg, at.l5W, at.l5L);
+                                Scorebug_TriggerInsight(pickAway, g_assoc.isPlayoff ? "PLAYOFF FORM" : "TEAM FORM",
+                                                        tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                                fired = true;
+                            } else if (at.summaryLine[0]) {
+                                std::snprintf(l1, sizeof(l1), "%s", at.summaryLine);
+                                std::snprintf(l2, sizeof(l2), g_assoc.footerBanner[0] ? g_assoc.footerBanner : "ASSOCIATION");
+                                Scorebug_TriggerInsight(pickAway, g_assoc.isPlayoff ? "PLAYOFFS" : "STANDINGS",
+                                                        tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                                fired = true;
+                            }
+                        }
+                    }
                     // 3 / fallback: Quarter Pace & Team Fouls
                     if (!fired) {
                         const int qIdx = std::clamp(g_sb.quarter - 1, 0, 3);
@@ -2745,6 +2967,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                     }
                 }
             }
+            UpdateAssocState(now);
             if (g_subMenu.open) Scorebug_DismissToast();
             if (!g_sb.suppressHud && g_cfg.scorebug) Scorebug_Draw();
         }
@@ -3019,6 +3242,31 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_localizeGet    = reinterpret_cast<LocalizeGet_t>(dlsym(h, "_ZN10VCLOCALIZE9GetStringE10string_crc"));
             g_getHomeTeam    = reinterpret_cast<GetTeam_t>(dlsym(h, "_Z20GameData_GetHomeTeamv"));
             g_getAwayTeam    = reinterpret_cast<GetTeam_t>(dlsym(h, "_Z20GameData_GetAwayTeamv"));
+            g_assocGetDate      = reinterpret_cast<AssocGetDate_t>(dlsym(h, "_Z23GameMode_GetCurrentDatev"));
+            g_assocFindGameOff  = reinterpret_cast<AssocFindGameOff_t>(dlsym(h, "_Z38SeasonSchedule_FindGameByOffsetForTeamjiPK8TEAMDATA"));
+            g_assocFindNextGame = reinterpret_cast<AssocFindNextGame_t>(dlsym(h, "_Z34SeasonSchedule_FindNextGameForTeamjPK8TEAMDATA"));
+            g_assocGamePlayed   = reinterpret_cast<AssocGameBool_t>(dlsym(h, "_Z22SeasonGame_GetIsPlayedPK11SEASON_GAME"));
+            g_assocGamePlayoff  = reinterpret_cast<AssocGameBool_t>(dlsym(h, "_Z27SeasonGame_GetIsPlayoffGamePK11SEASON_GAME"));
+            g_assocGameHome     = reinterpret_cast<AssocGamePtr_t>(dlsym(h, "_Z22SeasonGame_GetHomeTeamPK11SEASON_GAME"));
+            g_assocGameAway     = reinterpret_cast<AssocGamePtr_t>(dlsym(h, "_Z22SeasonGame_GetAwayTeamPK11SEASON_GAME"));
+            g_assocGameWinner   = reinterpret_cast<AssocGamePtr_t>(dlsym(h, "_Z20SeasonGame_GetWinnerPK11SEASON_GAME"));
+            g_assocGameOpp      = reinterpret_cast<AssocGameOpp_t>(dlsym(h, "_Z22SeasonGame_GetOpponentPK11SEASON_GAMEPK8TEAMDATA"));
+            g_assocGameScore    = reinterpret_cast<AssocGameScore_t>(dlsym(h, "_Z24SeasonGame_GetFinalScorePK11SEASON_GAME15SEASON_GAMETEAM"));
+            g_assocGameOT       = reinterpret_cast<AssocGameBool_t>(dlsym(h, "_Z28SeasonGame_GetOvertimePlayedPK11SEASON_GAME"));
+            g_assocPlayoffRound = reinterpret_cast<AssocGameInt_t>(dlsym(h, "_Z34PresentationHelper_GetPlayoffRoundPK11SEASON_GAME"));
+            g_assocSeriesLen    = reinterpret_cast<AssocGameInt_t>(dlsym(h, "_Z34PresentationHelper_GetSeriesLengthPK11SEASON_GAME"));
+            g_assocSeriesGameNo = reinterpret_cast<AssocGameInt_t>(dlsym(h, "_Z33NewTournament_GetSeriesGameNumberPK11SEASON_GAME"));
+            g_assocPlayoffSeed  = reinterpret_cast<AssocTeamInt_t>(dlsym(h, "_Z40PresentationUtil_PlayoffSeed_GetTeamSeedPK8TEAMDATA"));
+            g_assocWinPct       = reinterpret_cast<AssocTeamFloat_t>(dlsym(h, "_Z29TeamData_GetWinningPercentagePK8TEAMDATA"));
+            g_assocWinStreak    = reinterpret_cast<AssocTeamInt_t>(dlsym(h, "_Z25TeamData_GetWinningStreakPK8TEAMDATA"));
+            g_assocLoseStreak   = reinterpret_cast<AssocTeamInt_t>(dlsym(h, "_Z24TeamData_GetLosingStreakPK8TEAMDATA"));
+            g_assocLast10W      = reinterpret_cast<AssocTeamIntArg_t>(dlsym(h, "_Z22TeamData_GetLast10WinsPK8TEAMDATA11LAST10_TYPE"));
+            g_assocLast10L      = reinterpret_cast<AssocTeamIntArg_t>(dlsym(h, "_Z24TeamData_GetLast10LossesPK8TEAMDATA11LAST10_TYPE"));
+            g_assocConfRank     = reinterpret_cast<AssocTeamConfRank_t>(dlsym(h, "_Z26TeamData_GetConferenceRankPK8TEAMDATAPiP5_bool"));
+            g_assocConf         = reinterpret_cast<AssocTeamInt_t>(dlsym(h, "_Z22TeamData_GetConferencePK8TEAMDATA"));
+            g_assocGamesBack    = reinterpret_cast<AssocTeamFloat_t>(dlsym(h, "_Z33TeamData_GetGamesBackInConferencePK8TEAMDATA"));
+            g_assocMatchupW     = reinterpret_cast<AssocMatchupInt_t>(dlsym(h, "_Z27MatchupData_GetNumberOfWinsPK8TEAMDATAS1_"));
+            g_assocMatchupL     = reinterpret_cast<AssocMatchupInt_t>(dlsym(h, "_Z29MatchupData_GetNumberOfLossesPK8TEAMDATAS1_"));
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
             g_getHomeScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetHomeTeamScorev"));
