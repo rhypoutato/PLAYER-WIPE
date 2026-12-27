@@ -1878,7 +1878,7 @@ static void hooked_EvtHandlerOob(void* player, uint32_t flags) {
     if (g_origEvtHandlerOob) g_origEvtHandlerOob(player, flags);
 }
 static const char* hooked_QtrReturnOverlayName(void* self) {
-    if (g_sb.inQuarterBreak || g_eq.active || g_eqPending) return "";
+    if (g_cfg.qtrBanners) return "";
     return g_origQtrReturnOvl ? g_origQtrReturnOvl(self) : "";
 }
 
@@ -3735,6 +3735,22 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                                  reinterpret_cast<void**>(&g_origQtrRetEnter),
                                  reinterpret_cast<void*>(&vtable_QtrRetExit),
                                  reinterpret_cast<void**>(&g_origQtrRetExit));
+            // Also patch GetOverlayName directly in _ZTV20QUARTER_RETURN_STATE (virtual call bypasses PLT)
+            void* vtQtrRet = dlsym(h, "_ZTV20QUARTER_RETURN_STATE");
+            void* fnQtrOvl = dlsym(h, "_ZN20QUARTER_RETURN_STATE14GetOverlayNameEv");
+            if (vtQtrRet && fnQtrOvl && IsMapped(vtQtrRet, 24 * sizeof(void*))) {
+                void** vt = reinterpret_cast<void**>(vtQtrRet);
+                for (int i = 0; i < 24; ++i) {
+                    if (vt[i] == fnQtrOvl) {
+                        if (!g_origQtrReturnOvl) g_origQtrReturnOvl = reinterpret_cast<QtrOverlayName_t>(fnQtrOvl);
+                        void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(&vt[i]) & ~(page - 1));
+                        if (mprotect(start, page, PROT_READ | PROT_WRITE) == 0) {
+                            __atomic_store_n(&vt[i], reinterpret_cast<void*>(&hooked_QtrReturnOverlayName), __ATOMIC_SEQ_CST);
+                            ++p3;
+                        }
+                    }
+                }
+            }
             if (p1 > 0 || p2 > 0 || p3 > 0) {
                 g_qtrVtablePatched = true;
                 LOGI("patched quarter break vtables start=%d sub=%d ret=%d", p1, p2, p3);
