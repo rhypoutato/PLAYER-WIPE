@@ -157,6 +157,26 @@ static AssocTeamFloat_t    g_assocGamesBack    = nullptr;
 static AssocMatchupInt_t   g_assocMatchupW     = nullptr;
 static AssocMatchupInt_t   g_assocMatchupL     = nullptr;
 
+static int LookupNbaConferenceByAbbrev(const char* abbrev) {
+    if (!abbrev || !abbrev[0]) return -1;
+    // Returns 0 = EAST, 1 = WEST (exact 30-team NBA table; avoids inverted engine enum)
+    static const char* kEast[] = {
+        "ATL", "BOS", "BKN", "BRK", "CHA", "CHO", "CHI", "CLE",
+        "DET", "IND", "MIA", "MIL", "NYK", "ORL", "PHI", "TOR", "WAS", "WSH"
+    };
+    for (const char* e : kEast) {
+        if (strcasecmp(abbrev, e) == 0) return 0;
+    }
+    static const char* kWest[] = {
+        "DAL", "DEN", "GSW", "HOU", "LAC", "LAL", "MEM", "MIN",
+        "NOP", "NOH", "OKC", "PHX", "PHO", "POR", "SAC", "SAS", "UTA"
+    };
+    for (const char* w : kWest) {
+        if (strcasecmp(abbrev, w) == 0) return 1;
+    }
+    return -1;
+}
+
 static void UpdateAssocState(double now) {
     static double s_lastAssocPoll = -10.0;
     static const void* s_lastHome = nullptr;
@@ -184,7 +204,9 @@ static void UpdateAssocState(double now) {
 
     auto fillTeam = [&](SbAssocTeam& dst, const void* team, const void* opp) {
         dst.valid = true;
-        if (g_assocConf) dst.conf = g_assocConf(team);
+        const int exactConf = LookupNbaConferenceByAbbrev(team == away ? g_sb.away.abbrev : g_sb.home.abbrev);
+        if (exactConf >= 0) dst.conf = exactConf;
+        else if (g_assocConf) dst.conf = (g_assocConf(team) == 0) ? 1 : 0;
         if (g_assocConfRank) {
             int rk = 0; bool tied = false;
             g_assocConfRank(team, &rk, &tied);

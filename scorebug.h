@@ -1307,11 +1307,42 @@ inline void Scorebug_DrawNbcDrawer(ImDrawList* dl, float sw, double now,
             dl->AddText(condFont, nmFs, ImVec2(bx0, by0 + bH + 5.0f * u),
                         sb_detail::WithAlpha(IM_COL32(250, 252, 255, 255), slide), nmUp);
         }
+    } else if (g_sb.drawerMode == SB_DRAWER_BIO && g_sb.bioPlayer.valid) {
+        // NBC basket-made drawer: [Portrait] FULL NAME · POS (+18% readable scale)
+        sb_detail::DrawCenteredText(dl, condFont, 26.0f * u, ImVec2(x0 + w * 0.5f, y0 + hdrH * 0.5f),
+                                    sb_detail::WithAlpha(IM_COL32(252, 253, 255, 255), slide), teamUp);
+        const float pSz = bodyH - 4.0f * u;
+        const float px0 = x0 + 18.0f * u;
+        const float py0 = y1 - pSz;
+        sb_detail::DrawPortrait(dl, g_sb.bioPlayer, ImVec2(px0, py0), ImVec2(px0 + pSz, y1), 0.0f,
+                                IM_COL32(255, 255, 255, 0), false, slide);
+
+        char fullNm[80];
+        if (g_sb.bioPlayer.firstName[0] && g_sb.bioPlayer.lastName[0])
+            std::snprintf(fullNm, sizeof(fullNm), "%s %s", g_sb.bioPlayer.firstName, g_sb.bioPlayer.lastName);
+        else
+            std::snprintf(fullNm, sizeof(fullNm), "%s", g_sb.bioPlayer.lastName[0] ? g_sb.bioPlayer.lastName : "PLAYER");
+        char fullUp[80]; sb_detail::UpperCopy(fullUp, sizeof(fullUp), fullNm);
+
+        char metaBuf[48];
+        if (g_sb.bioPlayer.pos[0])
+            std::snprintf(metaBuf, sizeof(metaBuf), "#%d  |  %s", g_sb.bioPlayer.jersey, g_sb.bioPlayer.pos);
+        else
+            std::snprintf(metaBuf, sizeof(metaBuf), "#%d", g_sb.bioPlayer.jersey);
+
+        const float tx0 = px0 + pSz + 18.0f * u;
+        const float maxTW = (x0 + w - 22.0f * u) - tx0;
+        const float nFs = sb_detail::FitFontSize(condFont, 36.0f * u, 20.0f * u, fullUp, maxTW);
+        dl->AddText(condFont, nFs, ImVec2(tx0, y0 + hdrH + 8.0f * u),
+                    sb_detail::WithAlpha(IM_COL32(252, 253, 255, 255), slide), fullUp);
+        const float mFs = sb_detail::FitFontSize(condFont, 24.0f * u, 16.0f * u, metaBuf, maxTW);
+        dl->AddText(condFont, mFs, ImVec2(tx0, y0 + hdrH + 8.0f * u + nFs + 2.0f * u),
+                    sb_detail::WithAlpha(IM_COL32(214, 222, 236, 245), slide), metaBuf);
     } else {
         const char* hdr = (g_sb.drawerMode == SB_DRAWER_INSIGHT && g_sb.insHeader[0]) ? g_sb.insHeader : teamUp;
         const char* l1  = (g_sb.drawerMode == SB_DRAWER_INSIGHT) ? g_sb.insLine1 : g_sb.bioPlayer.lastName;
         const char* l2  = (g_sb.drawerMode == SB_DRAWER_INSIGHT) ? g_sb.insLine2 : "";
-        sb_detail::DrawCenteredText(dl, condFont, 23.0f * u, ImVec2(x0 + w * 0.5f, y0 + hdrH * 0.5f),
+        sb_detail::DrawCenteredText(dl, condFont, 27.0f * u, ImVec2(x0 + w * 0.5f, y0 + hdrH * 0.5f),
                                     sb_detail::WithAlpha(IM_COL32(252, 253, 255, 255), slide), hdr);
         auto drawStatRow = [&](const char* line, float ry, float cellH, float maxFs, ImU32 txtCol) {
             if (!line || !line[0]) return;
@@ -1661,8 +1692,8 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     sb_detail::DrawScoreTransition(dl, nbcScoreFont, hScX0, inY0, hScW, inH,
                                    g_sb.home.score, homeNum, g_sb.burstPts, g_sb.burstOldScore, hFrame, scale * 1.48f, true);
     if (g_sb.burstPts == 3) {
-        sb_detail::DrawThreeHand(dl, nbcScoreFont, aScX0 + aScW * 0.5f, yMid, topH, awayPri, awaySec, false, aFrame);
-        sb_detail::DrawThreeHand(dl, nbcScoreFont, hScX0 + hScW * 0.5f, yMid, topH, homePri, homeSec, true, hFrame);
+        sb_detail::DrawThreeHand(dl, condFont, aScX0 + aScW * 0.5f, yMid, topH, awayPri, awaySec, false, aFrame);
+        sb_detail::DrawThreeHand(dl, condFont, hScX0 + hScW * 0.5f, yMid, topH, homePri, homeSec, true, hFrame);
     }
 
     // Center glossy dark clock hub + frosted peacock fan + SOFTER condFont clock
@@ -1855,27 +1886,21 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     dl->AddRectFilled(ImVec2(x0, yMid), ImVec2(x0 + sbW, yBot), IM_COL32(36, 40, 48, 250), pillR, ImDrawFlags_RoundCornersBottom);
     dl->AddLine(ImVec2(x0 + 8.0f * u, yMid), ImVec2(x0 + sbW - 8.0f * u, yMid), IM_COL32(236, 240, 246, 170), 1.4f * u);
 
-    // 7 crisp thick white timeout dashes + F:X tucked inside pill curves
-    for (int i = 0; i < 7; ++i) {
-        const float ax = x0 + 96.0f * u + i * 28.0f * u;
-        dl->AddRectFilled(ImVec2(ax, yMid + 10.0f * u), ImVec2(ax + 20.0f * u, yMid + 15.5f * u),
-                          (i < g_sb.away.timeoutsLeft) ? IM_COL32(250, 252, 255, 248) : IM_COL32(255, 255, 255, 48), 1.0f * u);
-        const float hx = x0 + sbW - 96.0f * u - (i + 1) * 28.0f * u;
-        dl->AddRectFilled(ImVec2(hx + 8.0f * u, yMid + 10.0f * u), ImVec2(hx + 28.0f * u, yMid + 15.5f * u),
-                          (i < g_sb.home.timeoutsLeft) ? IM_COL32(250, 252, 255, 248) : IM_COL32(255, 255, 255, 48), 1.0f * u);
-    }
-    char aF[20], hF[20];
-    std::snprintf(aF, sizeof(aF), "F:%d", g_sb.away.fouls);
-    std::snprintf(hF, sizeof(hF), "F:%d", g_sb.home.fouls);
-    const float fFs = 24.0f * u; // larger readable F:X at 720p
+    // 7 crisp timeout dashes anchored to outer edges (green area) — frees center blue area for record!
     const float stripCy = (yMid + yBot) * 0.5f;
-    dl->AddText(condFont, fFs, ImVec2(x0 + 38.0f * u, stripCy - fFs * 0.50f), IM_COL32(244, 247, 252, 245), aF);
-    const ImVec2 hfsz = condFont->CalcTextSizeA(fFs, FLT_MAX, 0.0f, hF);
-    dl->AddText(condFont, fFs, ImVec2(x0 + sbW - 38.0f * u - hfsz.x, stripCy - fFs * 0.50f), IM_COL32(244, 247, 252, 245), hF);
+    const float toW = 22.0f * u, toGap = 6.0f * u, toH = 6.0f * u;
+    for (int i = 0; i < 7; ++i) {
+        const float ax = x0 + 36.0f * u + i * (toW + toGap);
+        dl->AddRectFilled(ImVec2(ax, stripCy - toH * 0.5f), ImVec2(ax + toW, stripCy + toH * 0.5f),
+                          (i < g_sb.away.timeoutsLeft) ? IM_COL32(250, 252, 255, 248) : IM_COL32(255, 255, 255, 50), 1.5f * u);
+        const float hx = x0 + sbW - 36.0f * u - (i + 1) * toW - i * toGap;
+        dl->AddRectFilled(ImVec2(hx, stripCy - toH * 0.5f), ImVec2(hx + toW, stripCy + toH * 0.5f),
+                          (i < g_sb.home.timeoutsLeft) ? IM_COL32(250, 252, 255, 248) : IM_COL32(255, 255, 255, 50), 1.5f * u);
+    }
     if (g_assoc.valid && g_assoc.footerBanner[0]) {
-        const float maxW = std::max(80.0f * u, clkW + 140.0f * u);
-        const float aFs = sb_detail::FitFontSize(condFont, 25.0f * u, 16.0f * u, g_assoc.footerBanner, maxW);
-        sb_detail::DrawCenteredText(dl, condFont, aFs, ImVec2(centerX, stripCy), IM_COL32(250, 252, 255, 255), g_assoc.footerBanner);
+        const float innerSpan = (sbW - 500.0f * u);
+        const float aFs = sb_detail::FitFontSize(condFont, 31.0f * u, 18.0f * u, g_assoc.footerBanner, std::max(140.0f * u, innerSpan));
+        sb_detail::DrawCenteredText(dl, condFont, aFs, ImVec2(centerX, stripCy), IM_COL32(252, 253, 255, 255), g_assoc.footerBanner);
     }
 
     // Continuous 2-pass silver-metallic chrome bevel ring around entire capsule-pill
@@ -1900,9 +1925,9 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     // Scores (Barlow Condensed Bold — dark on silver left cell, white on navy right cell)
     const ImU32 hNumCol = (sb_detail::Luminance(homePri) > 0.62f) ? IM_COL32(18, 22, 30, 255) : IM_COL32(252, 253, 255, 255);
     sb_detail::DrawScoreTransition(dl, condFont, clkL - scW, y0, scW, barH,
-                                   g_sb.away.score, IM_COL32(18, 20, 26, 255), g_sb.burstPts, g_sb.burstOldScore, aFrame, scale * 1.48f);
+                                   g_sb.away.score, IM_COL32(18, 20, 26, 255), g_sb.burstPts, g_sb.burstOldScore, aFrame, scale * 1.70f);
     sb_detail::DrawScoreTransition(dl, condFont, clkR, y0, scW, barH,
-                                   g_sb.home.score, hNumCol, g_sb.burstPts, g_sb.burstOldScore, hFrame, scale * 1.48f);
+                                   g_sb.home.score, hNumCol, g_sb.burstPts, g_sb.burstOldScore, hFrame, scale * 1.70f);
     if (g_sb.burstPts == 3) {
         sb_detail::DrawThreeHand(dl, condFont, clkL - scW * 0.5f, yMid, barH, awayPri, g_sb.away.secondary, false, aFrame);
         sb_detail::DrawThreeHand(dl, condFont, clkR + scW * 0.5f, yMid, barH, homePri, g_sb.home.secondary, true, hFrame);
@@ -2217,7 +2242,7 @@ inline void Scorebug_Draw2K25(ImDrawList* dl, float sw, float sh, double now,
             }
         }
         if (!drewInline && g_assoc.valid && g_assoc.footerBanner[0]) {
-            const float aFs = sb_detail::FitFontSize(condFont, 26.0f * scale, 15.0f * scale, g_assoc.footerBanner, (tkX1 - tkX0) - 24.0f * scale);
+            const float aFs = sb_detail::FitFontSize(condFont, 31.0f * scale, 17.0f * scale, g_assoc.footerBanner, (tkX1 - tkX0) - 20.0f * scale);
             sb_detail::DrawCenteredText(dl, condFont, aFs, ImVec2((tkX0 + tkX1) * 0.5f, cy),
                                         IM_COL32(246, 248, 252, 255), g_assoc.footerBanner);
         }
