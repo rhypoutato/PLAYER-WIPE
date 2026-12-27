@@ -2306,13 +2306,17 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
 static void vtable_QtrRetEnter(void* self) {
     if (g_ht.active) Halftime_Dismiss();
     if (g_eq.active) EndQuarter_Dismiss();
-    // Suppress stock START OF 2ND QTR bar and trigger our own banner immediately after huddle
-    const int q = (g_sb.quarter >= 2 && g_sb.quarter < 12) ? g_sb.quarter : 2;
+    // Only trigger Start-of-Quarter banner for real Q2+ transitions (never force q=2 on Q1/uninitialized load)
+    const int q = g_sb.quarter;
+    if (q < 2 || q >= 12) {
+        if (g_origQtrRetEnter) g_origQtrRetEnter(self);
+        return;
+    }
     QuarterReportData data{};
     const double now = MonotonicNowSec();
     bool needStart = false;
     pthread_mutex_lock(&g_wipeMutex);
-    if ((now - g_lastEqAt) > 2.5 && q >= 2) needStart = true;
+    if ((now - g_lastEqAt) > 2.5 && g_sb.inGame) needStart = true;
     pthread_mutex_unlock(&g_wipeMutex);
     if (needStart && CaptureReportSnapshot(q, data)) {
         data.isStart = true;
