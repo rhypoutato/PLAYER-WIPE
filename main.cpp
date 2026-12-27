@@ -29,6 +29,7 @@
 #include "title_card.h"
 #include "mod_menu.h"
 #include "sub_menu.h"
+#include "pause_menu.h"
 
 #define LOG_TAG "libpwipe"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -162,6 +163,13 @@ using GetPlayerPos_t       = int (*)(const void* pd);
 static GetUserTeam_t       g_getUserTeam       = nullptr;
 static GetUserTeamFlag_t   g_getUserTeamFlag   = nullptr;
 static GetPlayerPos_t      g_getPlayerPos      = nullptr;
+using PauseVoidFn_t        = void (*)(void* proc);
+using PauseBoolFn_t        = bool (*)();
+using PauseCallToFn_t      = void (*)(void* proc, int simTeam, bool full);
+static PauseVoidFn_t       g_pauseResume       = nullptr;
+static PauseBoolFn_t       g_pauseIsMain       = nullptr;
+static PauseBoolFn_t       g_pauseTimeoutOk    = nullptr;
+static PauseCallToFn_t     g_pauseCallTimeout  = nullptr;
 
 static int LookupNbaConferenceByAbbrev(const char* abbrev) {
     if (!abbrev || !abbrev[0]) return -1;
@@ -921,8 +929,7 @@ static bool ReadPlayerDataSnapshot(const void* pd, LiveScorerData& out) {
     }
 
     uint64_t raw58 = *reinterpret_cast<const uint64_t*>(bytes + 0x58);
-    const int engPos = g_getPlayerPos ? g_getPlayerPos(pd) : -1;
-    const char* pos = (engPos >= 0 && engPos <= 4) ? PositionLabel(static_cast<uint64_t>(engPos)) : PositionLabel((raw58 >> 8) & 0x7u);
+    const char* pos = PositionLabel((raw58 >> 8) & 0x7u);
     std::snprintf(out.posNum, sizeof(out.posNum), "%s | #%d", pos, jersey);
 
     out.pts = g_getPts ? g_getPts(pd) : 0;
@@ -3033,10 +3040,16 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (g_cfg.qtrBanners) EndQuarter_Draw();
         if (g_cfg.playerWipe) Wipe_Draw(gameWipeActive);
         {
-            const CachedTexture subLogo = g_sb.home.logoKey[0]
-                ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo")
+            const SbTeamInfo& subTm = (g_subMenu.teamIdx == 1) ? g_sb.away : g_sb.home;
+            const CachedTexture subLogo = subTm.logoKey[0]
+                ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
-            SubMenu_Draw(allowPill, kSubCallbacks, subLogo, g_sb.home.primary);
+            SubMenu_Draw(allowPill, kSubCallbacks, subLogo, subTm.primary);
+            if (g_cfg.pauseMenu) {
+                const CachedTexture pAway = g_sb.away.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
+                const CachedTexture pHome = g_sb.home.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
+                PauseMenu_Draw(pAway, pHome);
+            }
         }
         ModMenu_Draw(allowGear);
         if (kDebugMode) DrawDebugBar();
@@ -3323,6 +3336,10 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_getUserTeam       = reinterpret_cast<GetUserTeam_t>(dlsym(h, "_Z33GameMode_GetFirstUserSelectedTeamv"));
             g_getUserTeamFlag   = reinterpret_cast<GetUserTeamFlag_t>(dlsym(h, "_Z32GameMode_GetUserSelectedTeamFlagPK8TEAMDATA"));
             g_getPlayerPos      = reinterpret_cast<GetPlayerPos_t>(dlsym(h, "_Z27PlayerData_GetAwardPositionPK10PLAYERDATA"));
+            g_pauseResume       = reinterpret_cast<PauseVoidFn_t>(dlsym(h, "_Z31SlideOnNav_PauseMenu_ResumeGameP16PROCESS_INSTANCE"));
+            g_pauseIsMain       = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z25PauseMenu_IsMainPauseMenuv"));
+            g_pauseTimeoutOk    = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z26PauseMenu_IsTimeoutAllowedv"));
+            g_pauseCallTimeout  = reinterpret_cast<PauseCallToFn_t>(dlsym(h, "_Z21Simulator_CallTimeoutP16PROCESS_INSTANCE13SIM_TEAM_TYPE5_bool"));
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
             g_getHomeScore   = reinterpret_cast<GetScore_t>(dlsym(h, "_Z20REF_GetHomeTeamScorev"));

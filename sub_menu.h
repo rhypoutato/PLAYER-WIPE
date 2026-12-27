@@ -234,7 +234,7 @@ inline void SubMenu_DrawRow(ImDrawList* dl, ImFont* font, ImFont* bold,
     }
     // Right side: PF badge + stamina bar
     char pf[16];
-    std::snprintf(pf, sizeof(pf), "PF:%d", p.fouls);
+    std::snprintf(pf, sizeof(pf), "F:%d", p.fouls);
     if (!highlightNew) dl->AddText(font, 12.5f * s, ImVec2(x0 + w - 48.0f * s, y0 + 7.0f * s), IM_COL32(215, 222, 232, 255), pf);
     const float barW = 58.0f * s, barH = 5.0f * s;
     const float bx0 = x0 + w - barW - 8.0f * s, by0 = y0 + h - 12.0f * s;

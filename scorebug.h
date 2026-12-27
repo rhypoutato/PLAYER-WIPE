@@ -1331,13 +1331,16 @@ inline void Scorebug_DrawNbcDrawer(ImDrawList* dl, float sw, double now,
             std::snprintf(metaBuf, sizeof(metaBuf), "#%d", g_sb.bioPlayer.jersey);
 
         const float tx0 = px0 + pSz + 18.0f * u;
-        const float maxTW = (x0 + w - 22.0f * u) - tx0;
-        const float nFs = sb_detail::FitFontSize(condFont, 36.0f * u, 20.0f * u, fullUp, maxTW);
-        dl->AddText(condFont, nFs, ImVec2(tx0, y0 + hdrH + 8.0f * u),
+        const float tx1 = x0 + w - 22.0f * u;
+        const float rowCy = y0 + hdrH + bodyH * 0.50f;
+        const float mFs = 34.0f * u;
+        const float mW  = condFont->CalcTextSizeA(mFs, FLT_MAX, 0.0f, metaBuf).x;
+        const float maxNameW = std::max(120.0f * u, (tx1 - mW - 22.0f * u) - tx0);
+        const float nFs = sb_detail::FitFontSize(condFont, 36.0f * u, 20.0f * u, fullUp, maxNameW);
+        dl->AddText(condFont, nFs, ImVec2(tx0, rowCy - nFs * 0.50f),
                     sb_detail::WithAlpha(IM_COL32(252, 253, 255, 255), slide), fullUp);
-        const float mFs = sb_detail::FitFontSize(condFont, 24.0f * u, 16.0f * u, metaBuf, maxTW);
-        dl->AddText(condFont, mFs, ImVec2(tx0, y0 + hdrH + 8.0f * u + nFs + 2.0f * u),
-                    sb_detail::WithAlpha(IM_COL32(214, 222, 236, 245), slide), metaBuf);
+        dl->AddText(condFont, mFs, ImVec2(tx1 - mW, rowCy - mFs * 0.50f),
+                    sb_detail::WithAlpha(IM_COL32(226, 232, 244, 255), slide), metaBuf);
     } else {
         const char* hdr = (g_sb.drawerMode == SB_DRAWER_INSIGHT && g_sb.insHeader[0]) ? g_sb.insHeader : teamUp;
         const char* l1  = (g_sb.drawerMode == SB_DRAWER_INSIGHT) ? g_sb.insLine1 : g_sb.bioPlayer.lastName;
@@ -1886,20 +1889,39 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     dl->AddRectFilled(ImVec2(x0, yMid), ImVec2(x0 + sbW, yBot), IM_COL32(36, 40, 48, 250), pillR, ImDrawFlags_RoundCornersBottom);
     dl->AddLine(ImVec2(x0 + 8.0f * u, yMid), ImVec2(x0 + sbW - 8.0f * u, yMid), IM_COL32(236, 240, 246, 170), 1.4f * u);
 
-    // 7 crisp timeout dashes anchored to outer edges (green area) — frees center blue area for record!
+    // Sportsnet layout: team records in outer yellow zones (+25% font), 7 timeout bars in inner blue zones, banner centered!
     const float stripCy = (yMid + yBot) * 0.5f;
-    const float toW = 22.0f * u, toGap = 6.0f * u, toH = 6.0f * u;
+    auto fmtShortRec = [](const SbAssocTeam& t, char* out, size_t n) {
+        if (!g_assoc.valid || !t.valid) { out[0] = '\0'; return; }
+        if (t.l10W >= 0 && t.l10L >= 0) std::snprintf(out, n, "%d-%d", t.l10W, t.l10L);
+        else if (t.winPct >= 0.0f)      std::snprintf(out, n, ".%03d", static_cast<int>(t.winPct * 1000.0f + 0.5f));
+        else out[0] = '\0';
+    };
+    char aRec[20] = {}, hRec[20] = {};
+    fmtShortRec(g_assoc.away, aRec, sizeof(aRec));
+    fmtShortRec(g_assoc.home, hRec, sizeof(hRec));
+    const float recFs = 30.0f * u; // +25% bold record filling outer yellow edge
+    if (aRec[0]) {
+        sb_detail::DrawCenteredText(dl, condFont, recFs, ImVec2(x0 + 62.0f * u, stripCy),
+                                    IM_COL32(252, 253, 255, 255), aRec);
+    }
+    if (hRec[0]) {
+        sb_detail::DrawCenteredText(dl, condFont, recFs, ImVec2(x0 + sbW - 62.0f * u, stripCy),
+                                    IM_COL32(252, 253, 255, 255), hRec);
+    }
+    // 7 timeout dashes tucked cleanly in inner blue zones
+    const float toW = 19.0f * u, toGap = 5.0f * u, toH = 5.8f * u;
     for (int i = 0; i < 7; ++i) {
-        const float ax = x0 + 36.0f * u + i * (toW + toGap);
+        const float ax = x0 + 118.0f * u + i * (toW + toGap);
         dl->AddRectFilled(ImVec2(ax, stripCy - toH * 0.5f), ImVec2(ax + toW, stripCy + toH * 0.5f),
                           (i < g_sb.away.timeoutsLeft) ? IM_COL32(250, 252, 255, 248) : IM_COL32(255, 255, 255, 50), 1.5f * u);
-        const float hx = x0 + sbW - 36.0f * u - (i + 1) * toW - i * toGap;
+        const float hx = x0 + sbW - 118.0f * u - (i + 1) * toW - i * toGap;
         dl->AddRectFilled(ImVec2(hx, stripCy - toH * 0.5f), ImVec2(hx + toW, stripCy + toH * 0.5f),
                           (i < g_sb.home.timeoutsLeft) ? IM_COL32(250, 252, 255, 248) : IM_COL32(255, 255, 255, 50), 1.5f * u);
     }
     if (g_assoc.valid && g_assoc.footerBanner[0]) {
-        const float innerSpan = (sbW - 500.0f * u);
-        const float aFs = sb_detail::FitFontSize(condFont, 31.0f * u, 18.0f * u, g_assoc.footerBanner, std::max(140.0f * u, innerSpan));
+        const float innerSpan = (sbW - 620.0f * u);
+        const float aFs = sb_detail::FitFontSize(condFont, 27.0f * u, 16.0f * u, g_assoc.footerBanner, std::max(140.0f * u, innerSpan));
         sb_detail::DrawCenteredText(dl, condFont, aFs, ImVec2(centerX, stripCy), IM_COL32(252, 253, 255, 255), g_assoc.footerBanner);
     }
 
@@ -2242,7 +2264,21 @@ inline void Scorebug_Draw2K25(ImDrawList* dl, float sw, float sh, double now,
             }
         }
         if (!drewInline && g_assoc.valid && g_assoc.footerBanner[0]) {
-            const float aFs = sb_detail::FitFontSize(condFont, 31.0f * scale, 17.0f * scale, g_assoc.footerBanner, (tkX1 - tkX0) - 20.0f * scale);
+            char aRec[20] = {}, hRec[20] = {};
+            if (g_assoc.away.l10W >= 0 && g_assoc.away.l10L >= 0) std::snprintf(aRec, sizeof(aRec), "%d-%d", g_assoc.away.l10W, g_assoc.away.l10L);
+            if (g_assoc.home.l10W >= 0 && g_assoc.home.l10L >= 0) std::snprintf(hRec, sizeof(hRec), "%d-%d", g_assoc.home.l10W, g_assoc.home.l10L);
+            const float recFs = 26.0f * scale;
+            const float sideW = (aRec[0] || hRec[0]) ? 78.0f * scale : 0.0f;
+            if (aRec[0]) {
+                sb_detail::DrawCenteredText(dl, condFont, recFs, ImVec2(tkX0 + sideW * 0.5f + 6.0f * scale, cy),
+                                            IM_COL32(250, 204, 21, 255), aRec);
+            }
+            if (hRec[0]) {
+                sb_detail::DrawCenteredText(dl, condFont, recFs, ImVec2(tkX1 - sideW * 0.5f - 6.0f * scale, cy),
+                                            IM_COL32(250, 204, 21, 255), hRec);
+            }
+            const float midAvail = (tkX1 - tkX0) - sideW * 2.0f - 24.0f * scale;
+            const float aFs = sb_detail::FitFontSize(condFont, 28.0f * scale, 16.0f * scale, g_assoc.footerBanner, std::max(80.0f * scale, midAvail));
             sb_detail::DrawCenteredText(dl, condFont, aFs, ImVec2((tkX0 + tkX1) * 0.5f, cy),
                                         IM_COL32(246, 248, 252, 255), g_assoc.footerBanner);
         }

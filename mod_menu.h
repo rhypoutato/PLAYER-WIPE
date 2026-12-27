@@ -18,6 +18,7 @@ struct ModConfig {
     bool halftime    = true;
     bool playerWipe  = true;
     bool subMenu     = true;
+    bool pauseMenu   = true;
     bool compactMode = false;
     int  scorebugStyle = 0; // 0 = 2K27, 1 = NBC Peacock, 2 = Sportsnet, 3 = 2K25 Ribbon
 };
@@ -63,6 +64,7 @@ inline void ModCfg_Save() {
             "halftime=%d\n"
             "playerWipe=%d\n"
             "subMenu=%d\n"
+            "pauseMenu=%d\n"
             "compactMode=%d\n"
             "scorebugStyle=%d\n",
             g_cfg.scorebug ? 1 : 0,
@@ -74,6 +76,7 @@ inline void ModCfg_Save() {
             g_cfg.halftime ? 1 : 0,
             g_cfg.playerWipe ? 1 : 0,
             g_cfg.subMenu ? 1 : 0,
+            g_cfg.pauseMenu ? 1 : 0,
             g_cfg.compactMode ? 1 : 0,
             std::clamp(g_cfg.scorebugStyle, 0, 3));
         std::fclose(f);
@@ -100,6 +103,7 @@ inline void ModCfg_Load() {
         else if (std::strcmp(k, "halftime") == 0)    g_cfg.halftime = b;
         else if (std::strcmp(k, "playerWipe") == 0)  g_cfg.playerWipe = b;
         else if (std::strcmp(k, "subMenu") == 0)     g_cfg.subMenu = b;
+        else if (std::strcmp(k, "pauseMenu") == 0)   g_cfg.pauseMenu = b;
         else if (std::strcmp(k, "compactMode") == 0) g_cfg.compactMode = b;
         else if (std::strcmp(k, "scorebugStyle") == 0) g_cfg.scorebugStyle = std::clamp(v, 0, 3);
     }
