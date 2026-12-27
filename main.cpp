@@ -1714,61 +1714,99 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
 }
 
 struct PendingSubEntry {
-    int         teamIdx = 0;
-    int         apiTeam = 1;
-    const void* outPd   = nullptr;
-    const void* inPd    = nullptr;
+    int         teamIdx   = 0;
+    int         apiTeam   = 1;
+    const void* outPd     = nullptr;
+    const void* inPd      = nullptr;
     char        inName[32]{};
+    double      queuedAt  = 0.0;
+    double      lastTryAt = 0.0;
 };
 static std::vector<PendingSubEntry> g_pendingSubs;
 
 static void SubMenu_FlushPendingWhistleSub() {
     if (g_pendingSubs.empty() || !g_subSetPending) return;
-    const bool deadBall = g_deadBallFlag.exchange(false);
-    const bool allowed  = g_subAreAllowed ? g_subAreAllowed() : false;
-    if (!deadBall && !allowed) return; // fire on next dead ball (OOB/foul/violation/timeout) OR whistle
+    const double now      = ImGui::GetTime();
+    const bool   deadBall = g_deadBallFlag.exchange(false);
+    const bool   allowed  = g_subAreAllowed ? g_subAreAllowed() : false;
 
+    // 1) Read both teams' current 5-man lineups & drop entries that are confirmed IN or expired (>35s)
+    const void* line5Team[2][5]{};
+    bool okTeam[2] = {false, false};
     for (int apiTeam = 0; apiTeam <= 1; ++apiTeam) {
         const void* team = (apiTeam == 1) ? (g_getHomeTeam ? g_getHomeTeam() : nullptr)
                                           : (g_getAwayTeam ? g_getAwayTeam() : nullptr);
         if (!IsPlausiblePtr(team) || !g_getStarter) continue;
-        const void* line5[5]{};
         bool ok5 = true;
         for (int i = 0; i < 5; ++i) {
-            line5[i] = g_getStarter(team, i);
-            if (!IsPlausiblePtr(line5[i])) { ok5 = false; break; }
+            line5Team[apiTeam][i] = g_getStarter(team, i);
+            if (!IsPlausiblePtr(line5Team[apiTeam][i])) { ok5 = false; break; }
         }
-        if (!ok5) continue;
+        okTeam[apiTeam] = ok5;
+    }
+
+    size_t writeIdx = 0;
+    for (size_t k = 0; k < g_pendingSubs.size(); ++k) {
+        PendingSubEntry& q = g_pendingSubs[k];
+        if (q.queuedAt <= 0.0) q.queuedAt = now;
+        bool confirmedIn = false;
+        if (q.apiTeam >= 0 && q.apiTeam <= 1 && okTeam[q.apiTeam] && q.inPd) {
+            for (int i = 0; i < 5; ++i) {
+                if (line5Team[q.apiTeam][i] == q.inPd) { confirmedIn = true; break; }
+            }
+        }
+        const bool expired = (now - q.queuedAt) > 35.0;
+        if (confirmedIn) {
+            g_subMenu.highlightInPd = q.inPd;
+            std::snprintf(g_subMenu.highlightName, sizeof(g_subMenu.highlightName), "%s", q.inName);
+            g_subMenu.highlightUntil = now + 6.0;
+            g_subMenu.lastRefreshAt = 0.0;
+            LOGI("dead-ball sub CONFIRMED: %s IN (apiTeam=%d)", q.inName, q.apiTeam);
+            continue;
+        }
+        if (expired) {
+            LOGI("dead-ball sub expired: %s (apiTeam=%d)", q.inName, q.apiTeam);
+            continue;
+        }
+        if (writeIdx != k) g_pendingSubs[writeIdx] = q;
+        ++writeIdx;
+    }
+    g_pendingSubs.resize(writeIdx);
+    if (g_pendingSubs.empty()) return;
+
+    // 2) Only submit when dead ball hit, engine allows subs, OR short retry timer elapsed (free-throw walk-up)
+    bool anyRetryDue = false;
+    for (const auto& q : g_pendingSubs) {
+        if (now - q.lastTryAt >= 0.25) { anyRetryDue = true; break; }
+    }
+    if (!deadBall && !allowed && !anyRetryDue) return;
+
+    for (int apiTeam = 0; apiTeam <= 1; ++apiTeam) {
+        if (!okTeam[apiTeam]) continue; // keep queued; do NOT drop!
+        const void* desired[5]{};
+        for (int i = 0; i < 5; ++i) desired[i] = line5Team[apiTeam][i];
         bool anyChange = false;
-        const void* lastInPd = nullptr;
-        char lastInName[32]{};
-        for (const auto& q : g_pendingSubs) {
+        for (auto& q : g_pendingSubs) {
             if (q.apiTeam != apiTeam) continue;
             for (int i = 0; i < 5; ++i) {
-                if (line5[i] == q.outPd && q.inPd) {
-                    line5[i] = q.inPd;
+                if (desired[i] == q.outPd && q.inPd) {
+                    desired[i] = q.inPd;
                     anyChange = true;
-                    lastInPd = q.inPd;
-                    std::snprintf(lastInName, sizeof(lastInName), "%s", q.inName);
+                    q.lastTryAt = now;
                     break;
                 }
             }
         }
         if (anyChange) {
             if (g_subSetAuto) g_subSetAuto(false, apiTeam);
-            g_subSetPending(apiTeam, line5);
-            if (g_subApplyPending) g_subApplyPending(apiTeam);
-            if (lastInPd) {
-                g_subMenu.highlightInPd = lastInPd;
-                std::snprintf(g_subMenu.highlightName, sizeof(g_subMenu.highlightName), "%s", lastInName);
-                g_subMenu.highlightUntil = ImGui::GetTime() + 6.0;
+            g_subSetPending(apiTeam, desired);
+            if (g_subApplyPending && (deadBall || allowed)) {
+                g_subApplyPending(apiTeam);
             }
-            g_subMenu.lastRefreshAt = 0.0;
-            LOGI("dead-ball sub applied: %s IN (apiTeam=%d, deadBall=%d, allowed=%d)",
-                 lastInName, apiTeam, deadBall ? 1 : 0, allowed ? 1 : 0);
+            LOGI("dead-ball sub submitted/retried (apiTeam=%d, deadBall=%d, allowed=%d, pending=%zu)",
+                 apiTeam, deadBall ? 1 : 0, allowed ? 1 : 0, g_pendingSubs.size());
         }
     }
-    g_pendingSubs.clear();
 }
 
 static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const SubPlayerRow& inP, SubMenuState& st) {
@@ -1778,10 +1816,12 @@ static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const Sub
     if (g_subSetAuto) g_subSetAuto(false, apiTeam); // keep CPU auto-sub from undoing user sub
 
     PendingSubEntry entry{};
-    entry.teamIdx = teamIdx;
-    entry.apiTeam = apiTeam;
-    entry.outPd   = outP.pd;
-    entry.inPd    = inP.pd;
+    entry.teamIdx   = teamIdx;
+    entry.apiTeam   = apiTeam;
+    entry.outPd     = outP.pd;
+    entry.inPd      = inP.pd;
+    entry.queuedAt  = ImGui::GetTime();
+    entry.lastTryAt = 0.0;
     std::snprintf(entry.inName, sizeof(entry.inName), "%s", inP.lastName);
     g_pendingSubs.push_back(entry);
 
