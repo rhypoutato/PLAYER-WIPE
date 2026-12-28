@@ -11,7 +11,7 @@
 #include <utility>
 
 static constexpr double kTitleCardDelay = 0.00;
-static constexpr double kTitleCardSec   = 2.00; // v27.14: zero dead delay + crisp 2.0s PLAYER MATCHUP
+static constexpr double kTitleCardSec   = 3.60; // v27.17: longer readable PLAYER MATCHUP card
 
 struct TitleCardState {
     bool       active = false;
@@ -402,7 +402,7 @@ inline void TitleCard_Draw() {
 // =========================================================================
 // TIP-OFF BAR
 // =========================================================================
-static constexpr double kTipOffBarSec = 2.2;
+static constexpr double kTipOffBarSec = 3.8; // v27.17: longer readable TIP-OFF bar
 
 struct TipOffBarState {
     bool       active = false;

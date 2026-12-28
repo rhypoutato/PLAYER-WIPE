@@ -77,3 +77,11 @@ Static delimiter balance verified (`{}=0`, `()=0`, `[]=0`) on all 7 files. **Not
 - Added `2.0s` delay (`g_titleBarDelayUntil`) on `early` `NBA 2K27 TIP-OFF` bar so it skips the `00:11–00:12` black loading fade-in and covers the scoreboard intro.
 - Gated `obs_PregameBreakHuddleEnter` on `g_lineupShownForGame` so `PLAYER MATCHUP` can never fire before `STARTING 5`.
 - Fixed rotated `"STARTING 5"` vertical label padding in `starting_lineup.h` (`bodyH - 156.0f`, `0.88f`, `0.48f` center) so `"ST"` no longer clips.
+
+## v27.17 (Process_PushTo Sub-Menus + Instant Replay Fix + Longer Title Card)
+- Verified via `pause_check.txt`: `OptionsMenu_SwitchTo_GameRules` (`0xee361c`) calls `Process_PopSwitchTo`.
+- Switched sub-menus (`GAME SETTINGS`, `CONTROLLER`, `TOUCH CONTROLS`, `CHOOSE SIDE`, `INSTANT REPLAY`, `TEAM STATS`, `BOX SCORE`) to `Process_PushTo` (`_Z14Process_PushToP16PROCESS_INSTANCEPK4MENU`, `0x00f47384`) so `PauseMenu_Main` stays intact on the stack.
+- Kept `Process_PopSwitchTo` for `CAMERA` (`CameraMenu`) and `VIDEO SETTINGS` (`OptionsMenu_VideoSettings`) — both proven working.
+- Removed buggy direct call to `InstantReplay_Game_InitMenu` (`0xe3420c`, init callback, not a launcher) and switched `INSTANT REPLAY` to launch `InstantReplayMenu` (`0x2730b00`) directly.
+- Reset `g_pauseMenu.inOptions = false` and `g_pauseMenu.showStats = false` on launch.
+- Increased title card durations in `title_card.h`: `kTitleCardSec = 3.60s`, `kTipOffBarSec = 3.8s`.

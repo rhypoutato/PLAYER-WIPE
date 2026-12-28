@@ -188,6 +188,7 @@ static PauseVoidFn_t       g_pauseGameFn       = nullptr;
 static PausePopupFn_t      g_pausePopupFn      = nullptr;
 static PausePopupFn_t      g_pausePushCascadeFn = nullptr;
 static PausePopupFn_t      g_procPopSwitchTo   = nullptr;
+static PausePopupFn_t      g_procPushTo        = nullptr;
 static const void*         g_menuBoxScoreInGame = nullptr;
 static const void*         g_menuPauseTeamStats = nullptr;
 static const void*         g_menuOptionsGamePlay = nullptr;
@@ -2229,61 +2230,64 @@ static void PauseMenu_OpenSubsCb() {
     g_subMenu.open = true;
     SubMenu_RefreshCb(g_subMenu);
 }
-static bool LaunchStockPauseMenu(const void* menu) {
-    if (!menu || !g_pauseProc || !g_procPopSwitchTo) return false;
+static bool LaunchStockPauseMenu(const void* menu, bool usePush = false) {
+    void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc;
+    if (!menu || !proc) return false;
+    PausePopupFn_t fn = usePush ? (g_procPushTo ? g_procPushTo : g_procPopSwitchTo)
+                                : (g_procPopSwitchTo ? g_procPopSwitchTo : g_procPushTo);
+    if (!fn) return false;
     g_pauseSubScreenActive = true;
     g_pauseMenu.dismissed  = true;
-    g_procPopSwitchTo(g_pauseProc, menu);
+    g_pauseMenu.inOptions  = false;
+    g_pauseMenu.showStats  = false;
+    fn(proc, menu);
     return true;
 }
 static void PauseMenu_OpenCameraCb() {
-    if (LaunchStockPauseMenu(g_menuCamera)) return;
+    if (LaunchStockPauseMenu(g_menuCamera, false)) return; // proven working with PopSwitchTo
     g_pauseMenu.dismissed = true;
 }
 static void PauseMenu_OpenTeamStatsCb() {
-    if (LaunchStockPauseMenu(g_menuPauseTeamStats)) return;
+    if (LaunchStockPauseMenu(g_menuPauseTeamStats, true)) return;
     g_pauseMenu.dismissed = true;
 }
 static void PauseMenu_OptionItemCb(int optIdx) {
     switch (optIdx) {
         case 0: // GAME SETTINGS (Difficulty, Quarter Length, Sliders)
-            if (LaunchStockPauseMenu(g_menuOptionsGamePlay)) return;
+            if (LaunchStockPauseMenu(g_menuOptionsGamePlay, true)) return;
             g_modMenu.open = true;
             return;
         case 1: // GAME RULES (Shot Clock, OOB, Backcourt, Fouls)
-            if (g_switchGameRules && g_pauseProc) {
+            if (g_switchGameRules && (g_pauseProc || g_lastPauseProc)) {
                 g_pauseSubScreenActive = true;
                 g_pauseMenu.dismissed  = true;
-                g_switchGameRules(g_pauseProc, nullptr);
+                g_pauseMenu.inOptions  = false;
+                g_pauseMenu.showStats  = false;
+                g_switchGameRules(g_pauseProc ? g_pauseProc : g_lastPauseProc, nullptr);
                 return;
             }
-            if (LaunchStockPauseMenu(g_menuOptionsGameRules)) return;
+            if (LaunchStockPauseMenu(g_menuOptionsGameRules, true)) return;
             break;
         case 2: // CONTROLLER
-            if (LaunchStockPauseMenu(g_menuControllerCfg)) return;
+            if (LaunchStockPauseMenu(g_menuControllerCfg, true)) return;
             break;
         case 3: // TOUCH CONTROLS
-            if (LaunchStockPauseMenu(g_menuAdvControls)) return;
+            if (LaunchStockPauseMenu(g_menuAdvControls, true)) return;
             break;
         case 4: // CHOOSE SIDE
-            if (LaunchStockPauseMenu(g_menuChooseSide)) return;
+            if (LaunchStockPauseMenu(g_menuChooseSide, true)) return;
             break;
         case 5: // CAMERA
             PauseMenu_OpenCameraCb();
             return;
         case 6: // VIDEO SETTINGS
-            if (LaunchStockPauseMenu(g_menuOptionsVideo)) return;
+            if (LaunchStockPauseMenu(g_menuOptionsVideo, false)) return; // proven working with PopSwitchTo
             break;
         case 7: // PRESENTATION (in-house 8-ch live audio mixer)
             g_pauseMenu.inAudio = true;
             return;
-        case 8: // INSTANT REPLAY
-            if (g_instantReplayInit && g_pauseProc) {
-                g_pauseMenu.dismissed = true;
-                g_instantReplayInit(g_pauseProc);
-                return;
-            }
-            if (LaunchStockPauseMenu(g_menuInstantReplay)) return;
+        case 8: // INSTANT REPLAY (direct InstantReplayMenu; do NOT call InstantReplay_Game_InitMenu directly!)
+            if (LaunchStockPauseMenu(g_menuInstantReplay, true)) return;
             break;
         default:
             break;
@@ -2310,7 +2314,7 @@ static void PauseMenu_OpenPauseCb() {
     if (g_evtPauseStart) g_evtPauseStart();
 }
 static void PauseMenu_OpenBoxScoreCb() {
-    if (LaunchStockPauseMenu(g_menuBoxScoreInGame)) return;
+    if (LaunchStockPauseMenu(g_menuBoxScoreInGame, true)) return;
     g_pauseMenu.dismissed = true;
 }
 static const PauseMenuCallbacks kPauseCallbacks = {
@@ -3829,6 +3833,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pausePopupFn      = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z26SlideOnNav_PauseMenu_PopupP16PROCESS_INSTANCEPK4MENU"));
             g_pausePushCascadeFn = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z37SlideOnNav_PauseMenu_PushPauseCascadeP16PROCESS_INSTANCEPK4MENU"));
             g_procPopSwitchTo   = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z19Process_PopSwitchToP16PROCESS_INSTANCEPK4MENU"));
+            g_procPushTo        = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z14Process_PushToP16PROCESS_INSTANCEPK4MENU"));
             g_menuBoxScoreInGame = dlsym(h, "BoxScoreMenu_InGame");
             g_menuPauseTeamStats = dlsym(h, "PauseTeamStatsMenu");
             g_menuOptionsGamePlay = dlsym(h, "OptionsMenu_GamePlay");
