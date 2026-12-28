@@ -12,9 +12,9 @@ extern ImFont* g_sbCondFont;
 #include <cstdio>
 #include <cstring>
 
-static constexpr double kLineupTeamSec = 2.6;   // late (tip-off) trigger
-static constexpr double kLineupAwaySec = 2.6;   // away team duration (fits cleanly after 2.2s Titlecard)
-static constexpr double kLineupMaxSec  = 5.2;   // total: 2.6s away + 2.6s home = 7.4s with Titlecard
+static constexpr double kLineupTeamSec = 1.8;   // v27.14: crisp 1.8s per team
+static constexpr double kLineupAwaySec = 1.8;   // away team duration
+static constexpr double kLineupMaxSec  = 3.6;   // total: 1.8s away + 1.8s home = 3.6s
 
 struct LineupPlayer {
     char     firstName[32];

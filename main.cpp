@@ -191,6 +191,7 @@ static const void*         g_menuBoxScoreInGame = nullptr;
 static const void*         g_menuOptionsGamePlay = nullptr;
 static const void*         g_menuOptionsPresentation = nullptr;
 static void*               g_lastPauseProc     = nullptr;
+static bool                g_pauseSubScreenActive = false;
 // Safe 4-byte atomic runtime NOP toggle at Menu_CommonDraw bl 0xf2e4f0 (leaves sigx_app @ 0xf3462c untouched)
 // v27.8: zero .text mprotect at startup (keeps auto-load 100% healthy).
 // Sites are patched lazily on demand with immediate PROT_READ|PROT_EXEC restore.
@@ -2234,6 +2235,7 @@ static void PauseMenu_OptionItemCb(int optIdx) {
     }
     if (optIdx == 1) {
         if (g_pausePopupFn && g_pauseProc && g_menuOptionsGamePlay) {
+            g_pauseSubScreenActive = true;
             g_pausePopupFn(g_pauseProc, g_menuOptionsGamePlay);
             return;
         }
@@ -2272,16 +2274,16 @@ static void PauseMenu_StepAudioVolCb(int ch, int delta) {
     if (g_gameUpdateAudio)   g_gameUpdateAudio();
 }
 static void PauseMenu_OpenPauseCb() {
-    if (g_evtPauseStart) {
-        g_evtPauseStart();
+    if (g_pauseGameFn && IsPlausiblePtr(g_lastPauseProc)) {
+        g_pauseSubScreenActive = false;
+        g_pauseGameFn(g_lastPauseProc);
         return;
     }
-    if (g_pauseGameFn && IsPlausiblePtr(g_lastPauseProc)) {
-        g_pauseGameFn(g_lastPauseProc);
-    }
+    if (g_evtPauseStart) g_evtPauseStart();
 }
 static void PauseMenu_OpenBoxScoreCb() {
     if (g_pausePopupFn && g_pauseProc && g_menuBoxScoreInGame) {
+        g_pauseSubScreenActive = true;
         g_pausePopupFn(g_pauseProc, g_menuBoxScoreInGame);
         return;
     }
@@ -2470,12 +2472,14 @@ static void UpdateStockOverlay2DVisibility(bool wantHide) {
 static void hooked_PauseMainInit(void* proc) {
     g_pauseProc = proc;
     g_lastPauseProc = proc;
+    g_pauseSubScreenActive = false;
     PauseMenu_ResetDismiss();
     SetSbPaused(true);
     if (g_origPauseMainInit) g_origPauseMainInit(proc);
 }
 static void hooked_PauseMainDeinit(void* proc) {
     if (g_pauseProc == proc) g_pauseProc = nullptr;
+    g_pauseSubScreenActive = false;
     SetSbPaused(false);
     if (g_origPauseMainDeinit) g_origPauseMainDeinit(proc);
 }
@@ -3361,7 +3365,9 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             const CachedTexture subLogo = subTm.logoKey[0]
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
-            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed;
+            if (!g_sb.isPaused) g_pauseSubScreenActive = false;
+            const bool onStockSubScreen = g_pauseSubScreenActive && g_pauseIsMain && !g_pauseIsMain();
+            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed && !onStockSubScreen;
             const bool inMatchState = g_sb.inGame || g_sb.inQuarterBreak || g_sb.quarter >= 2 ||
                                       g_ht.active || g_eq.active || g_title.active || g_lineup.active || g_tipoff.active;
             const bool hideStockOvl2D = inMatchState && !g_sb.isPaused;
