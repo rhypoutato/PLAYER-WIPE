@@ -245,7 +245,7 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
     }
     if (g_subMenu.open || g_modMenu.open) {
         g_pauseMenu.touchDown = false;
-        return false;
+        return true;
     }
 
     const ImVec2 sz = ImGui::GetIO().DisplaySize;

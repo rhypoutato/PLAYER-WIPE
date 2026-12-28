@@ -1964,6 +1964,9 @@ static void SubFillRow(SubPlayerRow& row, const void* pd) {
 }
 
 static void SubMenu_RefreshCb(SubMenuState& st) {
+    // Remember picked players by pointer: rows can reorder on reload
+    const void* outPd = st.selOut >= 0 ? st.court[st.selOut].pd : nullptr;
+    const void* inPd  = st.selIn >= 0 && st.selIn < static_cast<int>(st.bench.size()) ? st.bench[st.selIn].pd : nullptr;
     // Auto-lock Subs Menu to the user-controlled team (home=0, away=1 in UI)
     const void* homeTm = g_getHomeTeam ? g_getHomeTeam() : nullptr;
     const void* awayTm = g_getAwayTeam ? g_getAwayTeam() : nullptr;
@@ -2032,6 +2035,9 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
         }
         st.benchCount = static_cast<int>(st.bench.size());
     }
+    st.selOut = st.selIn = -1;
+    for (int i = 0; i < kSubMaxCourt; ++i) if (outPd && st.court[i].pd == outPd) st.selOut = i;
+    for (int i = 0; i < static_cast<int>(st.bench.size()); ++i) if (inPd && st.bench[i].pd == inPd) st.selIn = i;
 }
 
 struct PendingSubEntry {
@@ -2194,6 +2200,7 @@ static void PauseMenu_ResumeCb() {
 static void PauseMenu_TimeoutCb() {
     if (g_pauseTimeoutOk && !g_pauseTimeoutOk()) return;
     if (g_pauseCallTimeout && g_pauseProc) {
+        SubMenu_RefreshCb(g_subMenu); // detects the user's team
         const int simTeam = (g_subMenu.teamIdx == 1) ? 1 : 0;
         g_pauseCallTimeout(g_pauseProc, simTeam, true);
     }
@@ -2212,7 +2219,7 @@ static void PauseMenu_OptionItemCb(int optIdx) {
         // Direct 1-tap native Game Rules / Settings screen when available, else ModMenu drawer
         if (g_switchGameRules && g_pauseProc) {
             g_pauseMenu.dismissed = true;
-            g_switchGameRules(g_pauseProc, nullptr);
+            g_switchGameRules(g_pauseProc, s_dummySubItem);
         } else {
             g_modMenu.open = true;
         }
