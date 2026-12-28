@@ -688,6 +688,7 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
     sb_detail::DrawCenteredText(dl, wf, 16.5f * s, ImVec2(L.resX0 + L.resW * 0.5f, L.resY0 + L.resH * 0.5f),
                                 showBack ? kGold : kWhite, showBack ? "BACK" : "RESUME");
 }
+
 inline bool PauseMenu_HandleNbaButtonTouch(float tx, float ty, int action, const PauseMenuCallbacks& cb) {
     if (!g_pauseMenu.nbaBtnShown || g_sb.isPaused || g_modMenu.open || g_subMenu.open) return false;
     if (tx < g_pauseMenu.nbaBtnX0 || tx > g_pauseMenu.nbaBtnX1 ||
@@ -722,7 +723,6 @@ inline void PauseMenu_DrawNbaButton(bool allowShow, const CachedTexture& nbaLogo
     if (nbaLogo.id != 0) {
         wipe_detail::DrawLogoNormalized(dl, nbaLogo, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, btnH * 0.78f, 1.0f);
     } else {
-        // Fallback crisp pause bars if nba.png is missing
         const ImU32 kW = IM_COL32(250, 252, 255, 240);
         const float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
         dl->AddRectFilled(ImVec2(cx - 7.0f * s, cy - 10.0f * s), ImVec2(cx - 2.0f * s, cy + 10.0f * s), kW, 1.5f * s);

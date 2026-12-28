@@ -212,6 +212,13 @@ struct AudioChannelSyms {
     AudioVoidFn_t     dec;
 };
 static AudioChannelSyms    g_audioCh[8]        = {};
+static AudioVoidFn_t       g_globalUpdateAudio = nullptr;
+static AudioVoidFn_t       g_gameUpdateAudio   = nullptr;
+using SwitchMenuFn_t       = void (*)(void* proc, const void* sub);
+using QueryQuitFn_t        = void (*)(void* proc, int quitType);
+static SwitchMenuFn_t      g_switchGameRules   = nullptr;
+static SwitchMenuFn_t      g_switchPres        = nullptr;
+static QueryQuitFn_t       g_queryQuitConsent  = nullptr;
 // Safe zeroed dummy MENU_NAVIGATION_SUBITEM buffer (prevents 0x2c SIGSEGV when launching directly)
 alignas(16) static uint8_t s_dummySubItem[256] = {};
 static void*               g_pauseProc         = nullptr;
@@ -1070,7 +1077,6 @@ static void TriggerLineup(const char* event, bool early) {
     if (g_getHomeScore() != 0 || g_getAwayScore() != 0) return;
 
     pthread_mutex_lock(&g_wipeMutex);
-    // Reset per-game flags if starting a fresh game (>120s since last pregame/tipoff)
     if (t - g_lineupAt > 120.0) {
         g_titleShownForGame  = false;
         g_lineupShownForGame = false;
@@ -1098,7 +1104,6 @@ static void TriggerLineup(const char* event, bool early) {
         g_lineupDismiss     = false;
         g_tipOffDismiss     = true;
     } else {
-        // Tip-off handoff: close title_card cleanly and trigger STARTING 5 (no self-blocking recent check!)
         g_titlePending       = false;
         g_titleDismiss       = true;
         g_lineupShownForGame = true;
@@ -1746,9 +1751,9 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
         else if (pdA && knownA && awayA == foulIsAway) { pd = pdA; slot = slotA; }
     }
     if (!pd) {
-        // Prefer altPtr when available since EvtGame_*Foul often passes (fouled, fouler)
-        if (pdB) { pd = pdB; slot = slotB; }
-        else if (pdA) { pd = pdA; slot = slotA; }
+        // Prefer primary violator/fouler arg (pdA) when team foul delta hasn't ticked yet
+        if (pdA) { pd = pdA; slot = slotA; }
+        else if (pdB) { pd = pdB; slot = slotB; }
     }
 
     if (pd && slot.valid && g_getPlayerFouls) {
@@ -2218,12 +2223,16 @@ static void PauseMenu_OpenCameraCb() {
 }
 static void PauseMenu_OptionItemCb(int optIdx) {
     if (optIdx == 0) {
-        // In-house Game Settings drawer renders cleanly ON TOP of A3-V2
-        g_modMenu.open = true;
+        // Direct 1-tap native Game Rules / Settings screen when available, else ModMenu drawer
+        if (g_switchGameRules && g_pauseProc) {
+            g_pauseMenu.dismissed = true;
+            g_switchGameRules(g_pauseProc, nullptr);
+        } else {
+            g_modMenu.open = true;
+        }
         return;
     }
     if (optIdx == 1) {
-        // Direct GAMEPLAY options menu launch via SlideOnNav_PauseMenu_Popup
         if (g_pausePopupFn && g_pauseProc && g_menuOptionsGamePlay) {
             g_pausePopupFn(g_pauseProc, g_menuOptionsGamePlay);
             return;
@@ -2232,7 +2241,6 @@ static void PauseMenu_OptionItemCb(int optIdx) {
         return;
     }
     if (optIdx == 2) {
-        // Controller has no standalone MENU* descriptor; safely reveal stock menu.
         g_pauseMenu.dismissed = true;
         return;
     }
@@ -2260,6 +2268,8 @@ static void PauseMenu_StepAudioVolCb(int ch, int delta) {
     if (ch < 0 || ch >= 8) return;
     if (delta > 0 && g_audioCh[ch].inc) g_audioCh[ch].inc();
     else if (delta < 0 && g_audioCh[ch].dec) g_audioCh[ch].dec();
+    if (g_globalUpdateAudio) g_globalUpdateAudio();
+    if (g_gameUpdateAudio)   g_gameUpdateAudio();
 }
 static void PauseMenu_OpenPauseCb() {
     if (g_evtPauseStart) {
@@ -2283,7 +2293,7 @@ static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_OpenSubsCb,
     &PauseMenu_OptionItemCb,
     &PauseMenu_OpenCameraCb,
-    nullptr, // Quit: dismisses A3-V2 to reveal stock Quit dialog
+    +[](){ if (g_queryQuitConsent && g_pauseProc) { g_pauseMenu.dismissed = true; g_queryQuitConsent(g_pauseProc, 2); } else { g_pauseMenu.dismissed = true; } }, // Direct 1-tap Quit consent dialog
     &PauseMenu_GetAudioVolCb,
     &PauseMenu_StepAudioVolCb,
     &PauseMenu_OpenPauseCb,
@@ -2870,7 +2880,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     LiveScorerData snap           = g_pendingData;
     g_pendingTrigger = false;
     if (g_titleDismiss) TitleCard_Dismiss();
-    if (g_titlePending && g_imguiInitialized) TitleCard_Trigger(g_lineupData, g_lineupEarly);
+    if (g_titlePending && g_imguiInitialized && g_cfg.tipOffBar) TipOff_Trigger(g_lineupData); // Reordered: 2K27 Title Card FIRST
     if (g_imguiInitialized) g_titlePending = false;
     g_titleDismiss = false;
     if (g_lineupDismiss) Lineup_Dismiss();
@@ -2878,7 +2888,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     if (g_imguiInitialized) g_lineupPending = false;
     g_lineupDismiss = false;
     if (g_tipOffDismiss) TipOff_Dismiss();
-    if (g_tipOffPending && g_imguiInitialized) TipOff_Trigger(g_lineupData);
+    if (g_tipOffPending && g_imguiInitialized) TitleCard_Trigger(g_lineupData, g_lineupEarly); // Reordered: PLAYER MATCHUP after Starting 5
     if (g_imguiInitialized) g_tipOffPending = false;
     g_tipOffDismiss = false;
     if (g_eqDismiss) EndQuarter_Dismiss();
@@ -2930,10 +2940,10 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ModCfg_Load();
     }
 
-    // Detect Starting Five finishing cleanly -> fire lower-third 0:59 Tip-Off bar once per game
-    if (g_lineupWasActive && !g_lineup.active && !g_tipOffShownForGame && !g_ht.active && !g_eq.active && g_cfg.tipOffBar) {
+    // Detect Starting Five finishing cleanly -> fire PLAYER MATCHUP (TitleCard) once per game
+    if (g_lineupWasActive && !g_lineup.active && !g_tipOffShownForGame && !g_ht.active && !g_eq.active) {
         g_tipOffShownForGame = true;
-        TipOff_Trigger(g_lineupData);
+        TitleCard_Trigger(g_lineupData, false);
     }
     g_lineupWasActive = g_lineup.active;
 
@@ -3685,22 +3695,29 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                 g_audioCh[idx].inc = reinterpret_cast<AudioVoidFn_t>(dlsym(h, incSym));
                 g_audioCh[idx].dec = reinterpret_cast<AudioVoidFn_t>(dlsym(h, decSym));
             };
-            loadAud(0, "_Z31GlobalData_GetCommentatorVolumev",
-                       "_Z31GlobalData_IncCommentatorVolumev", "_Z31GlobalData_DecCommentatorVolumev");
-            loadAud(1, "_Z32GlobalData_GetSoundEffectsVolumev",
-                       "_Z32GlobalData_IncSoundEffectsVolumev", "_Z32GlobalData_DecSoundEffectsVolumev");
-            loadAud(2, "_Z25GlobalData_GetCrowdVolumev",
-                       "_Z25GlobalData_IncCrowdVolumev", "_Z25GlobalData_DecCrowdVolumev");
-            loadAud(3, "_Z22GlobalData_GetPAVolumev",
-                       "_Z22GlobalData_IncPAVolumev", "_Z22GlobalData_DecPAVolumev");
+            // Verified via options_dis.txt: InGameOrFEOption_* writes GameData [x8+0xc40..0xc64],
+            // which GlobalData_UpdateAudioSlider() copies into the live audio engine when Game_IsInProgress().
+            loadAud(0, "_Z37InGameOrFEOption_GetCommentatorVolumev",
+                       "_Z37InGameOrFEOption_IncCommentatorVolumev", "_Z37InGameOrFEOption_DecCommentatorVolumev");
+            loadAud(1, "_Z38InGameOrFEOption_GetSoundEffectsVolumev",
+                       "_Z38InGameOrFEOption_IncSoundEffectsVolumev", "_Z38InGameOrFEOption_DecSoundEffectsVolumev");
+            loadAud(2, "_Z31InGameOrFEOption_GetCrowdVolumev",
+                       "_Z31InGameOrFEOption_IncCrowdVolumev", "_Z31InGameOrFEOption_DecCrowdVolumev");
+            loadAud(3, "_Z28InGameOrFEOption_GetPAVolumev",
+                       "_Z28InGameOrFEOption_IncPAVolumev", "_Z28InGameOrFEOption_DecPAVolumev");
             loadAud(4, "_Z27GlobalData_GetPAMusicVolumev",
                        "_Z27GlobalData_IncPAMusicVolumev", "_Z27GlobalData_DecPAMusicVolumev");
-            loadAud(5, "_Z30GlobalData_GetBeatsMusicVolumev",
-                       "_Z30GlobalData_IncBeatsMusicVolumev", "_Z30GlobalData_DecBeatsMusicVolumev");
-            loadAud(6, "_Z25GlobalData_GetSmackVolumev",
-                       "_Z25GlobalData_IncSmackVolumev", "_Z25GlobalData_DecSmackVolumev");
-            loadAud(7, "_Z29GlobalData_GetMenuMusicVolumev",
-                       "_Z29GlobalData_IncMenuMusicVolumev", "_Z29GlobalData_DecMenuMusicVolumev");
+            loadAud(5, "_Z36InGameOrFEOption_GetBeatsMusicVolumev",
+                       "_Z36InGameOrFEOption_IncBeatsMusicVolumev", "_Z36InGameOrFEOption_DecBeatsMusicVolumev");
+            loadAud(6, "_Z31InGameOrFEOption_GetSmackVolumev",
+                       "_Z31InGameOrFEOption_IncSmackVolumev", "_Z31InGameOrFEOption_DecSmackVolumev");
+            loadAud(7, "_Z35InGameOrFEOption_GetMenuMusicVolumev",
+                       "_Z35InGameOrFEOption_IncMenuMusicVolumev", "_Z35InGameOrFEOption_DecMenuMusicVolumev");
+            g_globalUpdateAudio = reinterpret_cast<AudioVoidFn_t>(dlsym(h, "_Z28GlobalData_UpdateAudioSliderv"));
+            g_gameUpdateAudio   = reinterpret_cast<AudioVoidFn_t>(dlsym(h, "_Z26GameData_UpdateAudioSliderv"));
+            g_switchGameRules   = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z30OptionsMenu_SwitchTo_GameRulesP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
+            g_switchPres        = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z33OptionsMenu_SwitchTo_PresentationP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
+            g_queryQuitConsent  = reinterpret_cast<QueryQuitFn_t>(dlsym(h, "_Z28OnlineMenus_QueryQuitConsentP16PROCESS_INSTANCE28ONLINE_MENUS_QUERY_QUIT_TYPE"));
 
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
