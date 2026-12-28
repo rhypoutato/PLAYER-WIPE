@@ -183,6 +183,8 @@ static PauseMenuItemFn_t   g_optCameraFn       = nullptr;
 static PauseMenuItemFn_t   g_optControllerFn   = nullptr;
 static PauseMenuItemFn_t   g_optControlsFn     = nullptr;
 // Safe 4-byte atomic runtime NOP toggle at Menu_CommonDraw bl 0xf2e4f0 (leaves sigx_app @ 0xf3462c untouched)
+// A/B test toggle (v27.7): false disables .text mprotect + Menu_CommonDraw NOP
+static constexpr bool kEnableCommonDrawNop = false;
 static uint32_t* g_commonDrawCallSite = nullptr;
 static bool      g_commonDrawPatched  = false;
 static constexpr uint32_t kCommonDrawOrigWord = 0x97ffe792u; // bl 0xf2e4f0
@@ -3558,7 +3560,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
 
             // Verified Menu_CommonDraw bl 0xf2e4f0 call site (0xf346a8, word 0x97ffe792)
             // Leaves sigx_app patch @ 0xf3462c untouched; safe no-op on other APKs.
-            if (!g_commonDrawCallSite && g_pauseIsMain) {
+            if (kEnableCommonDrawNop && !g_commonDrawCallSite && g_pauseIsMain) {
                 Dl_info pdi{};
                 if (dladdr(reinterpret_cast<void*>(g_pauseIsMain), &pdi) && pdi.dli_fbase) {
                     auto* site = reinterpret_cast<uint32_t*>(reinterpret_cast<uintptr_t>(pdi.dli_fbase) + 0xf346a8u);
