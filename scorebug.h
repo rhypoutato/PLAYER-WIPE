@@ -1820,7 +1820,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     // Subtle 1px silver outer hairline so dark teams pop off dark seats
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + sbW, yBot), IM_COL32(226, 232, 240, 100), outerR, 0, 1.2f * scale);
 
-    Scorebug_DrawNbcDrawer(dl, sw, now, coreY, coreW, awayLogo, homeLogo, scale * 0.90f, scale, condFont);
+    Scorebug_DrawNbcDrawer(dl, sw, now, y0, sbW, awayLogo, homeLogo, scale * 0.90f, scale, condFont);
     Scorebug_DrawToast(dl, sw, sh, now);
 }
 
@@ -2865,6 +2865,6 @@ inline void Scorebug_Draw() {
                 IM_COL32(255, 255, 255, 36), rad, 0, 1.0f);
 
     // Phase 3: Top-right Foul / Violation toast
-    Scorebug_DrawNbcDrawer(dl, sw, now, y0, sbW, awayLogo, homeLogo, scale * 0.90f, scale, condFont);
+    Scorebug_DrawNbcDrawer(dl, sw, now, coreY, coreW, awayLogo, homeLogo, scale * 0.90f, scale, condFont);
     Scorebug_DrawToast(dl, sw, sh, now);
 }
