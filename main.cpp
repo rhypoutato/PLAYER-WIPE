@@ -193,6 +193,7 @@ static constexpr uint32_t kArm64NopWord       = 0xd503201fu; // nop
 // Game_DrawCommon2D Test-B sites (hide EOQ/SOQ/halftime/titlecard; auto-restore during live play)
 static constexpr uintptr_t kDraw2DOffsets[3] = { 0x157da8cu, 0x157da90u, 0x157daacu };
 static uint32_t  g_draw2DOrigWords[3]  = { 0, 0, 0 };
+static constexpr uint32_t kDraw2DExpected[3] = { 0x97d84c31u, 0x97d8ee1cu, 0x97d84ce1u };
 static bool      g_draw2DOrigSaved     = false;
 static bool      g_draw2DPatched       = false;
 using AudioVoidFn_t        = void (*)();
@@ -2422,7 +2423,7 @@ static void UpdateStockOverlay2DVisibility(bool wantHide) {
         if (!wantHide) return;
         for (int i = 0; i < 3; ++i) {
             auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kDraw2DOffsets[i]);
-            if (!IsMapped(site, 4)) return;
+            if (!IsMapped(site, 4) || *site != kDraw2DExpected[i]) return;
             g_draw2DOrigWords[i] = *site;
         }
         g_draw2DOrigSaved = true;
@@ -2508,7 +2509,7 @@ using SetTexNonThreadSafe_t = void (*)(void* self, void* tex, int flag);
 static SetTexNonThreadSafe_t g_origSetTexNTS = nullptr;
 
 static void hooked_SetTextureNonThreadSafe(void* self, void* tex, int flag) {
-    if (!IsPlausiblePtr(self) || !IsMapped(self, 0x28)) return;
+    if (!self) return;
     if (g_origSetTexNTS) g_origSetTexNTS(self, tex, flag);
 }
 
@@ -2518,7 +2519,7 @@ using VCStringGetLength_t = size_t (*)(const void* s);
 static VCStringGetLength_t g_origVCStringGetLength = nullptr;
 
 static size_t hooked_VCString_GetLength(const void* s) {
-    if (!IsPlausiblePtr(s) || !IsMapped(s, 2)) return 0;
+    if (!s) return 0;
     return g_origVCStringGetLength ? g_origVCStringGetLength(s) : 0;
 }
 
@@ -2721,12 +2722,12 @@ static void InitImGui(int width, int height) {
 
     ImFontConfig fontCfg;
     fontCfg.FontDataOwnedByAtlas = false;
-    fontCfg.OversampleH = 2;
+    fontCfg.OversampleH = 1;
     fontCfg.OversampleV = 2;
     fontCfg.PixelSnapH  = true;
 
     ImFontConfig displayCfg = fontCfg;
-    displayCfg.OversampleH = 2;
+    displayCfg.OversampleH = 1;
     displayCfg.OversampleV = 1;
 
     ImFont* hudFont = io.Fonts->AddFontFromMemoryTTF(
@@ -2747,7 +2748,7 @@ static void InitImGui(int width, int height) {
     g_wipeNarrowFont = narrowFont ? narrowFont : hudFont;
 
     g_wipeNameFont = io.Fonts->AddFontFromMemoryTTF(
-        const_cast<unsigned char*>(g_nameFontData), static_cast<int>(g_nameFontDataSize), 128.0f, &displayCfg);
+        const_cast<unsigned char*>(g_nameFontData), static_cast<int>(g_nameFontDataSize), 96.0f, &displayCfg);
 
     static const ImWchar kDigitRanges[] = { '0', '9', 0 }; // must outlive the atlas build
     g_wipeDigitFont = io.Fonts->AddFontFromMemoryTTF(
@@ -2827,6 +2828,22 @@ static void DrawDebugBar() {
     dl->AddText(font, fs, ImVec2(x, y), IM_COL32(0, 230, 118, 255), buf);
 }
 
+// Load starter portraits and team logos early, one per frame, so the first wipe does not stutter
+static int g_preloadStep = -1;
+static void PreloadWipeStep() {
+    if (g_preloadStep < 0) return;
+    const int i = g_preloadStep++;
+    if (i < 10) {
+        const LineupTeam& t = (i < 5) ? g_lineupData.away : g_lineupData.home;
+        Wipe_GetPortrait(kPwipeDir, kPwipeDirAlt, t.players[i % 5].portraitKey, "pw");
+    } else {
+        const LineupTeam& t = (i == 10) ? g_lineupData.away : g_lineupData.home;
+        Wipe_LoadTeamLogo(t.logoKey, t.teamName);
+        Wipe_LoadTeamLogo3D(t.logoKey, t.teamName);
+        if (i >= 11) g_preloadStep = -1;
+    }
+}
+
 static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     static thread_local bool t_inSwap = false;
     if (t_inSwap) {
@@ -2843,6 +2860,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     LiveScorerData snap           = g_pendingData;
     g_pendingTrigger = false;
     if (g_titleDismiss) TitleCard_Dismiss();
+    if ((g_titlePending || g_lineupPending) && g_imguiInitialized) g_preloadStep = 0;
     if (g_titlePending && g_imguiInitialized && g_cfg.tipOffBar) TipOff_Trigger(g_lineupData); // Reordered: 2K27 Title Card FIRST
     if (g_imguiInitialized) g_titlePending = false;
     g_titleDismiss = false;
@@ -2931,6 +2949,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ImGui::GetIO().DisplaySize = ImVec2(static_cast<float>(w), static_cast<float>(h));
         ImGui_ImplOpenGL3_NewFrame();
         ImGui::NewFrame();
+        if (g_cfg.playerWipe) PreloadWipeStep();
 
         if (doTrigger) {
             g_lastWipeAt = ImGui::GetTime();
@@ -3534,6 +3553,31 @@ static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t pag
 }
 
 
+// TEMP: records which MENU each screen opens, to wire the pause buttons. Remove after.
+using MenuSwitch_t = uintptr_t (*)(void* proc, const void* menu);
+static const char* const kMenuSyms[4] = {
+    "_Z16Process_SwitchToP16PROCESS_INSTANCEPK4MENU",
+    "_Z19Process_PopSwitchToP16PROCESS_INSTANCEPK4MENU",
+    "_Z26Process_ClearStackSwitchToP16PROCESS_INSTANCEPK4MENU",
+    "_Z28SlideOnNav_OptionsMenu_PopupP16PROCESS_INSTANCEPK4MENU",
+};
+static MenuSwitch_t g_origMenuSwitch[4] = {};
+template <int I>
+static uintptr_t hooked_MenuSwitch(void* proc, const void* menu) {
+    Dl_info di{};
+    const char* name = (menu && dladdr(menu, &di) && di.dli_sname) ? di.dli_sname : "?";
+    FILE* f = std::fopen("/sdcard/Android/data/com.t2ksports.nba2k20and/files/menu_log.txt", "a");
+    if (f) {
+        std::fprintf(f, "%d %s %p\n", I, name, menu);
+        std::fclose(f);
+    }
+    return g_origMenuSwitch[I] ? g_origMenuSwitch[I](proc, menu) : 0;
+}
+static void* const kMenuHooks[4] = {
+    reinterpret_cast<void*>(&hooked_MenuSwitch<0>), reinterpret_cast<void*>(&hooked_MenuSwitch<1>),
+    reinterpret_cast<void*>(&hooked_MenuSwitch<2>), reinterpret_cast<void*>(&hooked_MenuSwitch<3>),
+};
+
 static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
     const ElfW(Addr) base = info->dlpi_addr;
     if (reinterpret_cast<void*>(base) == self || !info->dlpi_name ||
@@ -4080,6 +4124,12 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_VCString_GetLength),
                              reinterpret_cast<void**>(&g_origVCStringGetLength), page)) {
                 LOGI("hooked VCString_GetLength in %s", info->dlpi_name);
+            }
+        } else if (std::strstr(name, "SwitchTo") || std::strstr(name, "OptionsMenu_Popup")) {
+            for (int m = 0; m < 4; ++m) {
+                if (std::strcmp(name, kMenuSyms[m]) == 0) {
+                    PatchGotSlot(slot, kMenuHooks[m], reinterpret_cast<void**>(&g_origMenuSwitch[m]), page);
+                }
             }
         } else if (!g_origAInputGetEvent && std::strcmp(name, "AInputQueue_getEvent") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_AInputQueue_getEvent),
