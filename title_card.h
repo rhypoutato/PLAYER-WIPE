@@ -1,6 +1,6 @@
 #pragma once
-// Custom 2K27 PLAYER MATCHUP Title Card (plays right before Starting Five)
-// Flow: 0.4s delay -> PLAYER MATCHUP (2.8s) -> Starting Five -> Tip-off / Game
+// Custom 2K27 Pregame Overlays: Tip-Off Title Card -> Starting Five -> PLAYER MATCHUP
+// Flow: 2K27 Title Card (TipOff_*) -> Starting Five (Lineup_*) -> PLAYER MATCHUP (TitleCard_*) -> Tip-off
 #include "halftime_report.h"
 #include <algorithm>
 #include <cctype>
@@ -203,7 +203,6 @@ inline void TitleCard_Draw() {
     const double elapsed = ImGui::GetTime() - g_title.start;
     if (elapsed < 0.0 || elapsed >= kTitleCardSec) {
         g_title.active = false;
-        Lineup_Trigger(g_title.lineupData, g_title.hold);
         return;
     }
     // Slight pre-reveal delay so tip-off camera/intro settles first
@@ -425,6 +424,8 @@ inline void TipOff_Dismiss() {
 }
 
 inline void TipOff_Trigger(const LineupData& data) {
+    TitleCard_Dismiss();
+    Lineup_Dismiss();
     g_tipoffTex     = {};
     g_tipoff.data   = data;
     g_tipoff.start  = ImGui::GetTime();

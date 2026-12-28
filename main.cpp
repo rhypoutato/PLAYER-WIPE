@@ -1092,6 +1092,7 @@ static void TriggerLineup(const char* event, bool early) {
     if (t - g_lineupAt > 120.0) {
         g_titleShownForGame  = false;
         g_lineupShownForGame = false;
+        g_tipOffShownForGame = false;
         g_lineupEarly        = false;
     }
     const bool alreadyShown = early ? g_titleShownForGame : g_lineupShownForGame;
@@ -2915,11 +2916,11 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     }
     g_titleDismiss = false;
     if (g_lineupDismiss) Lineup_Dismiss();
-    if (g_lineupPending && g_imguiInitialized) Lineup_Trigger(g_lineupData, g_lineupEarly);
+    if (g_lineupPending && g_imguiInitialized) { TipOff_Dismiss(); TitleCard_Dismiss(); Lineup_Trigger(g_lineupData, g_lineupEarly); }
     if (g_imguiInitialized) g_lineupPending = false;
     g_lineupDismiss = false;
     if (g_tipOffDismiss) TitleCard_Dismiss();
-    if (g_tipOffPending && g_imguiInitialized) TitleCard_Trigger(g_lineupData, g_lineupEarly); // Reordered: PLAYER MATCHUP after Starting 5
+    if (g_tipOffPending && g_imguiInitialized) { TipOff_Dismiss(); Lineup_Dismiss(); TitleCard_Trigger(g_lineupData, g_lineupEarly); } // Reordered: PLAYER MATCHUP after Starting 5
     if (g_imguiInitialized) g_tipOffPending = false;
     g_tipOffDismiss = false;
     if (g_eqDismiss) EndQuarter_Dismiss();
@@ -2977,9 +2978,11 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (g_lineup.active) Lineup_Dismiss();
         if (g_title.active)  TitleCard_Dismiss();
     }
-    // Detect Starting Five finishing cleanly -> fire PLAYER MATCHUP (TitleCard) once per game (only before live play)
-    if (g_lineupWasActive && !g_lineup.active && !g_tipOffShownForGame && !g_sb.inGame && !g_ht.active && !g_eq.active) {
+    // Detect Starting Five finishing cleanly -> fire PLAYER MATCHUP (TitleCard) once per game (unless live Q1 clock is already running)
+    const bool q1LiveTicking = g_sb.inGame && !g_sb.isPaused && g_sb.quarter == 1 && g_sb.hasClock && g_sb.clockSec < 60 && g_sb.clockSec > 0;
+    if (g_lineupWasActive && !g_lineup.active && !g_tipOffShownForGame && !q1LiveTicking && !g_ht.active && !g_eq.active) {
         g_tipOffShownForGame = true;
+        TipOff_Dismiss();
         TitleCard_Trigger(g_lineupData, false);
     }
     g_lineupWasActive = g_lineup.active;
@@ -3622,7 +3625,6 @@ static void obs_PregameLineup2DEnter(void* self) {
 static void obs_PregameLineup2DExit(void* self) {
     pthread_mutex_lock(&g_wipeMutex);
     g_lineupPending = false;
-    g_lineupDismiss = true;
     pthread_mutex_unlock(&g_wipeMutex);
     if (g_origPregameLineup2DExit) g_origPregameLineup2DExit(self);
 }
@@ -3633,7 +3635,6 @@ static void obs_PregameLineup3DEnter(void* self) {
 static void obs_PregameLineup3DExit(void* self) {
     pthread_mutex_lock(&g_wipeMutex);
     g_lineupPending = false;
-    g_lineupDismiss = true;
     pthread_mutex_unlock(&g_wipeMutex);
     if (g_origPregameLineup3DExit) g_origPregameLineup3DExit(self);
 }
@@ -3643,7 +3644,7 @@ static void obs_PregameBreakHuddleEnter(void* self) {
     g_titleDismiss  = true;
     g_lineupPending = false;
     g_lineupDismiss = true;
-    if (g_lineupShownForGame && !g_tipOffShownForGame && !g_sb.inGame) {
+    if (g_lineupShownForGame && !g_tipOffShownForGame) {
         g_tipOffShownForGame = true;
         g_tipOffDismiss      = false;
         g_tipOffPending      = true;
