@@ -1,0 +1,43 @@
+name: Build libpwipe.so (arm64-v8a)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch Dear ImGui and stb_image.h
+        run: |
+          if [ ! -d "imgui" ]; then
+            git clone --depth 1 --branch v1.91.8 https://github.com/ocornut/imgui.git imgui
+          fi
+          curl -sSL https://raw.githubusercontent.com/nothings/stb/master/stb_image.h -o stb_image.h
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27c
+
+      - name: Configure and build libpwipe.so
+        run: |
+          NDK_ROOT="${{ steps.setup-ndk.outputs.ndk-path }}"
+          cmake -S . -B build \
+            -DCMAKE_TOOLCHAIN_FILE="${NDK_ROOT}/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release -j
+
+      - name: Upload libpwipe.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: libpwipe-arm64-v8a
+          path: build/libpwipe.so
