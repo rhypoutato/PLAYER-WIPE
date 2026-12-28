@@ -183,12 +183,18 @@ static PauseMenuItemFn_t   g_optCameraFn       = nullptr;
 static PauseMenuItemFn_t   g_optControllerFn   = nullptr;
 static PauseMenuItemFn_t   g_optControlsFn     = nullptr;
 // Safe 4-byte atomic runtime NOP toggle at Menu_CommonDraw bl 0xf2e4f0 (leaves sigx_app @ 0xf3462c untouched)
-// A/B test toggle (v27.7): false disables .text mprotect + Menu_CommonDraw NOP
-static constexpr bool kEnableCommonDrawNop = false;
-static uint32_t* g_commonDrawCallSite = nullptr;
-static bool      g_commonDrawPatched  = false;
+// v27.8: zero .text mprotect at startup (keeps auto-load 100% healthy).
+// Sites are patched lazily on demand with immediate PROT_READ|PROT_EXEC restore.
+static uintptr_t g_gameBase            = 0;
+static uint32_t* g_commonDrawCallSite  = nullptr;
+static bool      g_commonDrawPatched   = false;
 static constexpr uint32_t kCommonDrawOrigWord = 0x97ffe792u; // bl 0xf2e4f0
 static constexpr uint32_t kArm64NopWord       = 0xd503201fu; // nop
+// Game_DrawCommon2D Test-B sites (hide EOQ/SOQ/halftime/titlecard; auto-restore during live play)
+static constexpr uintptr_t kDraw2DOffsets[3] = { 0x157da8cu, 0x157da90u, 0x157daacu };
+static uint32_t  g_draw2DOrigWords[3]  = { 0, 0, 0 };
+static bool      g_draw2DOrigSaved     = false;
+static bool      g_draw2DPatched       = false;
 using AudioVoidFn_t        = void (*)();
 using AudioGetFloatFn_t    = float (*)();
 struct AudioChannelSyms {
@@ -2356,13 +2362,56 @@ static void SetSbPaused(bool paused) {
     g_sbPendingPaused = paused;
     pthread_mutex_unlock(&g_wipeMutex);
 }
+static bool WriteTextWordSafe(uint32_t* site, uint32_t word) {
+    if (!site) return false;
+    const long page = sysconf(_SC_PAGESIZE);
+    const uintptr_t pStart = reinterpret_cast<uintptr_t>(site) & ~static_cast<uintptr_t>(page - 1);
+    if (mprotect(reinterpret_cast<void*>(pStart), static_cast<size_t>(page),
+                 PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        return false;
+    }
+    __atomic_store_n(site, word, __ATOMIC_RELEASE);
+    __builtin___clear_cache(reinterpret_cast<char*>(site),
+                            reinterpret_cast<char*>(site + 1));
+    mprotect(reinterpret_cast<void*>(pStart), static_cast<size_t>(page),
+             PROT_READ | PROT_EXEC);
+    return true;
+}
+
 static void UpdateStockPauseVisibility(bool wantHide) {
+    if (!g_gameBase) return;
+    if (!g_commonDrawCallSite && wantHide) {
+        auto* site = reinterpret_cast<uint32_t*>(g_gameBase + 0xf346a8u);
+        if (IsMapped(site, 4) && *site == kCommonDrawOrigWord) {
+            g_commonDrawCallSite = site;
+        } else {
+            return;
+        }
+    }
     if (!g_commonDrawCallSite || wantHide == g_commonDrawPatched) return;
     const uint32_t word = wantHide ? kArm64NopWord : kCommonDrawOrigWord;
-    __atomic_store_n(g_commonDrawCallSite, word, __ATOMIC_RELEASE);
-    __builtin___clear_cache(reinterpret_cast<char*>(g_commonDrawCallSite),
-                            reinterpret_cast<char*>(g_commonDrawCallSite + 1));
-    g_commonDrawPatched = wantHide;
+    if (WriteTextWordSafe(g_commonDrawCallSite, word)) {
+        g_commonDrawPatched = wantHide;
+    }
+}
+
+static void UpdateStockOverlay2DVisibility(bool wantHide) {
+    if (!g_gameBase || wantHide == g_draw2DPatched) return;
+    if (!g_draw2DOrigSaved) {
+        if (!wantHide) return;
+        for (int i = 0; i < 3; ++i) {
+            auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kDraw2DOffsets[i]);
+            if (!IsMapped(site, 4)) return;
+            g_draw2DOrigWords[i] = *site;
+        }
+        g_draw2DOrigSaved = true;
+    }
+    for (int i = 0; i < 3; ++i) {
+        auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kDraw2DOffsets[i]);
+        const uint32_t word = wantHide ? kArm64NopWord : g_draw2DOrigWords[i];
+        WriteTextWordSafe(site, word);
+    }
+    g_draw2DPatched = wantHide;
 }
 static void hooked_PauseMainInit(void* proc) {
     g_pauseProc = proc;
@@ -2843,7 +2892,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     const bool allowGear = (g_sb.isPaused || !g_sb.inGame) && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
     const bool allowPill = g_cfg.subMenu && g_sb.inGame && !g_sb.isPaused && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
     const bool sbWantDraw = g_cfg.scorebug && g_sb.inGame && !g_sb.isPaused && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active;
-    if (!g_commonDrawPatched && !kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
+    if (!g_commonDrawPatched && !g_draw2DPatched && !kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
         !g_tipoff.active && !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting && !sbWantDraw &&
         !allowGear && !allowPill && !g_modMenu.open && !g_subMenu.open) {
         EGLBoolean ok = CallNextSwap(dpy, surface);
@@ -3248,9 +3297,11 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             const CachedTexture subLogo = subTm.logoKey[0]
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
-            const bool hideStockPause = (g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed) ||
-                                        g_ht.active || g_eq.active || g_title.active;
+            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed &&
+                                        g_pauseIsMain && g_pauseIsMain();
+            const bool hideStockOvl2D = g_ht.active || g_eq.active || g_title.active;
             UpdateStockPauseVisibility(hideStockPause);
+            UpdateStockOverlay2DVisibility(hideStockOvl2D);
             if (g_cfg.pauseMenu) {
                 const CachedTexture pAway = g_sb.away.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
                 const CachedTexture pHome = g_sb.home.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
@@ -3560,19 +3611,12 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
 
             // Verified Menu_CommonDraw bl 0xf2e4f0 call site (0xf346a8, word 0x97ffe792)
             // Leaves sigx_app patch @ 0xf3462c untouched; safe no-op on other APKs.
-            if (kEnableCommonDrawNop && !g_commonDrawCallSite && g_pauseIsMain) {
+            // Only record base pointer at startup (no mprotect on .text -> keeps auto-load clean)
+            if (!g_gameBase && g_pauseIsMain) {
                 Dl_info pdi{};
                 if (dladdr(reinterpret_cast<void*>(g_pauseIsMain), &pdi) && pdi.dli_fbase) {
-                    auto* site = reinterpret_cast<uint32_t*>(reinterpret_cast<uintptr_t>(pdi.dli_fbase) + 0xf346a8u);
-                    if (*site == kCommonDrawOrigWord) {
-                        const long page = sysconf(_SC_PAGESIZE);
-                        const uintptr_t pStart = reinterpret_cast<uintptr_t>(site) & ~static_cast<uintptr_t>(page - 1);
-                        if (mprotect(reinterpret_cast<void*>(pStart), static_cast<size_t>(page),
-                                     PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
-                            g_commonDrawCallSite = site;
-                            LOGI("armed Menu_CommonDraw atomic NOP site @ %p", site);
-                        }
-                    }
+                    g_gameBase = reinterpret_cast<uintptr_t>(pdi.dli_fbase);
+                    LOGI("recorded game base @ %p for lazy pause/overlay toggle", reinterpret_cast<void*>(g_gameBase));
                 }
             }
 
