@@ -70,3 +70,10 @@ Static delimiter balance verified (`{}=0`, `()=0`, `[]=0`) on all 7 files. **Not
 - Expanded `pause_menu.h` Options dropdown to 9 verified items (clamped above bottom `RESUME`/`BACK` pill at 720p):
   `GAME SETTINGS`, `GAME RULES`, `CONTROLLER`, `TOUCH CONTROLS`, `CHOOSE SIDE`, `CAMERA`, `VIDEO SETTINGS`, `PRESENTATION` (in-house 8-ch mixer), `INSTANT REPLAY`.
 - Added 2nd-tap `TEAM STATS` direct launcher (`PauseTeamStatsMenu`) alongside `BOX SCORE` (`BoxScoreMenu_InGame`).
+
+## v27.16 (Sub-Screen Overlay Fix + Pregame Order & Delay Fix + STARTING 5 Clip Fix)
+- Fixed `LaunchStockPauseMenu()` and `g_switchGameRules` in `main.cpp` to set `g_pauseMenu.dismissed = true` immediately so opaque `arena_bg.png` never paints over native sub-screens (`GAME SETTINGS`, `GAME RULES`, `CONTROLLER`, `TOUCH CONTROLS`, `CHOOSE SIDE`, `CAMERA`, `VIDEO SETTINGS`, `TEAM STATS`, `BOX SCORE`, `INSTANT REPLAY`).
+- Added `!onStockSubScreen` double-guard before `PauseMenu_Draw()`.
+- Added `2.0s` delay (`g_titleBarDelayUntil`) on `early` `NBA 2K27 TIP-OFF` bar so it skips the `00:11–00:12` black loading fade-in and covers the scoreboard intro.
+- Gated `obs_PregameBreakHuddleEnter` on `g_lineupShownForGame` so `PLAYER MATCHUP` can never fire before `STARTING 5`.
+- Fixed rotated `"STARTING 5"` vertical label padding in `starting_lineup.h` (`bodyH - 156.0f`, `0.88f`, `0.48f` center) so `"ST"` no longer clips.

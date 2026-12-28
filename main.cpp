@@ -202,6 +202,7 @@ static const void*         g_menuInstantReplay = nullptr;
 static void*               g_lastPauseProc     = nullptr;
 static bool                g_pauseSubScreenActive = false;
 static bool                g_pregameObserversInstalled = false;
+static double              g_titleBarDelayUntil = 0.0;
 // Safe 4-byte atomic runtime NOP toggle at Menu_CommonDraw bl 0xf2e4f0 (leaves sigx_app @ 0xf3462c untouched)
 // v27.8: zero .text mprotect at startup (keeps auto-load 100% healthy).
 // Sites are patched lazily on demand with immediate PROT_READ|PROT_EXEC restore.
@@ -1108,12 +1109,13 @@ static void TriggerLineup(const char* event, bool early) {
     g_sbInGameSet     = true;
     g_sbPendingInGame = false;
     if (early) {
-        g_titleShownForGame = true;
-        g_titlePending      = true;
-        g_titleDismiss      = false;
-        g_lineupPending     = false;
-        g_lineupDismiss     = false;
-        g_tipOffDismiss     = true;
+        g_titleShownForGame  = true;
+        g_titlePending       = true;
+        g_titleDismiss       = false;
+        g_titleBarDelayUntil = t + 2.0; // skip 00:11-00:12 black loading fade-in
+        g_lineupPending      = false;
+        g_lineupDismiss      = false;
+        g_tipOffDismiss      = true;
     } else {
         g_titlePending       = false;
         g_titleDismiss       = true;
@@ -2230,6 +2232,7 @@ static void PauseMenu_OpenSubsCb() {
 static bool LaunchStockPauseMenu(const void* menu) {
     if (!menu || !g_pauseProc || !g_procPopSwitchTo) return false;
     g_pauseSubScreenActive = true;
+    g_pauseMenu.dismissed  = true;
     g_procPopSwitchTo(g_pauseProc, menu);
     return true;
 }
@@ -2250,6 +2253,7 @@ static void PauseMenu_OptionItemCb(int optIdx) {
         case 1: // GAME RULES (Shot Clock, OOB, Backcourt, Fouls)
             if (g_switchGameRules && g_pauseProc) {
                 g_pauseSubScreenActive = true;
+                g_pauseMenu.dismissed  = true;
                 g_switchGameRules(g_pauseProc, nullptr);
                 return;
             }
@@ -2904,9 +2908,14 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     int            mode           = g_pendingMode;
     LiveScorerData snap           = g_pendingData;
     g_pendingTrigger = false;
-    if (g_titleDismiss) TipOff_Dismiss();
-    if (g_titlePending && g_imguiInitialized && g_cfg.tipOffBar) TipOff_Trigger(g_lineupData); // Reordered: 2K27 Title Card FIRST
-    if (g_imguiInitialized) g_titlePending = false;
+    if (g_titleDismiss) { TipOff_Dismiss(); g_titlePending = false; g_titleBarDelayUntil = 0.0; }
+    if (g_titlePending && g_imguiInitialized && g_cfg.tipOffBar && monoNow >= g_titleBarDelayUntil) {
+        TipOff_Trigger(g_lineupData); // Reordered: 2K27 Title Card FIRST (after black fade-in)
+        g_titlePending = false;
+        g_titleBarDelayUntil = 0.0;
+    } else if (g_titlePending && g_imguiInitialized && !g_cfg.tipOffBar) {
+        g_titlePending = false;
+    }
     g_titleDismiss = false;
     if (g_lineupDismiss) Lineup_Dismiss();
     if (g_lineupPending && g_imguiInitialized) Lineup_Trigger(g_lineupData, g_lineupEarly);
@@ -3394,7 +3403,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             const bool hideStockOvl2D = inMatchState && !g_sb.isPaused;
             UpdateStockPauseVisibility(hideStockPause);
             UpdateStockOverlay2DVisibility(hideStockOvl2D);
-            if (g_cfg.pauseMenu) {
+            if (g_cfg.pauseMenu && !onStockSubScreen) {
                 const CachedTexture pAway = g_sb.away.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
                 const CachedTexture pHome = g_sb.home.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
                 PauseMenu_Draw(pAway, pHome, &PauseMenu_GetAudioVolCb);
@@ -3638,7 +3647,7 @@ static void obs_PregameBreakHuddleEnter(void* self) {
     g_titleDismiss  = true;
     g_lineupPending = false;
     g_lineupDismiss = true;
-    if (!g_tipOffShownForGame && !g_sb.inGame) {
+    if (g_lineupShownForGame && !g_tipOffShownForGame && !g_sb.inGame) {
         g_tipOffShownForGame = true;
         g_tipOffDismiss      = false;
         g_tipOffPending      = true;

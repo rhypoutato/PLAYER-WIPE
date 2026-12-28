@@ -441,15 +441,15 @@ inline void Lineup_Draw() {
     }
     const float rotRawW = rotFont->CalcTextSizeA(rotFs, FLT_MAX, 0.0f, rotLabel).x;
     rotW = std::max(rotW, rotRawW);
-    const float maxRotW = (bodyH - 116.0f) * c.s;
+    const float maxRotW = (bodyH - 156.0f) * c.s;
     if (rotW > maxRotW && rotW > 0.0f) {
-        const float k = (maxRotW / rotW) * 0.94f;
+        const float k = (maxRotW / rotW) * 0.88f;
         rotFs *= k;
         rotSpace *= k;
     }
     lineup_detail::DrawRotatedText(
         c.dl, rotFont, rotFs,
-        c.P(panelX + 36.0f, bodyY + bodyH * 0.50f + 4.0f),
+        c.P(panelX + 36.0f, bodyY + bodyH * 0.48f),
         c.C(accent), rotLabel, -1.5707963f, rotSpace
     );
 
