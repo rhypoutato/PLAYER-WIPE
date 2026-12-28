@@ -20,13 +20,14 @@ struct PauseMenuCallbacks {
     void (*onResume)();
     void (*onTimeout)();
     void (*onOpenSubs)();
-    void (*onOptionItem)(int optIdx);       // 0=Game Settings, 1=Controller, 2=Controls, 3=Camera, 4=Presentation, 5=Instant Replay
+    void (*onOptionItem)(int optIdx);       // 0=Game Settings, 1=Game Rules, 2=Controller, 3=Touch Controls, 4=Choose Side, 5=Camera, 6=Video, 7=Presentation, 8=Instant Replay
     void (*onOpenCamera)();
     void (*onQuit)();
     float (*getAudioVol)(int ch);            // 0..7 live volume getter (returns -1 if unresolved)
     void (*stepAudioVol)(int ch, int delta); // delta: -1 = Dec, +1 = Inc
     void (*onOpenPause)();                   // optional: triggered by clickable top-left nba.png button
     void (*onOpenBoxScore)();                // optional: direct BoxScoreMenu_InGame launch
+    void (*onOpenTeamStats)();               // optional: direct PauseTeamStatsMenu launch
 };
 
 struct PauseMenuState {
@@ -146,6 +147,19 @@ inline void AudioPanelRect(const TopBarLayout& L, float& x0, float& y0, float& x
     y1 = y0 + totalH;
     x0 = std::clamp((tx0 + tx1) * 0.5f - L.audW * 0.5f, 18.0f * L.s, std::max(18.0f * L.s, L.sw - 18.0f * L.s - L.audW));
     x1 = x0 + L.audW;
+}
+
+inline void OptionDropdownRect(const TopBarLayout& L, int count, float& ddX0, float& ddY0, float& ddW, float& rowH, float& rowGap) {
+    float tx0, ty0, tx1, ty1;
+    TileRect(L, 3, tx0, ty0, tx1, ty1);
+    ddW  = std::max(L.tileW + 104.0f * L.s, 260.0f * L.s);
+    ddX0 = std::clamp(tx0, 12.0f * L.s, std::max(12.0f * L.s, L.sw - 12.0f * L.s - ddW));
+    ddY0 = ty1 + 6.0f * L.s;
+    const float maxBottom = L.resY0 - 10.0f * L.s;
+    const float availH = std::max(120.0f * L.s, maxBottom - ddY0);
+    rowGap = std::max(2.0f * L.s, L.ddGap);
+    const float fitRow = (availH - rowGap * (count - 1)) / static_cast<float>(count);
+    rowH = std::clamp(fitRow, 28.0f * L.s, L.ddRowH);
 }
 
 inline void DrawTileIcon(ImDrawList* dl, int idx, ImVec2 c, float r, ImU32 col, float th) {
@@ -358,15 +372,12 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
 
     // 4) OPTIONS dropdown directly beneath Options tile (tile 3)
     if (g_pauseMenu.inOptions) {
-        float tx0, ty0, tx1, ty1;
-        pause_detail::TileRect(L, 3, tx0, ty0, tx1, ty1);
-        const float ddW  = std::max(L.tileW + 104.0f * L.s, 260.0f * L.s);
-        const float ddX0 = std::clamp(tx0, 12.0f * L.s, std::max(12.0f * L.s, L.sw - 12.0f * L.s - ddW));
-        const float ddY0 = ty1 + 6.0f * L.s;
-        for (int i = 0; i < 6; ++i) {
-            const float ry0 = ddY0 + i * (L.ddRowH + L.ddGap);
-            if (tx >= ddX0 && tx <= ddX0 + ddW && ty >= ry0 && ty <= ry0 + L.ddRowH) {
-                if (i == 4) {
+        float ddX0, ddY0, ddW, rowH, rowGap;
+        pause_detail::OptionDropdownRect(L, 9, ddX0, ddY0, ddW, rowH, rowGap);
+        for (int i = 0; i < 9; ++i) {
+            const float ry0 = ddY0 + i * (rowH + rowGap);
+            if (tx >= ddX0 && tx <= ddX0 + ddW && ty >= ry0 && ty <= ry0 + rowH) {
+                if (i == 7) {
                     g_pauseMenu.inAudio = true;
                     return true;
                 }
@@ -388,6 +399,10 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
         for (int i = 0; i < 2; ++i) {
             const float ry0 = ddY0 + i * (L.ddRowH + L.ddGap);
             if (tx >= tx0 && tx <= tx0 + ddW && ty >= ry0 && ty <= ry0 + L.ddRowH) {
+                if (i == 0 && g_pauseMenu.statsTab == 0 && cb.onOpenTeamStats) {
+                    cb.onOpenTeamStats();
+                    return true;
+                }
                 if (i == 1 && g_pauseMenu.statsTab == 1 && cb.onOpenBoxScore) {
                     cb.onOpenBoxScore();
                     return true;
@@ -600,25 +615,24 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
         }
     }
 
-    // Dropdown 2: OPTIONS (6 items right beneath Options tile)
+    // Dropdown 2: OPTIONS (9 verified items, clamped cleanly above bottom pill)
     if (g_pauseMenu.inOptions && !g_pauseMenu.inAudio) {
-        float tx0, ty0, tx1, ty1;
-        pause_detail::TileRect(L, 3, tx0, ty0, tx1, ty1);
-        const float ddW  = std::max(L.tileW + 104.0f * s, 260.0f * s);
-        const float ddX0 = std::clamp(tx0, 12.0f * s, std::max(12.0f * s, L.sw - 12.0f * s - ddW));
-        const float ddY0 = ty1 + 6.0f * s;
-        static const char* kOptLabels[6] = {
-            "GAME SETTINGS", "GAMEPLAY", "CONTROLLER",
-            "CAMERA", "PRESENTATION", "INSTANT REPLAY"
+        float ddX0, ddY0, ddW, rowH, rowGap;
+        pause_detail::OptionDropdownRect(L, 9, ddX0, ddY0, ddW, rowH, rowGap);
+        static const char* kOptLabels[9] = {
+            "GAME SETTINGS", "GAME RULES", "CONTROLLER",
+            "TOUCH CONTROLS", "CHOOSE SIDE", "CAMERA",
+            "VIDEO SETTINGS", "PRESENTATION", "INSTANT REPLAY"
         };
-        for (int i = 0; i < 6; ++i) {
-            const float ry0 = ddY0 + i * (L.ddRowH + L.ddGap);
+        for (int i = 0; i < 9; ++i) {
+            const float ry0 = ddY0 + i * (rowH + rowGap);
             const bool isFirst = (i == 0);
-            dl->AddRectFilled(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + L.ddRowH), isFirst ? kGold : kTileBg, 5.0f * s);
-            dl->AddRect(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + L.ddRowH), isFirst ? kGold : kBorder, 5.0f * s, 0, 1.0f);
-            const float fs = sb_detail::FitFontSize(wf, 14.5f * s, 10.5f * s, kOptLabels[i], ddW - 44.0f * s);
-            dl->AddText(wf, fs, ImVec2(ddX0 + 14.0f * s, ry0 + (L.ddRowH - fs) * 0.5f), isFirst ? kDarkTxt : kWhite, kOptLabels[i]);
-            dl->AddText(wf, 14.0f * s, ImVec2(ddX0 + ddW - 22.0f * s, ry0 + (L.ddRowH - 14.0f * s) * 0.5f),
+            dl->AddRectFilled(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + rowH), isFirst ? kGold : kTileBg, 5.0f * s);
+            dl->AddRect(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + rowH), isFirst ? kGold : kBorder, 5.0f * s, 0, 1.0f);
+            const float maxFs = std::min(14.5f * s, rowH * 0.44f);
+            const float fs = sb_detail::FitFontSize(wf, maxFs, 9.5f * s, kOptLabels[i], ddW - 44.0f * s);
+            dl->AddText(wf, fs, ImVec2(ddX0 + 14.0f * s, ry0 + (rowH - fs) * 0.5f), isFirst ? kDarkTxt : kWhite, kOptLabels[i]);
+            dl->AddText(wf, 13.0f * s, ImVec2(ddX0 + ddW - 22.0f * s, ry0 + (rowH - 13.0f * s) * 0.5f),
                         isFirst ? kDarkTxt : kMuted, ">");
         }
     }

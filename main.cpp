@@ -187,11 +187,21 @@ static PauseEvtVoidFn_t    g_evtPauseStart     = nullptr;
 static PauseVoidFn_t       g_pauseGameFn       = nullptr;
 static PausePopupFn_t      g_pausePopupFn      = nullptr;
 static PausePopupFn_t      g_pausePushCascadeFn = nullptr;
+static PausePopupFn_t      g_procPopSwitchTo   = nullptr;
 static const void*         g_menuBoxScoreInGame = nullptr;
+static const void*         g_menuPauseTeamStats = nullptr;
 static const void*         g_menuOptionsGamePlay = nullptr;
+static const void*         g_menuOptionsGameRules = nullptr;
 static const void*         g_menuOptionsPresentation = nullptr;
+static const void*         g_menuOptionsVideo  = nullptr;
+static const void*         g_menuControllerCfg = nullptr;
+static const void*         g_menuAdvControls   = nullptr;
+static const void*         g_menuChooseSide    = nullptr;
+static const void*         g_menuCamera        = nullptr;
+static const void*         g_menuInstantReplay = nullptr;
 static void*               g_lastPauseProc     = nullptr;
 static bool                g_pauseSubScreenActive = false;
+static bool                g_pregameObserversInstalled = false;
 // Safe 4-byte atomic runtime NOP toggle at Menu_CommonDraw bl 0xf2e4f0 (leaves sigx_app @ 0xf3462c untouched)
 // v27.8: zero .text mprotect at startup (keeps auto-load 100% healthy).
 // Sites are patched lazily on demand with immediate PROT_READ|PROT_EXEC restore.
@@ -2217,48 +2227,62 @@ static void PauseMenu_OpenSubsCb() {
     g_subMenu.open = true;
     SubMenu_RefreshCb(g_subMenu);
 }
+static bool LaunchStockPauseMenu(const void* menu) {
+    if (!menu || !g_pauseProc || !g_procPopSwitchTo) return false;
+    g_pauseSubScreenActive = true;
+    g_procPopSwitchTo(g_pauseProc, menu);
+    return true;
+}
 static void PauseMenu_OpenCameraCb() {
-    // SlideOnNav_OptionsMenu_ItemActivate_Camera is an enable/disable flag callback, not a launcher;
-    // safely dismiss to reveal the stock menu without dead-clicking.
+    if (LaunchStockPauseMenu(g_menuCamera)) return;
+    g_pauseMenu.dismissed = true;
+}
+static void PauseMenu_OpenTeamStatsCb() {
+    if (LaunchStockPauseMenu(g_menuPauseTeamStats)) return;
     g_pauseMenu.dismissed = true;
 }
 static void PauseMenu_OptionItemCb(int optIdx) {
-    if (optIdx == 0) {
-        // Direct 1-tap native Game Rules / Settings screen when available, else ModMenu drawer
-        if (g_switchGameRules && g_pauseProc) {
-            g_pauseMenu.dismissed = true;
-            g_switchGameRules(g_pauseProc, nullptr);
-        } else {
+    switch (optIdx) {
+        case 0: // GAME SETTINGS (Difficulty, Quarter Length, Sliders)
+            if (LaunchStockPauseMenu(g_menuOptionsGamePlay)) return;
             g_modMenu.open = true;
-        }
-        return;
-    }
-    if (optIdx == 1) {
-        if (g_pausePopupFn && g_pauseProc && g_menuOptionsGamePlay) {
-            g_pauseSubScreenActive = true;
-            g_pausePopupFn(g_pauseProc, g_menuOptionsGamePlay);
             return;
-        }
-        g_pauseMenu.dismissed = true;
-        return;
-    }
-    if (optIdx == 2) {
-        g_pauseMenu.dismissed = true;
-        return;
-    }
-    if (optIdx == 3) {
-        PauseMenu_OpenCameraCb();
-        return;
-    }
-    if (optIdx == 4) {
-        // Presentation = native A3-V2 8-channel audio mixer (live InGameOrFEOption/GlobalData symbols)
-        g_pauseMenu.inAudio = true;
-        return;
-    }
-    if (optIdx == 5 && g_instantReplayInit && g_pauseProc) {
-        g_pauseMenu.dismissed = true;
-        g_instantReplayInit(g_pauseProc);
-        return;
+        case 1: // GAME RULES (Shot Clock, OOB, Backcourt, Fouls)
+            if (g_switchGameRules && g_pauseProc) {
+                g_pauseSubScreenActive = true;
+                g_switchGameRules(g_pauseProc, nullptr);
+                return;
+            }
+            if (LaunchStockPauseMenu(g_menuOptionsGameRules)) return;
+            break;
+        case 2: // CONTROLLER
+            if (LaunchStockPauseMenu(g_menuControllerCfg)) return;
+            break;
+        case 3: // TOUCH CONTROLS
+            if (LaunchStockPauseMenu(g_menuAdvControls)) return;
+            break;
+        case 4: // CHOOSE SIDE
+            if (LaunchStockPauseMenu(g_menuChooseSide)) return;
+            break;
+        case 5: // CAMERA
+            PauseMenu_OpenCameraCb();
+            return;
+        case 6: // VIDEO SETTINGS
+            if (LaunchStockPauseMenu(g_menuOptionsVideo)) return;
+            break;
+        case 7: // PRESENTATION (in-house 8-ch live audio mixer)
+            g_pauseMenu.inAudio = true;
+            return;
+        case 8: // INSTANT REPLAY
+            if (g_instantReplayInit && g_pauseProc) {
+                g_pauseMenu.dismissed = true;
+                g_instantReplayInit(g_pauseProc);
+                return;
+            }
+            if (LaunchStockPauseMenu(g_menuInstantReplay)) return;
+            break;
+        default:
+            break;
     }
     g_pauseMenu.dismissed = true;
 }
@@ -2282,11 +2306,7 @@ static void PauseMenu_OpenPauseCb() {
     if (g_evtPauseStart) g_evtPauseStart();
 }
 static void PauseMenu_OpenBoxScoreCb() {
-    if (g_pausePopupFn && g_pauseProc && g_menuBoxScoreInGame) {
-        g_pauseSubScreenActive = true;
-        g_pausePopupFn(g_pauseProc, g_menuBoxScoreInGame);
-        return;
-    }
+    if (LaunchStockPauseMenu(g_menuBoxScoreInGame)) return;
     g_pauseMenu.dismissed = true;
 }
 static const PauseMenuCallbacks kPauseCallbacks = {
@@ -2299,7 +2319,8 @@ static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_GetAudioVolCb,
     &PauseMenu_StepAudioVolCb,
     &PauseMenu_OpenPauseCb,
-    &PauseMenu_OpenBoxScoreCb
+    &PauseMenu_OpenBoxScoreCb,
+    &PauseMenu_OpenTeamStatsCb
 };
 
 static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** outEvent) {
@@ -3574,6 +3595,119 @@ static void SpliceController(void** slot) {
     LOGI("spliced libRJD2Kcontroller into swap chain");
 }
 
+
+// --- v27.15: Read-only pregame state vtable observers (always forward straight to orig) ---
+using PregameStateFn_t = void (*)(void* self);
+static PregameStateFn_t g_origPregameWelcomeEnter = nullptr;
+static PregameStateFn_t g_origPregameLineup2DEnter = nullptr;
+static PregameStateFn_t g_origPregameLineup2DExit  = nullptr;
+static PregameStateFn_t g_origPregameLineup3DEnter = nullptr;
+static PregameStateFn_t g_origPregameLineup3DExit  = nullptr;
+static PregameStateFn_t g_origPregameBreakHuddleEnter = nullptr;
+static PregameStateFn_t g_origPregameJumpBallEnter = nullptr;
+
+static void obs_PregameWelcomeEnter(void* self) {
+    TriggerLineup("PREGAME_WELCOME", true);
+    if (g_origPregameWelcomeEnter) g_origPregameWelcomeEnter(self);
+}
+static void obs_PregameLineup2DEnter(void* self) {
+    TriggerLineup("PREGAME_LINEUP_2D", false);
+    if (g_origPregameLineup2DEnter) g_origPregameLineup2DEnter(self);
+}
+static void obs_PregameLineup2DExit(void* self) {
+    pthread_mutex_lock(&g_wipeMutex);
+    g_lineupPending = false;
+    g_lineupDismiss = true;
+    pthread_mutex_unlock(&g_wipeMutex);
+    if (g_origPregameLineup2DExit) g_origPregameLineup2DExit(self);
+}
+static void obs_PregameLineup3DEnter(void* self) {
+    TriggerLineup("PREGAME_LINEUP_3D", false);
+    if (g_origPregameLineup3DEnter) g_origPregameLineup3DEnter(self);
+}
+static void obs_PregameLineup3DExit(void* self) {
+    pthread_mutex_lock(&g_wipeMutex);
+    g_lineupPending = false;
+    g_lineupDismiss = true;
+    pthread_mutex_unlock(&g_wipeMutex);
+    if (g_origPregameLineup3DExit) g_origPregameLineup3DExit(self);
+}
+static void obs_PregameBreakHuddleEnter(void* self) {
+    pthread_mutex_lock(&g_wipeMutex);
+    g_titlePending  = false;
+    g_titleDismiss  = true;
+    g_lineupPending = false;
+    g_lineupDismiss = true;
+    if (!g_tipOffShownForGame && !g_sb.inGame) {
+        g_tipOffShownForGame = true;
+        g_tipOffDismiss      = false;
+        g_tipOffPending      = true;
+    }
+    pthread_mutex_unlock(&g_wipeMutex);
+    if (g_origPregameBreakHuddleEnter) g_origPregameBreakHuddleEnter(self);
+}
+static void obs_PregameJumpBallEnter(void* self) {
+    pthread_mutex_lock(&g_wipeMutex);
+    g_titlePending  = false;
+    g_titleDismiss  = true;
+    g_lineupPending = false;
+    g_lineupDismiss = true;
+    g_tipOffPending = false;
+    g_tipOffDismiss = true;
+    pthread_mutex_unlock(&g_wipeMutex);
+    if (g_origPregameJumpBallEnter) g_origPregameJumpBallEnter(self);
+}
+
+static bool PatchVtableSlotExact(uintptr_t base, uintptr_t vtableOff, uintptr_t expectedFnOff,
+                                 void* newFn, void** origOut, const char* label) {
+    if (!base || !vtableOff || !expectedFnOff || !newFn || !origOut || *origOut) return false;
+    const uintptr_t expected = base + expectedFnOff;
+    void** vt = reinterpret_cast<void**>(base + vtableOff);
+    const long ps = sysconf(_SC_PAGESIZE);
+    const uintptr_t page = (ps > 0) ? static_cast<uintptr_t>(ps) : 4096u;
+    for (int slot = 2; slot < 16; ++slot) {
+        if (reinterpret_cast<uintptr_t>(vt[slot]) == expected) {
+            void** target = &vt[slot];
+            const uintptr_t addr = reinterpret_cast<uintptr_t>(target) & ~(page - 1u);
+            if (mprotect(reinterpret_cast<void*>(addr), page, PROT_READ | PROT_WRITE) != 0) return false;
+            *origOut = *target;
+            *target  = newFn;
+            mprotect(reinterpret_cast<void*>(addr), page, PROT_READ);
+            LOGI("v27.15 pregame observer installed: %s (slot %d)", label, slot);
+            return true;
+        }
+    }
+    return false;
+}
+
+static void InstallPregameStateObservers(uintptr_t base) {
+    if (!base || g_pregameObserversInstalled) return;
+    g_pregameObserversInstalled = true;
+    int installed = 0;
+    installed += PatchVtableSlotExact(base, 0x25bed38u, 0x1b329bcu,
+        reinterpret_cast<void*>(&obs_PregameWelcomeEnter),
+        reinterpret_cast<void**>(&g_origPregameWelcomeEnter), "WELCOME::Enter") ? 1 : 0;
+    installed += PatchVtableSlotExact(base, 0x25bea08u, 0x1b31e78u,
+        reinterpret_cast<void*>(&obs_PregameLineup2DEnter),
+        reinterpret_cast<void**>(&g_origPregameLineup2DEnter), "LINEUP2D::Enter") ? 1 : 0;
+    installed += PatchVtableSlotExact(base, 0x25bea08u, 0x1b31f28u,
+        reinterpret_cast<void*>(&obs_PregameLineup2DExit),
+        reinterpret_cast<void**>(&g_origPregameLineup2DExit), "LINEUP2D::Exit") ? 1 : 0;
+    installed += PatchVtableSlotExact(base, 0x25bea78u, 0x1b31fccu,
+        reinterpret_cast<void*>(&obs_PregameLineup3DEnter),
+        reinterpret_cast<void**>(&g_origPregameLineup3DEnter), "LINEUP3D::Enter") ? 1 : 0;
+    installed += PatchVtableSlotExact(base, 0x25bea78u, 0x1b32144u,
+        reinterpret_cast<void*>(&obs_PregameLineup3DExit),
+        reinterpret_cast<void**>(&g_origPregameLineup3DExit), "LINEUP3D::Exit") ? 1 : 0;
+    installed += PatchVtableSlotExact(base, 0x25bee90u, 0x1b32e4cu,
+        reinterpret_cast<void*>(&obs_PregameBreakHuddleEnter),
+        reinterpret_cast<void**>(&g_origPregameBreakHuddleEnter), "BREAK_HUDDLE::Enter") ? 1 : 0;
+    installed += PatchVtableSlotExact(base, 0x25bef78u, 0x1b32ff0u,
+        reinterpret_cast<void*>(&obs_PregameJumpBallEnter),
+        reinterpret_cast<void**>(&g_origPregameJumpBallEnter), "JUMP_BALL::Enter") ? 1 : 0;
+    LOGI("v27.15 pregame observers installed: %d/7", installed);
+}
+
 static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t page) {
     if (*slot == newFn) return false;
     void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(page - 1));
@@ -3685,9 +3819,18 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pauseGameFn       = reinterpret_cast<PauseVoidFn_t>(dlsym(h, "_Z30SlideOnNav_PauseMenu_PauseGameP16PROCESS_INSTANCE"));
             g_pausePopupFn      = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z26SlideOnNav_PauseMenu_PopupP16PROCESS_INSTANCEPK4MENU"));
             g_pausePushCascadeFn = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z37SlideOnNav_PauseMenu_PushPauseCascadeP16PROCESS_INSTANCEPK4MENU"));
+            g_procPopSwitchTo   = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z19Process_PopSwitchToP16PROCESS_INSTANCEPK4MENU"));
             g_menuBoxScoreInGame = dlsym(h, "BoxScoreMenu_InGame");
+            g_menuPauseTeamStats = dlsym(h, "PauseTeamStatsMenu");
             g_menuOptionsGamePlay = dlsym(h, "OptionsMenu_GamePlay");
+            g_menuOptionsGameRules = dlsym(h, "OptionsMenu_GameRules");
             g_menuOptionsPresentation = dlsym(h, "OptionsMenu_Presentation");
+            g_menuOptionsVideo  = dlsym(h, "OptionsMenu_VideoSettings");
+            g_menuControllerCfg = dlsym(h, "ControllerConfigMenu");
+            g_menuAdvControls   = dlsym(h, "AdvancedControlsMenu_Mobile");
+            g_menuChooseSide    = dlsym(h, "ControllerAssignMenu_Pause");
+            g_menuCamera        = dlsym(h, "CameraMenu");
+            g_menuInstantReplay = dlsym(h, "InstantReplayMenu");
 
             // Verified Menu_CommonDraw bl 0xf2e4f0 call site (0xf346a8, word 0x97ffe792)
             // Leaves sigx_app patch @ 0xf3462c untouched; safe no-op on other APKs.
@@ -3697,6 +3840,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                 if (dladdr(reinterpret_cast<void*>(g_pauseIsMain), &pdi) && pdi.dli_fbase) {
                     g_gameBase = reinterpret_cast<uintptr_t>(pdi.dli_fbase);
                     LOGI("recorded game base @ %p for lazy pause/overlay toggle", reinterpret_cast<void*>(g_gameBase));
+                    InstallPregameStateObservers(g_gameBase);
                 }
             }
 

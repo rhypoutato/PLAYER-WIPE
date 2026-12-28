@@ -59,3 +59,14 @@ Static delimiter balance verified (`{}=0`, `()=0`, `[]=0`) on all 7 files. **Not
 4. Wire `Scorebug_DrawNbcDrawer` into **`SB_STYLE_2K25`** (`Scorebug_Draw2K25` didn't receive it when the fallback anchor hit `Scorebug_Draw2K27`).
 5. Optional: PLT/GOT NULL guard for `_Z42VCString_GetNumericDifferenceMaxIgnoreCasePKwS0_i`.
 6. Later: `pwipe` -> `patatas` rename (`libpatatas.so`, `classes.dex`, `CMakeLists.txt`, workflows) + cross-APK compatibility pass.
+
+## v27.15 (State-Exact Pregame Observers + Process_PopSwitchTo Launchers)
+- Added read-only vtable observers (`InstallPregameStateObservers`, exact-offset match in `.data.rel.ro`, zero `.text` `mprotect`, always calls `orig`):
+  - `PREGAME_WELCOME_STATE::Enter` (`0x25bed38` / `0x1b329bc`) -> `2K27 Title Card`
+  - `PREGAME_STARTING_LINEUPS_2D_STATE` (`0x25bea08`) / `3D_STATE` (`0x25bea78`) `Enter`/`Exit` -> close Title Card, open/close `STARTING 5`
+  - `PREGAME_BREAK_HUDDLE_STATE::Enter` (`0x25bee90` / `0x1b32e4c`) -> close `STARTING 5`, trigger `PLAYER MATCHUP`
+  - `PREGAME_JUMP_BALL_STATE::Enter` (`0x25bef78` / `0x1b32ff0`) -> clear all pregame overlays before jumpball
+- Switched direct pause/options launchers to `Process_PopSwitchTo` (`_Z19Process_PopSwitchToP16PROCESS_INSTANCEPK4MENU`, proven working via `SwitchTo_GameRules`).
+- Expanded `pause_menu.h` Options dropdown to 9 verified items (clamped above bottom `RESUME`/`BACK` pill at 720p):
+  `GAME SETTINGS`, `GAME RULES`, `CONTROLLER`, `TOUCH CONTROLS`, `CHOOSE SIDE`, `CAMERA`, `VIDEO SETTINGS`, `PRESENTATION` (in-house 8-ch mixer), `INSTANT REPLAY`.
+- Added 2nd-tap `TEAM STATS` direct launcher (`PauseTeamStatsMenu`) alongside `BOX SCORE` (`BoxScoreMenu_InGame`).
