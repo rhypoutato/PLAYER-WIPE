@@ -179,9 +179,7 @@ using PauseMenuItemFn_t    = void (*)(void* proc, void* item);
 static PauseEvtVoidFn_t    g_evtPauseEnd       = nullptr;
 static PauseBoolFn_t       g_cameraMenuActive  = nullptr;
 static PauseVoidFn_t       g_instantReplayInit = nullptr;
-static PauseMenuItemFn_t   g_optCameraFn       = nullptr;
-static PauseMenuItemFn_t   g_optControllerFn   = nullptr;
-static PauseMenuItemFn_t   g_optControlsFn     = nullptr;
+// Note: SlideOnNav_OptionsMenu_ActivateItem_* only mutate [x1+off] flags (crash on nullptr); removed.
 using PausePopupFn_t       = void (*)(void* proc, const void* menu);
 static PauseEvtVoidFn_t    g_evtPauseStart     = nullptr;
 static PauseVoidFn_t       g_pauseGameFn       = nullptr;
@@ -212,7 +210,8 @@ static bool      g_commonDrawPatched   = false;
 static constexpr uint32_t kCommonDrawOrigWord = 0x97ffe792u; // bl 0xf2e4f0
 static constexpr uint32_t kArm64NopWord       = 0xd503201fu; // nop
 // Game_DrawCommon2D Test-B sites (hide EOQ/SOQ/halftime/titlecard; auto-restore during live play)
-static constexpr uintptr_t kDraw2DOffsets[3] = { 0x157da8cu, 0x157da90u, 0x157daacu };
+static constexpr uintptr_t kDraw2DOffsets[3]   = { 0x157da8cu, 0x157da90u, 0x157daacu };
+static constexpr uint32_t  kDraw2DExpected[3]  = { 0x97d84c31u, 0x97d8ee1cu, 0x97d84ce1u }; // verified from libnba2k20_clean_opt.so
 static uint32_t  g_draw2DOrigWords[3]  = { 0, 0, 0 };
 static bool      g_draw2DOrigSaved     = false;
 static bool      g_draw2DPatched       = false;
@@ -2245,7 +2244,10 @@ static void PauseMenu_OpenCameraCb() {
     LaunchStockPauseMenu(g_menuCamera);
 }
 static void PauseMenu_OpenTeamStatsCb() {
-    LaunchStockPauseMenu(g_menuPauseTeamStats);
+    // PauseTeamStatsMenu crashes via direct PopSwitchTo because GameStatsMenu_GetDisplayTeam() (0x3bb2680)
+    // is only populated by the stock parent menu. Keep the live custom Team Stats card open instead.
+    g_pauseMenu.showStats = true;
+    g_pauseMenu.statsTab  = 0;
 }
 static void PauseMenu_OptionItemCb(int optIdx) {
     switch (optIdx) {
@@ -2464,6 +2466,12 @@ static void UpdateStockPauseVisibility(bool wantHide) {
         if (IsMapped(site, 4) && *site == kCommonDrawOrigWord) {
             g_commonDrawCallSite = site;
         } else {
+            static bool s_warnedPause = false;
+            if (!s_warnedPause) {
+                s_warnedPause = true;
+                LOGW("UpdateStockPauseVisibility: unexpected word at 0xf346a8 (got 0x%08x, expected 0x%08x)",
+                     IsMapped(site, 4) ? *site : 0u, kCommonDrawOrigWord);
+            }
             return;
         }
     }
@@ -2480,7 +2488,16 @@ static void UpdateStockOverlay2DVisibility(bool wantHide) {
         if (!wantHide) return;
         for (int i = 0; i < 3; ++i) {
             auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kDraw2DOffsets[i]);
-            if (!IsMapped(site, 4)) return;
+            if (!IsMapped(site, 4) || *site != kDraw2DExpected[i]) {
+                static bool s_warned2D = false;
+                if (!s_warned2D) {
+                    s_warned2D = true;
+                    LOGW("UpdateStockOverlay2DVisibility: unexpected word at 0x%lx (got 0x%08x, expected 0x%08x)",
+                         static_cast<unsigned long>(kDraw2DOffsets[i]),
+                         IsMapped(site, 4) ? *site : 0u, kDraw2DExpected[i]);
+                }
+                return;
+            }
             g_draw2DOrigWords[i] = *site;
         }
         g_draw2DOrigSaved = true;
@@ -2972,6 +2989,10 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ModCfg_Load();
     }
 
+    // Safety reset: never leave g_pauseSubScreenActive stuck once live gameplay resumes
+    if (g_pauseSubScreenActive && g_sb.inGame && !g_sb.isPaused && g_pauseIsMain && g_pauseIsMain()) {
+        g_pauseSubScreenActive = false;
+    }
     // Auto-dismiss any lingering pregame overlay once Q1 live clock starts ticking
     if (g_sb.inGame && !g_sb.isPaused && g_sb.quarter == 1 && g_sb.hasClock && g_sb.clockSec < 60 && g_sb.clockSec > 0) {
         if (g_tipoff.active) TipOff_Dismiss();
@@ -2988,8 +3009,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     g_lineupWasActive = g_lineup.active;
 
     const bool allowGear = (g_sb.isPaused || !g_sb.inGame) && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
-    const bool allowPill = g_cfg.subMenu && g_sb.inGame && !g_sb.isPaused && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
-    const bool sbWantDraw = g_cfg.scorebug && g_sb.inGame && !g_sb.isPaused && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active;
+    const bool allowPill = g_cfg.subMenu && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
+    const bool sbWantDraw = g_cfg.scorebug && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active;
     if (!g_commonDrawPatched && !g_draw2DPatched && !kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
         !g_tipoff.active && !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting && !sbWantDraw &&
         !allowGear && !allowPill && !g_modMenu.open && !g_subMenu.open) {
@@ -3818,9 +3839,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_evtPauseEnd       = reinterpret_cast<PauseEvtVoidFn_t>(dlsym(h, "_Z16EVT_PauseMenuEndv"));
             g_cameraMenuActive  = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19CameraMenu_IsActivev"));
             g_instantReplayInit = reinterpret_cast<PauseVoidFn_t>(dlsym(h, "_Z27InstantReplay_Game_InitMenuP16PROCESS_INSTANCE"));
-            g_optCameraFn       = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z42SlideOnNav_OptionsMenu_ItemActivate_CameraP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
-            g_optControllerFn   = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z58SlideOnNav_OptionsMenu_ActivateItem_ControllerSettingsMenuP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
-            g_optControlsFn     = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z56SlideOnNav_OptionsMenu_ActivateItem_AdvancedControlsMenuP16PROCESS_INSTANCEP29MENU_NAVIGATION_INSTANCE_ITEM"));
+            // Unsafe ActivateItem_* lookups removed (only mutate [x1+off] flags, segfault on nullptr).
             g_evtPauseStart     = reinterpret_cast<PauseEvtVoidFn_t>(dlsym(h, "_Z18EVT_PauseMenuStartv"));
             g_pauseGameFn       = reinterpret_cast<PauseVoidFn_t>(dlsym(h, "_Z30SlideOnNav_PauseMenu_PauseGameP16PROCESS_INSTANCE"));
             g_pausePopupFn      = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z26SlideOnNav_PauseMenu_PopupP16PROCESS_INSTANCEPK4MENU"));
