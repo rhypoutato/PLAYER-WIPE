@@ -380,13 +380,25 @@ inline void Lineup_Draw() {
 
     const ImU32 accent = lineup_detail::PickCardAccent(team);
 
-    // Subtle translucent vignette so the live in-game arena/court shows cleanly behind the panel
+    // Optional shared arena_bg.jpg backdrop + subtle translucent vignette
+    static bool s_slBgTried = false;
+    static CachedTexture s_slBgTex{};
+    if (!s_slBgTried) {
+        s_slBgTried = true;
+        s_slBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
+        if (s_slBgTex.id == 0) s_slBgTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "arena_bg", "arena_bg_alt");
+    }
+    if (s_slBgTex.id != 0) {
+        c.dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(s_slBgTex.id)),
+                       ImVec2(0, 0), sz, ImVec2(0, 0), ImVec2(1, 1),
+                       wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), bgA));
+    }
     c.dl->AddRectFilledMultiColor(
         ImVec2(0, 0), sz,
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 20), bgA),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 20), bgA),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 120), bgA),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 120), bgA)
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 42), bgA),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 42), bgA),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 130), bgA),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 130), bgA)
     );
 
     // Layout constants (1344x756)
@@ -419,7 +431,7 @@ inline void Lineup_Draw() {
     // Floating borderless rotated vertical "STARTING 5" (NO container box!) — auto-fitted to panel height
     ImFont* rotFont = g_sbWideFont ? g_sbWideFont : (g_wipeNameFont ? g_wipeNameFont : c.font);
     const char* rotLabel = "STARTING 5";
-    float rotFs = 44.0f * c.s;
+    float rotFs = 38.0f * c.s;
     float rotSpace = 2.0f * c.s;
     float rotW = 0.0f;
     for (const char* q = rotLabel; *q; ++q) {
@@ -429,7 +441,7 @@ inline void Lineup_Draw() {
     }
     const float rotRawW = rotFont->CalcTextSizeA(rotFs, FLT_MAX, 0.0f, rotLabel).x;
     rotW = std::max(rotW, rotRawW);
-    const float maxRotW = (bodyH - 72.0f) * c.s;
+    const float maxRotW = (bodyH - 116.0f) * c.s;
     if (rotW > maxRotW && rotW > 0.0f) {
         const float k = (maxRotW / rotW) * 0.94f;
         rotFs *= k;
@@ -437,7 +449,7 @@ inline void Lineup_Draw() {
     }
     lineup_detail::DrawRotatedText(
         c.dl, rotFont, rotFs,
-        c.P(panelX + 38.0f, bodyY + bodyH * 0.50f),
+        c.P(panelX + 36.0f, bodyY + bodyH * 0.50f + 4.0f),
         c.C(accent), rotLabel, -1.5707963f, rotSpace
     );
 

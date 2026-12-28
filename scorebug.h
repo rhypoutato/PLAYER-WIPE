@@ -1594,7 +1594,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     ImU32 awayWing = awayPri, awayInner = IM_COL32(248, 250, 254, 255);
     ImU32 homeWing = homePri, homeInner = IM_COL32(248, 250, 254, 255);
     pickNbcContrast(awayPri, awaySec, true,  awayWing, awayInner);
-    pickNbcContrast(homePri, homeSec, false, homeWing, homeInner);
+    pickNbcContrast(homePri, homeSec, true,  homeWing, homeInner);
     // Team tag text uses the INNER pill color (e.g. GSW outer yellow -> blue GSW text!)
     const ImU32 aTagCol = (std::fabs(sb_detail::Luminance(awayInner) - sb_detail::Luminance(awayWing)) >= 0.16f)
                         ? awayInner
@@ -1981,9 +1981,8 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     if (homeLogo.id != 0) wipe_detail::DrawLogoNormalized(dl, homeLogo, hC.x, hC.y, lSz, 1.0f);
     else sb_detail::DrawFallbackCrest(dl, hC, 38.0f * u, g_sb.home.abbrev);
 
-    // Docked FanDuel drawer (matches 1000025698.jpg & 1000025700.jpg)
-    const float drawerU = scale * 1.12f; // +12% flyout drawer size
-    Scorebug_DrawFanDuelDrawer(dl, sw, now, y0, awayLogo, homeLogo, drawerU, condFont);
+    // Integrate NBC made-basket shot drawer across Sportsnet for consistent broadcast polish
+    Scorebug_DrawNbcDrawer(dl, sw, now, y0, sbW, awayLogo, homeLogo, scale * 0.92f, scale, condFont);
     Scorebug_DrawToast(dl, sw, sh, now);
 }
 
@@ -2866,5 +2865,6 @@ inline void Scorebug_Draw() {
                 IM_COL32(255, 255, 255, 36), rad, 0, 1.0f);
 
     // Phase 3: Top-right Foul / Violation toast
+    Scorebug_DrawNbcDrawer(dl, sw, now, y0, sbW, awayLogo, homeLogo, scale * 0.90f, scale, condFont);
     Scorebug_DrawToast(dl, sw, sh, now);
 }

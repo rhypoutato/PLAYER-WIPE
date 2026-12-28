@@ -244,13 +244,25 @@ inline void TitleCard_Draw() {
     lineup_detail::Canvas cond = c;
     if (g_sbCondFont) cond.font = g_sbCondFont;
 
-    // Subtle translucent arena vignette so the live court shows cleanly behind the stars
+    // Optional shared arena_bg.jpg backdrop + subtle translucent vignette
+    static bool s_tcBgTried = false;
+    static CachedTexture s_tcBgTex{};
+    if (!s_tcBgTried) {
+        s_tcBgTried = true;
+        s_tcBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
+        if (s_tcBgTex.id == 0) s_tcBgTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "arena_bg", "arena_bg_alt");
+    }
+    if (s_tcBgTex.id != 0) {
+        c.dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(s_tcBgTex.id)),
+                       ImVec2(0, 0), sz, ImVec2(0, 0), ImVec2(1, 1),
+                       wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+    }
     c.dl->AddRectFilledMultiColor(
         ImVec2(0, 0), sz,
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 24), alpha),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 24), alpha),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 130), alpha),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 130), alpha)
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 48), alpha),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 48), alpha),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 138), alpha),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 138), alpha)
     );
 
     const ImU32 awayCol = away.primary ? away.primary : IM_COL32(134, 0, 56, 255);
@@ -340,7 +352,7 @@ inline void TitleCard_Draw() {
         cond.Text(aName, midX + 66.0f, ry + 11.0f, 22.0f, 0.6f, lineup_detail::kWhite, 0.0f, 198.0f, true);
 
         // Center position badge (PG/SG/SF/PF/C)
-        wide.Text(kPos[i], cx, ry + 14.0f, 17.0f, 0.8f, IM_COL32(220, 226, 238, 245), 0.5f, 50.0f, true);
+        wide.Text(kPos[i], cx, ry + 14.0f, 17.0f, 0.8f, IM_COL32(246, 249, 255, 255), 0.5f, 50.0f, true);
 
         // Home side: #NUM  F. LAST
         cond.Text(hTag, cx + 36.0f, ry + 12.0f, 21.0f, 0.5f, homeAcc, 0.0f, 46.0f, true);
@@ -502,114 +514,88 @@ inline void TipOff_Draw() {
     const float midX    = 672.0f;
     const float ctrW    = 396.0f;
     const float ctrTopW = 344.0f;
-    const float ctrL    = midX - ctrW * 0.5f;
-    const float ctrR    = midX + ctrW * 0.5f;
-    const float ctrTL   = midX - ctrTopW * 0.5f;
-    const float ctrTR   = midX + ctrTopW * 0.5f;
-    const float ctrTop  = 508.0f + slideY;
-    const float ctrBot  = 720.0f + slideY;
+    // Optional shared arena_bg.jpg backdrop + subtle bottom vignette
+    static bool s_toBgTried = false;
+    static CachedTexture s_toBgTex{};
+    if (!s_toBgTried) {
+        s_toBgTried = true;
+        s_toBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
+        if (s_toBgTex.id == 0) s_toBgTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "arena_bg", "arena_bg_alt");
+    }
+    if (s_toBgTex.id != 0) {
+        c.dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(s_toBgTex.id)),
+                       ImVec2(0, 0), sz, ImVec2(0, 0), ImVec2(1, 1),
+                       wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+    }
+    c.dl->AddRectFilledMultiColor(
+        ImVec2(0, 0), sz,
+        wipe_detail::WithAlpha(IM_COL32(6, 8, 12, 18), alpha),
+        wipe_detail::WithAlpha(IM_COL32(6, 8, 12, 18), alpha),
+        wipe_detail::WithAlpha(IM_COL32(6, 8, 12, 148), alpha),
+        wipe_detail::WithAlpha(IM_COL32(6, 8, 12, 148), alpha)
+    );
 
     const ImU32 kWhite   = IM_COL32(255, 255, 255, 255);
-    const ImU32 kInk     = IM_COL32(14, 16, 22, 255);
-    const ImU32 kBarBg   = IM_COL32(22, 24, 30, 248);
-    const ImU32 kBarDeep = IM_COL32(14, 15, 20, 252);
-    const ImU32 kCtrBg   = IM_COL32(16, 18, 24, 254);
-    const ImU32 kCyan    = IM_COL32(42, 212, 248, 255);
-    const ImU32 kCyanHi  = IM_COL32(118, 236, 255, 255);
-    const ImU32 kRed     = IM_COL32(224, 42, 42, 255);
+    const ImU32 kGold    = IM_COL32(236, 186, 62, 255);
+    const ImU32 kBarBg   = IM_COL32(28, 32, 40, 246);
+    const ImU32 kBarDeep = IM_COL32(18, 21, 27, 252);
+    const ImU32 kRedTop  = IM_COL32(182, 22, 34, 255);
+    const ImU32 kRedBot  = IM_COL32(116, 12, 20, 255);
+    const ImU32 awayAcc  = (away.secondary & 0x00FFFFFFu) ? away.secondary : kGold;
+    const ImU32 homeAcc  = (home.secondary & 0x00FFFFFFu) ? home.secondary : IM_COL32(245, 132, 38, 255);
 
-    const ImU32 awayLine = (away.primary & 0x00FFFFFFu) ? away.primary : IM_COL32(118, 66, 188, 255);
-    const ImU32 homeLine = (home.primary & 0x00FFFFFFu) ? home.primary : IM_COL32(224, 42, 42, 255);
-
-    // Subtle top shadow behind bar to separate cleanly from court
+    // Slim straight-90-deg horizontal matte graphite bar (no slanted shapes!)
+    const float slimL = 56.0f;
+    const float slimR = 1288.0f;
+    const float slimT = 602.0f + slideY;
+    const float slimB = 678.0f + slideY;
     c.dl->AddRectFilledMultiColor(
-        c.P(fullL, barTop - 26.0f), c.P(fullR, barTop),
-        c.C(IM_COL32(0, 0, 0, 0)), c.C(IM_COL32(0, 0, 0, 0)),
-        c.C(IM_COL32(0, 0, 0, 130)), c.C(IM_COL32(0, 0, 0, 130)));
-
-    // Full-width matte dark lower-third wings with gradient depth
-    c.dl->AddRectFilledMultiColor(
-        c.P(fullL, barTop), c.P(fullR, barBot),
+        c.P(slimL, slimT), c.P(slimR, slimB),
         c.C(kBarBg), c.C(kBarBg), c.C(kBarDeep), c.C(kBarDeep));
+    c.dl->AddRect(c.P(slimL, slimT), c.P(slimR, slimB), c.C(kWhite, 0.20f), 0.0f, 0, 1.2f * c.s);
 
-    // Subtle angled sheen wedges on far left/right edges
-    const ImVec2 lSheen[4] = { c.P(fullL, barTop + 6.0f), c.P(fullL + 115.0f, barTop + 6.0f),
-                               c.P(fullL + 58.0f, wingBot), c.P(fullL, wingBot) };
-    const ImVec2 rSheen[4] = { c.P(fullR - 115.0f, barTop + 6.0f), c.P(fullR, barTop + 6.0f),
-                               c.P(fullR, wingBot), c.P(fullR - 58.0f, wingBot) };
-    c.dl->AddConvexPolyFilled(lSheen, 4, c.C(awayLine, 0.22f));
-    c.dl->AddConvexPolyFilled(rSheen, 4, c.C(homeLine, 0.22f));
+    // Compact straight-90-deg gold-trimmed red NBA 2K27 / TIP-OFF center square
+    const float boxW = 198.0f;
+    const float boxT = slimT - 10.0f;
+    const float boxB = slimB + 4.0f;
+    const float boxL = midX - boxW * 0.5f;
+    const float boxR = midX + boxW * 0.5f;
+    c.dl->AddRectFilledMultiColor(
+        c.P(boxL, boxT), c.P(boxR, boxB),
+        c.C(kRedTop), c.C(kRedTop), c.C(kRedBot), c.C(kRedBot));
+    c.dl->AddRect(c.P(boxL, boxT), c.P(boxR, boxB), c.C(kGold, 0.92f), 0.0f, 0, 2.0f * c.s);
+    big.Text("NBA 2K27", midX, boxT + 14.0f, 36.0f, 1.2f, kWhite, 0.5f, boxW - 18.0f, true);
+    c.Text("TIP-OFF", midX, boxT + 56.0f, 19.0f, 2.2f, IM_COL32(252, 232, 168, 255), 0.5f, boxW - 24.0f, true);
 
-    // Crisp team-colored top hairline accents with subtle white bottom bevel
-    c.dl->AddLine(c.P(fullL, barTop + 1.0f), c.P(ctrTL + 14.0f, barTop + 1.0f), c.C(awayLine, 0.96f), 3.2f * c.s);
-    c.dl->AddLine(c.P(ctrTR - 14.0f, barTop + 1.0f), c.P(fullR, barTop + 1.0f), c.C(homeLine, 0.96f), 3.2f * c.s);
-    c.dl->AddLine(c.P(fullL, barTop + 4.0f), c.P(ctrTL + 14.0f, barTop + 4.0f), c.C(kWhite, 0.16f), 1.0f * c.s);
-    c.dl->AddLine(c.P(ctrTR - 14.0f, barTop + 4.0f), c.P(fullR, barTop + 4.0f), c.C(kWhite, 0.16f), 1.0f * c.s);
-    c.dl->AddLine(c.P(fullL, wingBot), c.P(fullR, wingBot), c.C(kWhite, 0.18f), 1.2f * c.s);
-
-    // Beveled metallic obsidian center shield (angled sides + top bevel)
-    const float bevelMidY = barTop + 44.0f;
-    const ImVec2 shieldOuter[6] = {
-        c.P(ctrTL - 5.0f, ctrTop - 4.0f), c.P(ctrTR + 5.0f, ctrTop - 4.0f),
-        c.P(ctrR + 5.0f, bevelMidY), c.P(ctrTR + 2.0f, ctrBot + 3.0f),
-        c.P(ctrTL - 2.0f, ctrBot + 3.0f), c.P(ctrL - 5.0f, bevelMidY)
-    };
-    const ImVec2 shieldInner[6] = {
-        c.P(ctrTL, ctrTop), c.P(ctrTR, ctrTop),
-        c.P(ctrR, bevelMidY), c.P(ctrTR - 2.0f, ctrBot - 1.0f),
-        c.P(ctrTL + 2.0f, ctrBot - 1.0f), c.P(ctrL, bevelMidY)
-    };
-    c.dl->AddConvexPolyFilled(shieldOuter, 6, c.C(IM_COL32(150, 162, 178, 220)));
-    c.dl->AddConvexPolyFilled(shieldInner, 6, c.C(kCtrBg));
-    c.dl->AddPolyline(shieldInner, 6, c.C(kWhite, 0.34f), ImDrawFlags_Closed, 1.5f * c.s);
-    c.dl->AddLine(c.P(ctrTL + 12.0f, ctrTop + 3.0f), c.P(ctrTR - 12.0f, ctrTop + 3.0f), c.C(kWhite, 0.42f), 1.6f * c.s);
-
-    // Soft radial crimson glow behind 2K27
-    c.dl->AddCircleFilled(c.P(midX, ctrTop + 62.0f), 90.0f * c.s, c.C(kRed, 0.14f));
-    c.dl->AddCircleFilled(c.P(midX, ctrTop + 62.0f), 54.0f * c.s, c.C(kRed, 0.22f));
-
-    // Vibrant cyan TIP-OFF bottom banner tucked cleanly inside center shield
-    const float cyanTop = ctrBot - 48.0f;
-    const float cyanBot = ctrBot - 6.0f;
-    const ImVec2 cyanBand[4] = {
-        c.P(ctrTL + 6.0f, cyanTop), c.P(ctrTR - 6.0f, cyanTop),
-        c.P(ctrTL + (ctrTopW - 14.0f), cyanBot), c.P(ctrTL + 10.0f, cyanBot)
-    };
-    c.dl->AddConvexPolyFilled(cyanBand, 4, c.C(kCyan));
-    c.dl->AddLine(c.P(ctrTL + 6.0f, cyanTop), c.P(ctrTR - 6.0f, cyanTop), c.C(kCyanHi, 0.90f), 1.8f * c.s);
-
-    // Bold Option A NBA + 2K27 lockup + tracked arena + bold dark TIP-OFF tag on cyan
-    {
-        const CachedTexture nbaMark = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
-        if (nbaMark.id != 0) {
-            const float nbaH = 74.0f * c.s;
-            const ImVec2 markPos = c.P(midX - 102.0f, ctrTop + 56.0f);
-            wipe_detail::DrawLogo(c.dl, nbaMark, markPos.x, markPos.y, nbaH, alpha);
-            big.Text("2K27", midX + 30.0f, ctrTop + 18.0f, 78.0f, 1.8f, kWhite, 0.5f, ctrTopW - 102.0f, true);
-        } else {
-            big.Text("2K27", midX, ctrTop + 18.0f, 80.0f, 2.0f, kWhite, 0.5f, ctrTopW - 28.0f, true);
-        }
-    }
+    // Narrow straight rectangular arena strip directly underneath the center box
+    const float venW = 310.0f;
+    const float venT = boxB;
+    const float venB = venT + 26.0f;
+    c.dl->AddRectFilled(c.P(midX - venW * 0.5f, venT), c.P(midX + venW * 0.5f, venB),
+                        c.C(IM_COL32(14, 16, 22, 248)));
+    c.dl->AddRect(c.P(midX - venW * 0.5f, venT), c.P(midX + venW * 0.5f, venB),
+                  c.C(kWhite, 0.16f), 0.0f, 0, 1.0f * c.s);
     c.Text(g_tipoff.arenaCache[0] ? g_tipoff.arenaCache : "NBA ARENA",
-           midX, cyanTop - 32.0f, 22.0f, 2.0f, IM_COL32(226, 232, 240, 255), 0.5f, ctrTopW - 24.0f, true);
-    big.Text("TIP-OFF", midX, cyanTop + 5.0f, 32.0f, 2.2f, kInk, 0.5f, ctrTopW - 36.0f, true);
+           midX, venT + 4.0f, 15.0f, 1.6f, IM_COL32(232, 236, 244, 255), 0.5f, venW - 18.0f, true);
 
-    // City + bold upright mascot names on left (away) and right (home) wings
+    // City + mascot placed cleanly BESIDE the oversized logos (zero overlap!)
     char aCity[48], aMascot[48], hCity[48], hMascot[48];
     Wipe_SplitCityMascot(away.teamName, away.logoKey, aCity, sizeof(aCity), aMascot, sizeof(aMascot));
     Wipe_SplitCityMascot(home.teamName, home.logoKey, hCity, sizeof(hCity), hMascot, sizeof(hMascot));
 
-    const float aCx = 258.0f;
-    const float hCx = 1086.0f;
-    if (aCity[0]) c.Text(aCity, aCx, barTop + 28.0f, 26.0f, 2.2f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
-    big.Text(aMascot, aCx, barTop + 62.0f, 68.0f, 1.6f, kWhite, 0.5f, 410.0f, true);
-    if (hCity[0]) c.Text(hCity, hCx, barTop + 28.0f, 26.0f, 2.2f, IM_COL32(226, 232, 240, 255), 0.5f, 380.0f, true);
-    big.Text(hMascot, hCx, barTop + 62.0f, 68.0f, 1.6f, kWhite, 0.5f, 410.0f, true);
+    const float aTextX = 296.0f;
+    const float hTextX = 812.0f;
+    const float nameMaxW = 242.0f;
+    if (aCity[0]) c.Text(aCity, aTextX, slimT + 10.0f, 20.0f, 1.6f, IM_COL32(226, 232, 240, 255), 0.0f, nameMaxW, true);
+    big.Text(aMascot, aTextX, slimT + 34.0f, 34.0f, 1.2f, awayAcc, 0.0f, nameMaxW, true);
 
-    // Much bigger overlapping 3D team logos, auto-equalized visually, ZERO black circle behind them
-    const float logoSz = 246.0f * c.s;
-    const ImVec2 lc = c.P(aCx, barTop - 64.0f);
-    const ImVec2 rc = c.P(hCx, barTop - 64.0f);
+    if (hCity[0]) c.Text(hCity, hTextX, slimT + 10.0f, 20.0f, 1.6f, IM_COL32(226, 232, 240, 255), 0.0f, nameMaxW, true);
+    big.Text(hMascot, hTextX, slimT + 34.0f, 34.0f, 1.2f, homeAcc, 0.0f, nameMaxW, true);
+
+    // Oversized breakout team logos towering above the slim bar (retained huge size!)
+    const float logoSz = 224.0f * c.s;
+    const ImVec2 lc = c.P(168.0f, slimT - 12.0f);
+    const ImVec2 rc = c.P(1176.0f, slimT - 12.0f);
     if (g_tipoffTex.awayLogo.id != 0) {
         wipe_detail::DrawLogoNormalized(c.dl, g_tipoffTex.awayLogo, lc.x, lc.y, logoSz, alpha);
     }

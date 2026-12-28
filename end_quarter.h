@@ -516,7 +516,7 @@ inline void EndQuarter_Draw() {
     char seg[32];
     for (int i = 0; i < 4; ++i) {
         if (i > 0) std::strncat(qLine, "  |  ", sizeof(qLine) - std::strlen(qLine) - 1);
-        if (d.qFilled[i]) std::snprintf(seg, sizeof(seg), "Q%d: %d-%d", i + 1, d.qAway[i], d.qHome[i]);
+        if (d.qFilled[i]) std::snprintf(seg, sizeof(seg), " Q%d: %d-%d ", i + 1, d.qAway[i], d.qHome[i]);
         else              std::snprintf(seg, sizeof(seg), "Q%d: --", i + 1);
         std::strncat(qLine, seg, sizeof(qLine) - std::strlen(qLine) - 1);
     }

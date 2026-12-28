@@ -106,7 +106,7 @@ inline TopBarLayout ComputeTopBar(float sw, float sh) {
     L.tileW = std::min(idealW, maxFitW);
     L.tileH = std::clamp(L.tileW * 0.88f, 84.0f * s, 136.0f * s);
     const float totalW = L.tileW * 6.0f + L.gap * 5.0f;
-    L.stripX0 = (sw - totalW) * 0.5f;
+    L.stripX0 = sidePad; // Shift 6-tile row flush-left to eliminate left gap
     L.stripY0 = L.hdrH + 14.0f * s;
 
     L.resW  = 156.0f * s;
@@ -428,8 +428,24 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
     const ImU32 kCardBg   = IM_COL32(18, 22, 30, 246);
     const ImU32 kBorder   = IM_COL32(255, 255, 255, 48);
 
-    // Subtle dark scrim so the live 3D arena breathes clearly behind the top bar
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.sw, L.sh), IM_COL32(6, 8, 12, 74));
+    // Optional static pause_bg.jpg -> fallback arena_bg.jpg backdrop behind a clean dark scrim
+    static bool s_pauseBgTried = false;
+    static CachedTexture s_pauseBgTex{};
+    if (!s_pauseBgTried) {
+        s_pauseBgTried = true;
+        s_pauseBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "pause_bg", "pause_bg");
+        if (s_pauseBgTex.id == 0) s_pauseBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
+        if (s_pauseBgTex.id == 0) s_pauseBgTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "pause_bg", "pause_bg_alt");
+        if (s_pauseBgTex.id == 0) s_pauseBgTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "arena_bg", "arena_bg_alt");
+    }
+    if (s_pauseBgTex.id != 0) {
+        dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(s_pauseBgTex.id)),
+                     ImVec2(0, 0), ImVec2(L.sw, L.sh), ImVec2(0, 0), ImVec2(1, 1),
+                     IM_COL32(255, 255, 255, 255));
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.sw, L.sh), IM_COL32(6, 8, 12, 186));
+    } else {
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.sw, L.sh), IM_COL32(6, 8, 12, 92));
+    }
 
     // Left-anchored top MyNBA header bar + crimson accent line (1000025952.png)
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.hdrW, L.hdrH), kHdrBg);
@@ -455,17 +471,29 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
     const char* aAb = pause_detail::ResolvePauseAbbrev(g_sb.away.abbrev, aNameFb, aKeyFb, "AWY", aAbBuf);
     const char* hAb = pause_detail::ResolvePauseAbbrev(g_sb.home.abbrev, hNameFb, hKeyFb, "HME", hAbBuf);
 
-    // Compact away/home logo + score + QTR + TIME
-    const float lSz = 34.0f * s;
-    float cx = padX + 148.0f * s;
-    if (awayLogo.id != 0) wipe_detail::DrawLogoNormalized(dl, awayLogo, cx + lSz * 0.5f, L.hdrH * 0.5f, lSz, 1.0f);
-    cx += lSz + 8.0f * s;
-    dl->AddText(wf, 24.0f * s, ImVec2(cx, (L.hdrH - 24.0f * s) * 0.5f), kWhite, aSc);
-    cx += 54.0f * s;
-    if (homeLogo.id != 0) wipe_detail::DrawLogoNormalized(dl, homeLogo, cx + lSz * 0.5f, L.hdrH * 0.5f, lSz, 1.0f);
-    cx += lSz + 8.0f * s;
-    dl->AddText(wf, 24.0f * s, ImVec2(cx, (L.hdrH - 24.0f * s) * 0.5f), kWhite, hSc);
-    cx += 66.0f * s;
+    // Compact away/home logo (or abbrev) + score + QTR + TIME — zero empty gap when logo missing
+    const float lSz = 32.0f * s;
+    const float scFs = 24.0f * s;
+    const float abFs = 15.0f * s;
+    float cx = padX + wf->CalcTextSizeA(tagFs, FLT_MAX, 0.0f, "MyNBA").x + 22.0f * s;
+    if (awayLogo.id != 0) {
+        wipe_detail::DrawLogoNormalized(dl, awayLogo, cx + lSz * 0.5f, L.hdrH * 0.5f, lSz, 1.0f);
+        cx += lSz + 6.0f * s;
+    } else if (aAb && aAb[0]) {
+        dl->AddText(cf, abFs, ImVec2(cx, (L.hdrH - abFs) * 0.5f + 1.0f * s), kMuted, aAb);
+        cx += cf->CalcTextSizeA(abFs, FLT_MAX, 0.0f, aAb).x + 6.0f * s;
+    }
+    dl->AddText(wf, scFs, ImVec2(cx, (L.hdrH - scFs) * 0.5f), kWhite, aSc);
+    cx += wf->CalcTextSizeA(scFs, FLT_MAX, 0.0f, aSc).x + 18.0f * s;
+    if (homeLogo.id != 0) {
+        wipe_detail::DrawLogoNormalized(dl, homeLogo, cx + lSz * 0.5f, L.hdrH * 0.5f, lSz, 1.0f);
+        cx += lSz + 6.0f * s;
+    } else if (hAb && hAb[0]) {
+        dl->AddText(cf, abFs, ImVec2(cx, (L.hdrH - abFs) * 0.5f + 1.0f * s), kMuted, hAb);
+        cx += cf->CalcTextSizeA(abFs, FLT_MAX, 0.0f, hAb).x + 6.0f * s;
+    }
+    dl->AddText(wf, scFs, ImVec2(cx, (L.hdrH - scFs) * 0.5f), kWhite, hSc);
+    cx += wf->CalcTextSizeA(scFs, FLT_MAX, 0.0f, hSc).x + 22.0f * s;
     dl->AddLine(ImVec2(cx, 12.0f * s), ImVec2(cx, L.hdrH - 12.0f * s), kBorder, 1.2f);
     cx += 18.0f * s;
     dl->AddText(wf, 11.0f * s, ImVec2(cx, 10.0f * s), kMuted, "QTR");
