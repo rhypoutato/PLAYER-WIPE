@@ -25,6 +25,8 @@ struct PauseMenuCallbacks {
     void (*onQuit)();
     float (*getAudioVol)(int ch);            // 0..7 live volume getter (returns -1 if unresolved)
     void (*stepAudioVol)(int ch, int delta); // delta: -1 = Dec, +1 = Inc
+    void (*onOpenPause)();                   // optional: triggered by clickable top-left nba.png button
+    void (*onOpenBoxScore)();                // optional: direct BoxScoreMenu_InGame launch
 };
 
 struct PauseMenuState {
@@ -43,6 +45,9 @@ struct PauseMenuState {
     int    lastTotalA = -1;
     int    lastTotalH = -1;
     int    lastQtr    = 1;
+    // Clickable NBA logo pause button hitbox (replaces stock pause button hidden by Option B)
+    bool   nbaBtnShown = false;
+    float  nbaBtnX0 = 0, nbaBtnY0 = 0, nbaBtnX1 = 0, nbaBtnY1 = 0;
 };
 
 inline PauseMenuState g_pauseMenu = {};
@@ -245,7 +250,7 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
     }
     if (g_subMenu.open || g_modMenu.open) {
         g_pauseMenu.touchDown = false;
-        return true;
+        return false;
     }
 
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
@@ -383,6 +388,10 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
         for (int i = 0; i < 2; ++i) {
             const float ry0 = ddY0 + i * (L.ddRowH + L.ddGap);
             if (tx >= tx0 && tx <= tx0 + ddW && ty >= ry0 && ty <= ry0 + L.ddRowH) {
+                if (i == 1 && g_pauseMenu.statsTab == 1 && cb.onOpenBoxScore) {
+                    cb.onOpenBoxScore();
+                    return true;
+                }
                 g_pauseMenu.statsTab = i;
                 return true;
             }
@@ -599,7 +608,7 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
         const float ddX0 = std::clamp(tx0, 12.0f * s, std::max(12.0f * s, L.sw - 12.0f * s - ddW));
         const float ddY0 = ty1 + 6.0f * s;
         static const char* kOptLabels[6] = {
-            "GAME SETTINGS", "CONTROLLER", "ADVANCED CONTROLS",
+            "GAME SETTINGS", "GAMEPLAY", "CONTROLLER",
             "CAMERA", "PRESENTATION", "INSTANT REPLAY"
         };
         for (int i = 0; i < 6; ++i) {
@@ -678,4 +687,45 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
     dl->AddRect(ImVec2(L.resX0, L.resY0), ImVec2(L.resX0 + L.resW, L.resY0 + L.resH), showBack ? kGold : kBorder, 7.0f * s, 0, 1.3f);
     sb_detail::DrawCenteredText(dl, wf, 16.5f * s, ImVec2(L.resX0 + L.resW * 0.5f, L.resY0 + L.resH * 0.5f),
                                 showBack ? kGold : kWhite, showBack ? "BACK" : "RESUME");
+}
+inline bool PauseMenu_HandleNbaButtonTouch(float tx, float ty, int action, const PauseMenuCallbacks& cb) {
+    if (!g_pauseMenu.nbaBtnShown || g_sb.isPaused || g_modMenu.open || g_subMenu.open) return false;
+    if (tx < g_pauseMenu.nbaBtnX0 || tx > g_pauseMenu.nbaBtnX1 ||
+        ty < g_pauseMenu.nbaBtnY0 || ty > g_pauseMenu.nbaBtnY1) return false;
+    if (action == 0 && cb.onOpenPause) cb.onOpenPause();
+    return (action == 0 || action == 1 || action == 2);
+}
+
+inline void PauseMenu_DrawNbaButton(bool allowShow, const CachedTexture& nbaLogo) {
+    g_pauseMenu.nbaBtnShown = false;
+    if (!allowShow || g_sb.isPaused || g_modMenu.open || g_subMenu.open) return;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    if (!dl) return;
+    const ImVec2 sz = ImGui::GetIO().DisplaySize;
+    if (sz.x <= 10.0f || sz.y <= 10.0f) return;
+    const float s = std::clamp(sz.y / 720.0f, 0.55f, 1.85f);
+    const float btnW = 46.0f * s;
+    const float btnH = 46.0f * s;
+    const float x0 = 14.0f * s;
+    const float y0 = 12.0f * s;
+    const float x1 = x0 + btnW;
+    const float y1 = y0 + btnH;
+
+    g_pauseMenu.nbaBtnShown = true;
+    g_pauseMenu.nbaBtnX0 = x0;
+    g_pauseMenu.nbaBtnY0 = y0;
+    g_pauseMenu.nbaBtnX1 = x1;
+    g_pauseMenu.nbaBtnY1 = y1;
+
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(14, 18, 26, 200), 10.0f * s);
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(255, 255, 255, 72), 10.0f * s, 0, 1.2f);
+    if (nbaLogo.id != 0) {
+        wipe_detail::DrawLogoNormalized(dl, nbaLogo, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, btnH * 0.78f, 1.0f);
+    } else {
+        // Fallback crisp pause bars if nba.png is missing
+        const ImU32 kW = IM_COL32(250, 252, 255, 240);
+        const float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
+        dl->AddRectFilled(ImVec2(cx - 7.0f * s, cy - 10.0f * s), ImVec2(cx - 2.0f * s, cy + 10.0f * s), kW, 1.5f * s);
+        dl->AddRectFilled(ImVec2(cx + 2.0f * s, cy - 10.0f * s), ImVec2(cx + 7.0f * s, cy + 10.0f * s), kW, 1.5f * s);
+    }
 }

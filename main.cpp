@@ -182,6 +182,15 @@ static PauseVoidFn_t       g_instantReplayInit = nullptr;
 static PauseMenuItemFn_t   g_optCameraFn       = nullptr;
 static PauseMenuItemFn_t   g_optControllerFn   = nullptr;
 static PauseMenuItemFn_t   g_optControlsFn     = nullptr;
+using PausePopupFn_t       = void (*)(void* proc, const void* menu);
+static PauseEvtVoidFn_t    g_evtPauseStart     = nullptr;
+static PauseVoidFn_t       g_pauseGameFn       = nullptr;
+static PausePopupFn_t      g_pausePopupFn      = nullptr;
+static PausePopupFn_t      g_pausePushCascadeFn = nullptr;
+static const void*         g_menuBoxScoreInGame = nullptr;
+static const void*         g_menuOptionsGamePlay = nullptr;
+static const void*         g_menuOptionsPresentation = nullptr;
+static void*               g_lastPauseProc     = nullptr;
 // Safe 4-byte atomic runtime NOP toggle at Menu_CommonDraw bl 0xf2e4f0 (leaves sigx_app @ 0xf3462c untouched)
 // v27.8: zero .text mprotect at startup (keeps auto-load 100% healthy).
 // Sites are patched lazily on demand with immediate PROT_READ|PROT_EXEC restore.
@@ -193,7 +202,6 @@ static constexpr uint32_t kArm64NopWord       = 0xd503201fu; // nop
 // Game_DrawCommon2D Test-B sites (hide EOQ/SOQ/halftime/titlecard; auto-restore during live play)
 static constexpr uintptr_t kDraw2DOffsets[3] = { 0x157da8cu, 0x157da90u, 0x157daacu };
 static uint32_t  g_draw2DOrigWords[3]  = { 0, 0, 0 };
-static constexpr uint32_t kDraw2DExpected[3] = { 0x97d84c31u, 0x97d8ee1cu, 0x97d84ce1u };
 static bool      g_draw2DOrigSaved     = false;
 static bool      g_draw2DPatched       = false;
 using AudioVoidFn_t        = void (*)();
@@ -204,13 +212,6 @@ struct AudioChannelSyms {
     AudioVoidFn_t     dec;
 };
 static AudioChannelSyms    g_audioCh[8]        = {};
-static AudioVoidFn_t       g_globalUpdateAudio = nullptr;
-static AudioVoidFn_t       g_gameUpdateAudio   = nullptr;
-using SwitchMenuFn_t       = void (*)(void* proc, const void* sub);
-using QueryQuitFn_t        = void (*)(void* proc, int quitType);
-static SwitchMenuFn_t      g_switchGameRules   = nullptr;
-static SwitchMenuFn_t      g_switchPres        = nullptr;
-static QueryQuitFn_t       g_queryQuitConsent  = nullptr;
 // Safe zeroed dummy MENU_NAVIGATION_SUBITEM buffer (prevents 0x2c SIGSEGV when launching directly)
 alignas(16) static uint8_t s_dummySubItem[256] = {};
 static void*               g_pauseProc         = nullptr;
@@ -1738,9 +1739,9 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
         else if (pdA && knownA && awayA == foulIsAway) { pd = pdA; slot = slotA; }
     }
     if (!pd) {
-        // Prefer primary violator/fouler arg (pdA) when team foul delta hasn't ticked yet
-        if (pdA) { pd = pdA; slot = slotA; }
-        else if (pdB) { pd = pdB; slot = slotB; }
+        // Prefer altPtr when available since EvtGame_*Foul often passes (fouled, fouler)
+        if (pdB) { pd = pdB; slot = slotB; }
+        else if (pdA) { pd = pdA; slot = slotA; }
     }
 
     if (pd && slot.valid && g_getPlayerFouls) {
@@ -1965,9 +1966,6 @@ static void SubFillRow(SubPlayerRow& row, const void* pd) {
 }
 
 static void SubMenu_RefreshCb(SubMenuState& st) {
-    // Remember picked players by pointer: rows can reorder on reload
-    const void* outPd = st.selOut >= 0 ? st.court[st.selOut].pd : nullptr;
-    const void* inPd  = st.selIn >= 0 && st.selIn < static_cast<int>(st.bench.size()) ? st.bench[st.selIn].pd : nullptr;
     // Auto-lock Subs Menu to the user-controlled team (home=0, away=1 in UI)
     const void* homeTm = g_getHomeTeam ? g_getHomeTeam() : nullptr;
     const void* awayTm = g_getAwayTeam ? g_getAwayTeam() : nullptr;
@@ -2036,9 +2034,6 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
         }
         st.benchCount = static_cast<int>(st.bench.size());
     }
-    st.selOut = st.selIn = -1;
-    for (int i = 0; i < kSubMaxCourt; ++i) if (outPd && st.court[i].pd == outPd) st.selOut = i;
-    for (int i = 0; i < static_cast<int>(st.bench.size()); ++i) if (inPd && st.bench[i].pd == inPd) st.selIn = i;
 }
 
 struct PendingSubEntry {
@@ -2201,7 +2196,6 @@ static void PauseMenu_ResumeCb() {
 static void PauseMenu_TimeoutCb() {
     if (g_pauseTimeoutOk && !g_pauseTimeoutOk()) return;
     if (g_pauseCallTimeout && g_pauseProc) {
-        SubMenu_RefreshCb(g_subMenu); // detects the user's team
         const int simTeam = (g_subMenu.teamIdx == 1) ? 1 : 0;
         g_pauseCallTimeout(g_pauseProc, simTeam, true);
     }
@@ -2217,17 +2211,21 @@ static void PauseMenu_OpenCameraCb() {
 }
 static void PauseMenu_OptionItemCb(int optIdx) {
     if (optIdx == 0) {
-        // Direct 1-tap native Game Rules / Settings screen when available, else ModMenu drawer
-        if (g_switchGameRules && g_pauseProc) {
-            g_pauseMenu.dismissed = true;
-            g_switchGameRules(g_pauseProc, s_dummySubItem);
-        } else {
-            g_modMenu.open = true;
-        }
+        // In-house Game Settings drawer renders cleanly ON TOP of A3-V2
+        g_modMenu.open = true;
         return;
     }
-    if (optIdx == 1 || optIdx == 2) {
-        // Controller/AdvancedControls SlideOnNav callbacks only toggle disabled bits; reveal stock menu cleanly.
+    if (optIdx == 1) {
+        // Direct GAMEPLAY options menu launch via SlideOnNav_PauseMenu_Popup
+        if (g_pausePopupFn && g_pauseProc && g_menuOptionsGamePlay) {
+            g_pausePopupFn(g_pauseProc, g_menuOptionsGamePlay);
+            return;
+        }
+        g_pauseMenu.dismissed = true;
+        return;
+    }
+    if (optIdx == 2) {
+        // Controller has no standalone MENU* descriptor; safely reveal stock menu.
         g_pauseMenu.dismissed = true;
         return;
     }
@@ -2255,8 +2253,22 @@ static void PauseMenu_StepAudioVolCb(int ch, int delta) {
     if (ch < 0 || ch >= 8) return;
     if (delta > 0 && g_audioCh[ch].inc) g_audioCh[ch].inc();
     else if (delta < 0 && g_audioCh[ch].dec) g_audioCh[ch].dec();
-    if (g_globalUpdateAudio) g_globalUpdateAudio();
-    if (g_gameUpdateAudio)   g_gameUpdateAudio();
+}
+static void PauseMenu_OpenPauseCb() {
+    if (g_evtPauseStart) {
+        g_evtPauseStart();
+        return;
+    }
+    if (g_pauseGameFn && IsPlausiblePtr(g_lastPauseProc)) {
+        g_pauseGameFn(g_lastPauseProc);
+    }
+}
+static void PauseMenu_OpenBoxScoreCb() {
+    if (g_pausePopupFn && g_pauseProc && g_menuBoxScoreInGame) {
+        g_pausePopupFn(g_pauseProc, g_menuBoxScoreInGame);
+        return;
+    }
+    g_pauseMenu.dismissed = true;
 }
 static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_ResumeCb,
@@ -2264,9 +2276,11 @@ static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_OpenSubsCb,
     &PauseMenu_OptionItemCb,
     &PauseMenu_OpenCameraCb,
-    +[](){ if (g_queryQuitConsent && g_pauseProc) { g_pauseMenu.dismissed = true; g_queryQuitConsent(g_pauseProc, 2); } else { g_pauseMenu.dismissed = true; } }, // Direct 1-tap Quit consent dialog
+    nullptr, // Quit: dismisses A3-V2 to reveal stock Quit dialog
     &PauseMenu_GetAudioVolCb,
-    &PauseMenu_StepAudioVolCb
+    &PauseMenu_StepAudioVolCb,
+    &PauseMenu_OpenPauseCb,
+    &PauseMenu_OpenBoxScoreCb
 };
 
 static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** outEvent) {
@@ -2277,7 +2291,7 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
         if (rc < 0 || !outEvent || !*outEvent) return rc;
         const bool pauseActive = g_sb.isPaused && g_cfg.pauseMenu && !g_pauseMenu.dismissed;
         const bool anyOverlay = g_ht.active || g_eq.active || pauseActive;
-        if (!anyOverlay && !g_modMenu.gearShown && !g_modMenu.open && !g_subMenu.pillShown && !g_subMenu.open) return rc;
+        if (!anyOverlay && !g_modMenu.gearShown && !g_modMenu.open && !g_subMenu.pillShown && !g_subMenu.open && !g_pauseMenu.nbaBtnShown) return rc;
         if (!g_fnInputGetType || !g_fnMotionGetAction || !g_fnMotionGetX) return rc;
         AInputEvent* ev = *outEvent;
         if (g_fnInputGetType(ev) != AINPUT_EVENT_TYPE_MOTION) return rc;
@@ -2319,6 +2333,7 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
         bool eat = false;
         if (ModMenu_HandleTouch(x, y, a)) eat = true;
         else if (SubMenu_HandleTouch(x, y, a, kSubCallbacks)) eat = true;
+        else if (PauseMenu_HandleNbaButtonTouch(x, y, a, kPauseCallbacks)) eat = true;
         else if (PauseMenu_HandleTouch(x, y, a, kPauseCallbacks)) eat = true;
         else if (a == 0 && (g_ht.active || g_eq.active)) {
             if (g_ht.active) Halftime_Dismiss();
@@ -2423,7 +2438,7 @@ static void UpdateStockOverlay2DVisibility(bool wantHide) {
         if (!wantHide) return;
         for (int i = 0; i < 3; ++i) {
             auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kDraw2DOffsets[i]);
-            if (!IsMapped(site, 4) || *site != kDraw2DExpected[i]) return;
+            if (!IsMapped(site, 4)) return;
             g_draw2DOrigWords[i] = *site;
         }
         g_draw2DOrigSaved = true;
@@ -2437,6 +2452,7 @@ static void UpdateStockOverlay2DVisibility(bool wantHide) {
 }
 static void hooked_PauseMainInit(void* proc) {
     g_pauseProc = proc;
+    g_lastPauseProc = proc;
     PauseMenu_ResetDismiss();
     SetSbPaused(true);
     if (g_origPauseMainInit) g_origPauseMainInit(proc);
@@ -2448,6 +2464,7 @@ static void hooked_PauseMainDeinit(void* proc) {
 }
 static void hooked_PauseSlideInit(void* proc) {
     g_pauseProc = proc;
+    g_lastPauseProc = proc;
     PauseMenu_ResetDismiss();
     SetSbPaused(true);
     if (g_origPauseSlideInit) g_origPauseSlideInit(proc);
@@ -2509,7 +2526,7 @@ using SetTexNonThreadSafe_t = void (*)(void* self, void* tex, int flag);
 static SetTexNonThreadSafe_t g_origSetTexNTS = nullptr;
 
 static void hooked_SetTextureNonThreadSafe(void* self, void* tex, int flag) {
-    if (!self) return;
+    if (!IsPlausiblePtr(self) || !IsMapped(self, 0x28)) return;
     if (g_origSetTexNTS) g_origSetTexNTS(self, tex, flag);
 }
 
@@ -2519,7 +2536,7 @@ using VCStringGetLength_t = size_t (*)(const void* s);
 static VCStringGetLength_t g_origVCStringGetLength = nullptr;
 
 static size_t hooked_VCString_GetLength(const void* s) {
-    if (!s) return 0;
+    if (!IsPlausiblePtr(s) || !IsMapped(s, 2)) return 0;
     return g_origVCStringGetLength ? g_origVCStringGetLength(s) : 0;
 }
 
@@ -2722,12 +2739,12 @@ static void InitImGui(int width, int height) {
 
     ImFontConfig fontCfg;
     fontCfg.FontDataOwnedByAtlas = false;
-    fontCfg.OversampleH = 1;
+    fontCfg.OversampleH = 2;
     fontCfg.OversampleV = 2;
     fontCfg.PixelSnapH  = true;
 
     ImFontConfig displayCfg = fontCfg;
-    displayCfg.OversampleH = 1;
+    displayCfg.OversampleH = 2;
     displayCfg.OversampleV = 1;
 
     ImFont* hudFont = io.Fonts->AddFontFromMemoryTTF(
@@ -2748,7 +2765,7 @@ static void InitImGui(int width, int height) {
     g_wipeNarrowFont = narrowFont ? narrowFont : hudFont;
 
     g_wipeNameFont = io.Fonts->AddFontFromMemoryTTF(
-        const_cast<unsigned char*>(g_nameFontData), static_cast<int>(g_nameFontDataSize), 96.0f, &displayCfg);
+        const_cast<unsigned char*>(g_nameFontData), static_cast<int>(g_nameFontDataSize), 128.0f, &displayCfg);
 
     static const ImWchar kDigitRanges[] = { '0', '9', 0 }; // must outlive the atlas build
     g_wipeDigitFont = io.Fonts->AddFontFromMemoryTTF(
@@ -2828,22 +2845,6 @@ static void DrawDebugBar() {
     dl->AddText(font, fs, ImVec2(x, y), IM_COL32(0, 230, 118, 255), buf);
 }
 
-// Load starter portraits and team logos early, one per frame, so the first wipe does not stutter
-static int g_preloadStep = -1;
-static void PreloadWipeStep() {
-    if (g_preloadStep < 0) return;
-    const int i = g_preloadStep++;
-    if (i < 10) {
-        const LineupTeam& t = (i < 5) ? g_lineupData.away : g_lineupData.home;
-        Wipe_GetPortrait(kPwipeDir, kPwipeDirAlt, t.players[i % 5].portraitKey, "pw");
-    } else {
-        const LineupTeam& t = (i == 10) ? g_lineupData.away : g_lineupData.home;
-        Wipe_LoadTeamLogo(t.logoKey, t.teamName);
-        Wipe_LoadTeamLogo3D(t.logoKey, t.teamName);
-        if (i >= 11) g_preloadStep = -1;
-    }
-}
-
 static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     static thread_local bool t_inSwap = false;
     if (t_inSwap) {
@@ -2860,8 +2861,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     LiveScorerData snap           = g_pendingData;
     g_pendingTrigger = false;
     if (g_titleDismiss) TitleCard_Dismiss();
-    if ((g_titlePending || g_lineupPending) && g_imguiInitialized) g_preloadStep = 0;
-    if (g_titlePending && g_imguiInitialized && g_cfg.tipOffBar) TipOff_Trigger(g_lineupData); // Reordered: 2K27 Title Card FIRST
+    if (g_titlePending && g_imguiInitialized) TitleCard_Trigger(g_lineupData, g_lineupEarly);
     if (g_imguiInitialized) g_titlePending = false;
     g_titleDismiss = false;
     if (g_lineupDismiss) Lineup_Dismiss();
@@ -2869,7 +2869,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     if (g_imguiInitialized) g_lineupPending = false;
     g_lineupDismiss = false;
     if (g_tipOffDismiss) TipOff_Dismiss();
-    if (g_tipOffPending && g_imguiInitialized) TitleCard_Trigger(g_lineupData, g_lineupEarly); // Reordered: PLAYER MATCHUP after Starting 5
+    if (g_tipOffPending && g_imguiInitialized) TipOff_Trigger(g_lineupData);
     if (g_imguiInitialized) g_tipOffPending = false;
     g_tipOffDismiss = false;
     if (g_eqDismiss) EndQuarter_Dismiss();
@@ -2921,10 +2921,10 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ModCfg_Load();
     }
 
-    // Detect Starting Five finishing cleanly -> fire PLAYER MATCHUP (TitleCard) once per game
-    if (g_lineupWasActive && !g_lineup.active && !g_tipOffShownForGame && !g_ht.active && !g_eq.active) {
+    // Detect Starting Five finishing cleanly -> fire lower-third 0:59 Tip-Off bar once per game
+    if (g_lineupWasActive && !g_lineup.active && !g_tipOffShownForGame && !g_ht.active && !g_eq.active && g_cfg.tipOffBar) {
         g_tipOffShownForGame = true;
-        TitleCard_Trigger(g_lineupData, false);
+        TipOff_Trigger(g_lineupData);
     }
     g_lineupWasActive = g_lineup.active;
 
@@ -2949,7 +2949,6 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ImGui::GetIO().DisplaySize = ImVec2(static_cast<float>(w), static_cast<float>(h));
         ImGui_ImplOpenGL3_NewFrame();
         ImGui::NewFrame();
-        if (g_cfg.playerWipe) PreloadWipeStep();
 
         if (doTrigger) {
             g_lastWipeAt = ImGui::GetTime();
@@ -3347,6 +3346,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 const CachedTexture pAway = g_sb.away.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
                 const CachedTexture pHome = g_sb.home.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
                 PauseMenu_Draw(pAway, pHome, &PauseMenu_GetAudioVolCb);
+                const CachedTexture nbaTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "nba_pause_btn");
+                PauseMenu_DrawNbaButton(hideStockOvl2D && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active, nbaTex);
             }
             SubMenu_Draw(allowPill, kSubCallbacks, subLogo, subTm.primary);
         }
@@ -3553,31 +3554,6 @@ static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t pag
 }
 
 
-// TEMP: records which MENU each screen opens, to wire the pause buttons. Remove after.
-using MenuSwitch_t = uintptr_t (*)(void* proc, const void* menu);
-static const char* const kMenuSyms[4] = {
-    "_Z16Process_SwitchToP16PROCESS_INSTANCEPK4MENU",
-    "_Z19Process_PopSwitchToP16PROCESS_INSTANCEPK4MENU",
-    "_Z26Process_ClearStackSwitchToP16PROCESS_INSTANCEPK4MENU",
-    "_Z28SlideOnNav_OptionsMenu_PopupP16PROCESS_INSTANCEPK4MENU",
-};
-static MenuSwitch_t g_origMenuSwitch[4] = {};
-template <int I>
-static uintptr_t hooked_MenuSwitch(void* proc, const void* menu) {
-    Dl_info di{};
-    const char* name = (menu && dladdr(menu, &di) && di.dli_sname) ? di.dli_sname : "?";
-    FILE* f = std::fopen("/sdcard/Android/data/com.t2ksports.nba2k20and/files/menu_log.txt", "a");
-    if (f) {
-        std::fprintf(f, "%d %s %p\n", I, name, menu);
-        std::fclose(f);
-    }
-    return g_origMenuSwitch[I] ? g_origMenuSwitch[I](proc, menu) : 0;
-}
-static void* const kMenuHooks[4] = {
-    reinterpret_cast<void*>(&hooked_MenuSwitch<0>), reinterpret_cast<void*>(&hooked_MenuSwitch<1>),
-    reinterpret_cast<void*>(&hooked_MenuSwitch<2>), reinterpret_cast<void*>(&hooked_MenuSwitch<3>),
-};
-
 static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
     const ElfW(Addr) base = info->dlpi_addr;
     if (reinterpret_cast<void*>(base) == self || !info->dlpi_name ||
@@ -3674,6 +3650,13 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_optCameraFn       = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z42SlideOnNav_OptionsMenu_ItemActivate_CameraP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
             g_optControllerFn   = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z58SlideOnNav_OptionsMenu_ActivateItem_ControllerSettingsMenuP16PROCESS_INSTANCEP23MENU_NAVIGATION_SUBITEM"));
             g_optControlsFn     = reinterpret_cast<PauseMenuItemFn_t>(dlsym(h, "_Z56SlideOnNav_OptionsMenu_ActivateItem_AdvancedControlsMenuP16PROCESS_INSTANCEP29MENU_NAVIGATION_INSTANCE_ITEM"));
+            g_evtPauseStart     = reinterpret_cast<PauseEvtVoidFn_t>(dlsym(h, "_Z18EVT_PauseMenuStartv"));
+            g_pauseGameFn       = reinterpret_cast<PauseVoidFn_t>(dlsym(h, "_Z30SlideOnNav_PauseMenu_PauseGameP16PROCESS_INSTANCE"));
+            g_pausePopupFn      = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z26SlideOnNav_PauseMenu_PopupP16PROCESS_INSTANCEPK4MENU"));
+            g_pausePushCascadeFn = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z37SlideOnNav_PauseMenu_PushPauseCascadeP16PROCESS_INSTANCEPK4MENU"));
+            g_menuBoxScoreInGame = dlsym(h, "BoxScoreMenu_InGame");
+            g_menuOptionsGamePlay = dlsym(h, "OptionsMenu_GamePlay");
+            g_menuOptionsPresentation = dlsym(h, "OptionsMenu_Presentation");
 
             // Verified Menu_CommonDraw bl 0xf2e4f0 call site (0xf346a8, word 0x97ffe792)
             // Leaves sigx_app patch @ 0xf3462c untouched; safe no-op on other APKs.
@@ -3693,29 +3676,22 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                 g_audioCh[idx].inc = reinterpret_cast<AudioVoidFn_t>(dlsym(h, incSym));
                 g_audioCh[idx].dec = reinterpret_cast<AudioVoidFn_t>(dlsym(h, decSym));
             };
-            // Verified via options_dis.txt: InGameOrFEOption_* writes GameData [x8+0xc40..0xc64],
-            // which GlobalData_UpdateAudioSlider() copies into the live audio engine when Game_IsInProgress().
-            loadAud(0, "_Z37InGameOrFEOption_GetCommentatorVolumev",
-                       "_Z37InGameOrFEOption_IncCommentatorVolumev", "_Z37InGameOrFEOption_DecCommentatorVolumev");
-            loadAud(1, "_Z38InGameOrFEOption_GetSoundEffectsVolumev",
-                       "_Z38InGameOrFEOption_IncSoundEffectsVolumev", "_Z38InGameOrFEOption_DecSoundEffectsVolumev");
-            loadAud(2, "_Z31InGameOrFEOption_GetCrowdVolumev",
-                       "_Z31InGameOrFEOption_IncCrowdVolumev", "_Z31InGameOrFEOption_DecCrowdVolumev");
-            loadAud(3, "_Z28InGameOrFEOption_GetPAVolumev",
-                       "_Z28InGameOrFEOption_IncPAVolumev", "_Z28InGameOrFEOption_DecPAVolumev");
+            loadAud(0, "_Z31GlobalData_GetCommentatorVolumev",
+                       "_Z31GlobalData_IncCommentatorVolumev", "_Z31GlobalData_DecCommentatorVolumev");
+            loadAud(1, "_Z32GlobalData_GetSoundEffectsVolumev",
+                       "_Z32GlobalData_IncSoundEffectsVolumev", "_Z32GlobalData_DecSoundEffectsVolumev");
+            loadAud(2, "_Z25GlobalData_GetCrowdVolumev",
+                       "_Z25GlobalData_IncCrowdVolumev", "_Z25GlobalData_DecCrowdVolumev");
+            loadAud(3, "_Z22GlobalData_GetPAVolumev",
+                       "_Z22GlobalData_IncPAVolumev", "_Z22GlobalData_DecPAVolumev");
             loadAud(4, "_Z27GlobalData_GetPAMusicVolumev",
                        "_Z27GlobalData_IncPAMusicVolumev", "_Z27GlobalData_DecPAMusicVolumev");
-            loadAud(5, "_Z36InGameOrFEOption_GetBeatsMusicVolumev",
-                       "_Z36InGameOrFEOption_IncBeatsMusicVolumev", "_Z36InGameOrFEOption_DecBeatsMusicVolumev");
-            loadAud(6, "_Z31InGameOrFEOption_GetSmackVolumev",
-                       "_Z31InGameOrFEOption_IncSmackVolumev", "_Z31InGameOrFEOption_DecSmackVolumev");
-            loadAud(7, "_Z35InGameOrFEOption_GetMenuMusicVolumev",
-                       "_Z35InGameOrFEOption_IncMenuMusicVolumev", "_Z35InGameOrFEOption_DecMenuMusicVolumev");
-            g_globalUpdateAudio = reinterpret_cast<AudioVoidFn_t>(dlsym(h, "_Z28GlobalData_UpdateAudioSliderv"));
-            g_gameUpdateAudio   = reinterpret_cast<AudioVoidFn_t>(dlsym(h, "_Z26GameData_UpdateAudioSliderv"));
-            g_switchGameRules   = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z30OptionsMenu_SwitchTo_GameRulesP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
-            g_switchPres        = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z33OptionsMenu_SwitchTo_PresentationP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
-            g_queryQuitConsent  = reinterpret_cast<QueryQuitFn_t>(dlsym(h, "_Z28OnlineMenus_QueryQuitConsentP16PROCESS_INSTANCE28ONLINE_MENUS_QUERY_QUIT_TYPE"));
+            loadAud(5, "_Z30GlobalData_GetBeatsMusicVolumev",
+                       "_Z30GlobalData_IncBeatsMusicVolumev", "_Z30GlobalData_DecBeatsMusicVolumev");
+            loadAud(6, "_Z25GlobalData_GetSmackVolumev",
+                       "_Z25GlobalData_IncSmackVolumev", "_Z25GlobalData_DecSmackVolumev");
+            loadAud(7, "_Z29GlobalData_GetMenuMusicVolumev",
+                       "_Z29GlobalData_IncMenuMusicVolumev", "_Z29GlobalData_DecMenuMusicVolumev");
 
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
@@ -4124,12 +4100,6 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_VCString_GetLength),
                              reinterpret_cast<void**>(&g_origVCStringGetLength), page)) {
                 LOGI("hooked VCString_GetLength in %s", info->dlpi_name);
-            }
-        } else if (std::strstr(name, "SwitchTo") || std::strstr(name, "OptionsMenu_Popup")) {
-            for (int m = 0; m < 4; ++m) {
-                if (std::strcmp(name, kMenuSyms[m]) == 0) {
-                    PatchGotSlot(slot, kMenuHooks[m], reinterpret_cast<void**>(&g_origMenuSwitch[m]), page);
-                }
             }
         } else if (!g_origAInputGetEvent && std::strcmp(name, "AInputQueue_getEvent") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_AInputQueue_getEvent),
