@@ -2879,7 +2879,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     int            mode           = g_pendingMode;
     LiveScorerData snap           = g_pendingData;
     g_pendingTrigger = false;
-    if (g_titleDismiss) TitleCard_Dismiss();
+    if (g_titleDismiss) TipOff_Dismiss();
     if (g_titlePending && g_imguiInitialized && g_cfg.tipOffBar) TipOff_Trigger(g_lineupData); // Reordered: 2K27 Title Card FIRST
     if (g_imguiInitialized) g_titlePending = false;
     g_titleDismiss = false;
@@ -2887,7 +2887,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     if (g_lineupPending && g_imguiInitialized) Lineup_Trigger(g_lineupData, g_lineupEarly);
     if (g_imguiInitialized) g_lineupPending = false;
     g_lineupDismiss = false;
-    if (g_tipOffDismiss) TipOff_Dismiss();
+    if (g_tipOffDismiss) TitleCard_Dismiss();
     if (g_tipOffPending && g_imguiInitialized) TitleCard_Trigger(g_lineupData, g_lineupEarly); // Reordered: PLAYER MATCHUP after Starting 5
     if (g_imguiInitialized) g_tipOffPending = false;
     g_tipOffDismiss = false;
@@ -2940,8 +2940,14 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ModCfg_Load();
     }
 
-    // Detect Starting Five finishing cleanly -> fire PLAYER MATCHUP (TitleCard) once per game
-    if (g_lineupWasActive && !g_lineup.active && !g_tipOffShownForGame && !g_ht.active && !g_eq.active) {
+    // Auto-dismiss any lingering pregame overlay once Q1 live clock starts ticking
+    if (g_sb.inGame && !g_sb.isPaused && g_sb.quarter == 1 && g_sb.hasClock && g_sb.clockSec < 60 && g_sb.clockSec > 0) {
+        if (g_tipoff.active) TipOff_Dismiss();
+        if (g_lineup.active) Lineup_Dismiss();
+        if (g_title.active)  TitleCard_Dismiss();
+    }
+    // Detect Starting Five finishing cleanly -> fire PLAYER MATCHUP (TitleCard) once per game (only before live play)
+    if (g_lineupWasActive && !g_lineup.active && !g_tipOffShownForGame && !g_sb.inGame && !g_ht.active && !g_eq.active) {
         g_tipOffShownForGame = true;
         TitleCard_Trigger(g_lineupData, false);
     }
