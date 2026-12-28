@@ -3298,7 +3298,9 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
             const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed;
-            const bool hideStockOvl2D = g_ht.active || g_eq.active || g_title.active;
+            const bool inMatchState = g_sb.inGame || g_sb.inQuarterBreak || g_sb.quarter >= 2 ||
+                                      g_ht.active || g_eq.active || g_title.active || g_lineup.active || g_tipoff.active;
+            const bool hideStockOvl2D = inMatchState && !g_sb.isPaused;
             UpdateStockPauseVisibility(hideStockPause);
             UpdateStockOverlay2DVisibility(hideStockOvl2D);
             if (g_cfg.pauseMenu) {
