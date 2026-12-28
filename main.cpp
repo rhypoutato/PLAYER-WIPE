@@ -669,6 +669,8 @@ static bool       g_lineupDismiss = false;
 static LineupData g_lineupData    = {};
 static double     g_lineupAt      = -100.0;
 static bool       g_lineupEarly   = false; // started by the stock lineup scene, waiting for tip-off
+static bool       g_titleShownForGame  = false;
+static bool       g_lineupShownForGame = false;
 static const char* g_lineupSource = "-";   // shown in the debug bar
 
 static char g_dbgScorer[128] = "NONE";
@@ -1063,20 +1065,20 @@ static bool ReadLineupTeam(const void* team, LineupTeam& out) {
 // Both tip-off events land here. Once per tip-off: score must be 0-0 (skips overtime) and 60 s since the last one.
 static void TriggerLineup(const char* event, bool early) {
     const double t = MonotonicNowSec();
-    LOGI("lineup event: %s", event);
+    LOGI("lineup event: %s (early=%d)", event, early ? 1 : 0);
     if (!g_getHomeTeam || !g_getAwayTeam || !g_getStarter || !g_getHomeScore || !g_getAwayScore) return;
+    if (g_getHomeScore() != 0 || g_getAwayScore() != 0) return;
+
     pthread_mutex_lock(&g_wipeMutex);
-    if (!early && g_lineupEarly && t - g_lineupAt < 120.0) { // tip-off: close the overlay
-        g_lineupEarly   = false;
-        g_titlePending  = false;
-        g_titleDismiss  = true;
-        g_lineupPending = false;
-        g_lineupDismiss = true;
-        g_lineupAt      = t;
+    // Reset per-game flags if starting a fresh game (>120s since last pregame/tipoff)
+    if (t - g_lineupAt > 120.0) {
+        g_titleShownForGame  = false;
+        g_lineupShownForGame = false;
+        g_lineupEarly        = false;
     }
-    const bool recent = t - g_lineupAt < 60.0;
+    const bool alreadyShown = early ? g_titleShownForGame : g_lineupShownForGame;
     pthread_mutex_unlock(&g_wipeMutex);
-    if (recent || g_getHomeScore() != 0 || g_getAwayScore() != 0) return;
+    if (alreadyShown) return;
 
     LineupData data{};
     const bool away = ReadLineupTeam(g_getAwayTeam(), data.away);
@@ -1085,22 +1087,27 @@ static void TriggerLineup(const char* event, bool early) {
     if (!away || !home) return;
 
     pthread_mutex_lock(&g_wipeMutex);
-    g_lineupData    = data;
+    g_lineupData      = data;
     g_sbInGameSet     = true;
     g_sbPendingInGame = false;
     if (early) {
-        g_titlePending  = true;
-        g_titleDismiss  = false;
-        g_lineupPending = false;
-        g_tipOffDismiss = true;
+        g_titleShownForGame = true;
+        g_titlePending      = true;
+        g_titleDismiss      = false;
+        g_lineupPending     = false;
+        g_lineupDismiss     = false;
+        g_tipOffDismiss     = true;
     } else {
-        g_lineupPending = true;
-        g_titlePending  = false;
+        // Tip-off handoff: close title_card cleanly and trigger STARTING 5 (no self-blocking recent check!)
+        g_titlePending       = false;
+        g_titleDismiss       = true;
+        g_lineupShownForGame = true;
+        g_lineupPending      = true;
+        g_lineupDismiss      = false;
     }
-    g_lineupDismiss = false;
-    g_lineupAt      = t;
-    g_lineupEarly   = early;
-    g_lineupSource  = event;
+    g_lineupAt     = t;
+    g_lineupEarly  = early;
+    g_lineupSource = event;
     pthread_mutex_unlock(&g_wipeMutex);
 }
 
@@ -2636,11 +2643,13 @@ static void HandleQuarterStartCommon(int quarter) {
     }
     g_lastQtrStartFired = quarter;
     g_lastQtrStartAt    = now;
-    g_titlePending  = false;
-    g_titleDismiss  = true;
-    g_lineupPending = false;
-    g_lineupDismiss = true;
-    g_lineupEarly   = false;
+    if (quarter >= 2) {
+        g_titlePending  = false;
+        g_titleDismiss  = true;
+        g_lineupPending = false;
+        g_lineupDismiss = true;
+        g_lineupEarly   = false;
+    }
     g_eqPending     = false;
     g_eqDismiss     = true;
     g_htPending      = false;
