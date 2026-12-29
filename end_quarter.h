@@ -138,8 +138,8 @@ inline ImU32 LookupTeamMainColor(const char* logoKey, const char* teamName) {
     static const Entry kTable[] = {
         {"hawks",      IM_COL32(200,  16,  46, 255)}, {"atl", IM_COL32(200,  16,  46, 255)},
         {"celtics",    IM_COL32(  0, 122,  51, 255)}, {"bos", IM_COL32(  0, 122,  51, 255)},
-        {"nets",       IM_COL32( 35,  39,  47, 255)}, {"bkn", IM_COL32( 35,  39,  47, 255)},
         {"hornets",    IM_COL32(  0, 120, 140, 255)}, {"cha", IM_COL32(  0, 120, 140, 255)},
+        {"nets",       IM_COL32( 35,  39,  47, 255)}, {"bkn", IM_COL32( 35,  39,  47, 255)},
         {"bulls",      IM_COL32(206,  17,  65, 255)}, {"chi", IM_COL32(206,  17,  65, 255)},
         {"cavaliers",  IM_COL32(134,   0,  56, 255)}, {"cle", IM_COL32(134,   0,  56, 255)},
         {"mavericks",  IM_COL32(  0,  83, 140, 255)}, {"dal", IM_COL32(  0,  83, 140, 255)},
@@ -189,7 +189,7 @@ inline void MakeAbbrev(const char* teamName, const char* logoKey, char* out, siz
     if (!out || outCap < 4) return;
     struct Pair { const char* key; const char* abbr; };
     static const Pair kMap[] = {
-        {"hawks","ATL"},{"celtics","BOS"},{"nets","BKN"},{"hornets","CHA"},
+        {"hawks","ATL"},{"celtics","BOS"},{"hornets","CHA"},{"nets","BKN"},
         {"bulls","CHI"},{"cavaliers","CLE"},{"cavs","CLE"},{"mavericks","DAL"},
         {"nuggets","DEN"},{"pistons","DET"},{"warriors","GSW"},{"rockets","HOU"},
         {"pacers","IND"},{"clippers","LAC"},{"lakers","LAL"},{"grizzlies","MEM"},

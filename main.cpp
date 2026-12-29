@@ -2,6 +2,7 @@
 #include <GLES3/gl3.h>
 #include <android/input.h>
 #include <android/log.h>
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cstdint>
@@ -11,8 +12,10 @@
 #include <dlfcn.h>
 #include <link.h>
 #include <pthread.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <vector>
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
@@ -1862,42 +1865,42 @@ static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur)
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
-    QueueSbFoulToast("SHOOTING FOUL", "PF", b, 3.6, nullptr);  // b = fouler, a = victim
+    QueueSbFoulToast("SHOOTING FOUL", "PF", b, 3.6, a);  // b = fouler, a = victim
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
     if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
-    QueueSbFoulToast("BLOCKING FOUL", "PF", b, 3.6, nullptr);  // b = fouler, a = victim
+    QueueSbFoulToast("BLOCKING FOUL", "PF", b, 3.6, a);  // b = fouler, a = victim
 }
 static void hooked_EvtGChargeFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, nullptr);  // b = fouler, a = victim
+    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);  // b = fouler, a = victim
 }
 static void hooked_EvtGCharge(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGCharge) g_origEvtGCharge(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, nullptr);  // b = fouler, a = victim
+    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);  // b = fouler, a = victim
 }
 static void hooked_EvtGReachFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
-    QueueSbFoulToast("REACHING FOUL", "PF", b, 3.4, nullptr);  // b = fouler, a = victim
+    QueueSbFoulToast("REACHING FOUL", "PF", b, 3.4, a);  // b = fouler, a = victim
 }
 static void hooked_EvtGLooseFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
-    QueueSbFoulToast("LOOSE BALL FOUL", "PF", b, 3.4, nullptr);  // b = fouler, a = victim
+    QueueSbFoulToast("LOOSE BALL FOUL", "PF", b, 3.4, a);  // b = fouler, a = victim
 }
 static void hooked_EvtGOverBack(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
-    QueueSbFoulToast("OVER THE BACK", "PF", b, 3.6, nullptr);  // b = fouler, a = victim
+    QueueSbFoulToast("OVER THE BACK", "PF", b, 3.6, a);  // b = fouler, a = victim
 }
 static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
     if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
-    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", b, 3.8, nullptr);  // b = fouler, a = victim
+    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", b, 3.8, a);  // b = fouler, a = victim
 }
 static void hooked_EvtGTechFoul(void* a) {
     g_deadBallFlag.store(true);
@@ -1907,7 +1910,7 @@ static void hooked_EvtGTechFoul(void* a) {
 static void hooked_EvtDefOffball(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
-    QueueSbFoulToast("OFF-BALL FOUL", "PF", b, 3.4, nullptr);  // b = fouler, a = victim
+    QueueSbFoulToast("OFF-BALL FOUL", "PF", b, 3.4, a);  // b = fouler, a = victim
 }
 static void hooked_EvtGTravel(void* p) {
     g_deadBallFlag.store(true);
@@ -2274,9 +2277,22 @@ static void SetSbPaused(bool paused);
 // Taps arrive in the input hook; game menu calls run later from the swap hook (game thread).
 static int   g_pauseAct = 0; // 1 = resume, 2 = timeout, 3 = quit
 static pid_t g_pauseTapTid = 0;
+static bool  g_quitQueued = false;
 static void PauseMenu_Queue(int act) {
+    if (act == 3) {
+        __atomic_store_n(&g_quitQueued, true, __ATOMIC_RELEASE);
+        return;
+    }
     g_pauseTapTid = gettid();
     __atomic_store_n(&g_pauseAct, act, __ATOMIC_RELEASE);
+}
+static VoidNoArg_t g_origBeginFrame = nullptr;
+static void hooked_VCScreenBeginFrame() {
+    if (__atomic_exchange_n(&g_quitQueued, false, __ATOMIC_ACQ_REL)) {
+        void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc;
+        if (g_queryQuitConsent && proc) g_queryQuitConsent(proc, s_dummySubItem);
+    }
+    if (g_origBeginFrame) g_origBeginFrame();
 }
 static void PauseMenu_RunQueued() {
     const int act = __atomic_exchange_n(&g_pauseAct, 0, __ATOMIC_ACQ_REL);
@@ -2288,10 +2304,6 @@ static void PauseMenu_RunQueued() {
         std::fprintf(f, "act=%d proc=%p live=%p state=%d tap=%d run=%d\n", act, proc, g_pauseProc, state,
                      static_cast<int>(g_pauseTapTid), static_cast<int>(gettid()));
         std::fclose(f);
-    }
-    if (act == 3) {
-        if (g_queryQuitConsent && proc) g_queryQuitConsent(proc, s_dummySubItem);
-        return;
     }
     // same order as the stock timeout: needs the pause proc, so call before closing it
     if (act == 2 && g_pauseCallTimeout && proc) g_pauseCallTimeout(proc);
@@ -4380,6 +4392,9 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         } else if (!g_origViolDefInKey && std::strcmp(name, "_Z25EVT_DefenseInKeyViolationP9AI_PLAYER") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_ViolDefInKey),
                              reinterpret_cast<void**>(&g_origViolDefInKey), page)) LOGI("hooked ViolDefInKey");
+        } else if (!g_origBeginFrame && std::strcmp(name, "_Z19VCScreen_BeginFramev") == 0) {
+            if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_VCScreenBeginFrame),
+                             reinterpret_cast<void**>(&g_origBeginFrame), page)) LOGI("hooked VCScreen_BeginFrame");
         } else if (!g_origPauseMainInit && std::strcmp(name, "_Z19PauseMenu_Main_InitP16PROCESS_INSTANCE") == 0) {
             if (PatchGotSlot(slot, reinterpret_cast<void*>(&hooked_PauseMainInit),
                              reinterpret_cast<void**>(&g_origPauseMainInit), page)) LOGI("hooked PauseMenu_Main_Init");
@@ -4536,3 +4551,4 @@ static void libpwipe_init() {
     pthread_t t;
     if (pthread_create(&t, nullptr, HookThread, nullptr) == 0) pthread_detach(t);
 }
+```
