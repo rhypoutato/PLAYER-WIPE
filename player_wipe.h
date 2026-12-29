@@ -116,14 +116,19 @@ inline CachedTexture Wipe_GetTexture(const char* dir, const char* dirAlt, const 
     // Avoid destructive mid-frame GL texture clears while ImGui holds live IDs
     if (g_texCache.size() >= 512) return tex;
 
+    static const char* const kExts[3] = { ".png", ".jpg", ".jpeg" };
     char path[256];
-    std::snprintf(path, sizeof(path), "%s%s.png", dir, safe.c_str());
-
     int w = 0, h = 0, ch = 0;
-    unsigned char* pixels = stbi_load(path, &w, &h, &ch, 4);
-    if (!pixels && dirAlt) {
-        std::snprintf(path, sizeof(path), "%s%s.png", dirAlt, safe.c_str());
+    unsigned char* pixels = nullptr;
+    for (int ei = 0; ei < 3 && !pixels; ++ei) {
+        std::snprintf(path, sizeof(path), "%s%s%s", dir, safe.c_str(), kExts[ei]);
         pixels = stbi_load(path, &w, &h, &ch, 4);
+    }
+    if (!pixels && dirAlt) {
+        for (int ei = 0; ei < 3 && !pixels; ++ei) {
+            std::snprintf(path, sizeof(path), "%s%s%s", dirAlt, safe.c_str(), kExts[ei]);
+            pixels = stbi_load(path, &w, &h, &ch, 4);
+        }
     }
 
     if (std::strcmp(tag, "port") == 0 || std::strcmp(tag, "pw") == 0 || std::strcmp(tag, "s5") == 0) {

@@ -173,6 +173,8 @@ static PauseBoolFn_t       g_pauseIsMain       = nullptr;
 static PauseBoolFn_t       g_pauseTimeoutOk    = nullptr;
 static PauseCallToFn_t     g_pauseCallTimeout  = nullptr;
 static PauseBoolFn_t       g_assocIsPlayoffs   = nullptr;
+static PauseBoolFn_t       g_refInPregame      = nullptr;
+static PauseBoolFn_t       g_crowdReady        = nullptr;
 using PauseEndFn_t         = void (*)(int reason);
 static PauseEndFn_t        g_pauseEndFn        = nullptr;
 using PauseEvtVoidFn_t     = void (*)();
@@ -1126,20 +1128,25 @@ static void TriggerLineup(const char* event, bool early) {
     g_sbInGameSet     = true;
     g_sbPendingInGame = false;
     if (early) {
+        // v27.22 flow: fire VS Title Card immediately (crowd-ready check + short cap in swap loop)
         g_titleShownForGame  = true;
         g_titlePending       = true;
         g_titleDismiss       = false;
-        g_titleBarDelayUntil = t + 1.0; // skip black loading fade-in without getting stomped by LINEUP2D
-        g_lineupPending      = false;
+        g_titleBarDelayUntil = t + 1.2; // safety cap only; fires earlier once Crowd_IsInitialized() is true
+        g_tipOffDismiss      = false;
         g_lineupDismiss      = false;
-        g_tipOffDismiss      = true;
     } else {
-        if (!g_titlePending && !g_tipoff.active) {
-            g_titleDismiss = false;
+        // Late lineup event: start VS Title Card if nothing has played yet; otherwise let the chain advance
+        if (!g_titleShownForGame && !g_tipoff.active && !g_title.active && !g_lineup.active) {
+            g_titleShownForGame  = true;
+            g_titlePending       = true;
+            g_titleDismiss       = false;
+            g_titleBarDelayUntil = t + 0.5;
         }
-        g_lineupShownForGame = true;
-        g_lineupPending      = true;
-        g_lineupDismiss      = false;
+        if (!g_lineupShownForGame) {
+            g_lineupPending = true;
+            g_lineupDismiss = false;
+        }
     }
     g_lineupAt     = t;
     g_lineupEarly  = early;
@@ -2263,12 +2270,18 @@ static void PauseMenu_ResumeCb() {
     }
 }
 static void PauseMenu_TimeoutCb() {
-    if (g_pauseTimeoutOk && !g_pauseTimeoutOk()) return;
-    if (g_pauseCallTimeout && g_pauseProc) {
-        DetectUserTeamIdx(g_subMenu.teamIdx); // Subs may never have been opened
-        const int simTeam = (g_subMenu.teamIdx == 1) ? 1 : 0;
-        g_pauseCallTimeout(g_pauseProc, simTeam, true);
-    }
+    void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc;
+    const bool allowed = g_pauseTimeoutOk ? g_pauseTimeoutOk() : true;
+    LOGI("PauseMenu_TimeoutCb: proc=%p call=%p allowed=%d", proc, reinterpret_cast<void*>(g_pauseCallTimeout), allowed ? 1 : 0);
+    if (!allowed || !g_pauseCallTimeout || !proc) return;
+    DetectUserTeamIdx(g_subMenu.teamIdx); // Subs may never have been opened
+    const int simTeam = (g_subMenu.teamIdx == 1) ? 1 : 0;
+    g_pauseCallTimeout(proc, simTeam, true);
+    // Resume out of the pause menu right away so the called timeout triggers immediately
+    g_pauseMenu.dismissed = true;
+    g_pauseMenu.showStats = false;
+    g_pauseMenu.inOptions = false;
+    PauseMenu_ResumeCb();
 }
 static void PauseMenu_OpenSubsCb() {
     g_subMenu.open = true;
@@ -3020,28 +3033,33 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     int            mode           = g_pendingMode;
     LiveScorerData snap           = g_pendingData;
     g_pendingTrigger = false;
+    const bool sceneReady = !g_crowdReady || g_crowdReady() || (monoNow >= g_titleBarDelayUntil);
     if (g_titleDismiss) { TipOff_Dismiss(); g_titlePending = false; g_titleBarDelayUntil = 0.0; }
-    if (g_titlePending && g_imguiInitialized && g_cfg.tipOffBar && monoNow >= g_titleBarDelayUntil) {
-        TipOff_Trigger(g_lineupData); // Reordered: 2K27 Title Card FIRST (after black fade-in)
+    if (g_titlePending && g_imguiInitialized && sceneReady) {
+        if (g_cfg.tipOffBar) {
+            TipOff_Trigger(g_lineupData); // Step 1: VS Title Card (no container, big sideways 3D logos)
+        } else if (!g_tipOffShownForGame) {
+            g_tipOffShownForGame = true;
+            TitleCard_Trigger(g_lineupData, false); // skip straight to Step 2 if Title Card disabled
+        }
         g_titlePending = false;
         g_titleBarDelayUntil = 0.0;
-    } else if (g_titlePending && g_imguiInitialized && !g_cfg.tipOffBar) {
-        g_titlePending = false;
     }
     g_titleDismiss = false;
+    if (g_tipOffDismiss) TitleCard_Dismiss();
+    if (g_tipOffPending && g_imguiInitialized && !g_titlePending && !g_tipoff.active) {
+        g_tipOffPending = false;
+        TitleCard_Trigger(g_lineupData, g_lineupEarly);
+    }
+    g_tipOffDismiss = false;
     if (g_lineupDismiss) Lineup_Dismiss();
-    const bool tipOffBusy = g_titlePending || g_tipoff.active;
-    if (g_lineupPending && g_imguiInitialized && !tipOffBusy) {
-        TipOff_Dismiss();
-        TitleCard_Dismiss();
-        Lineup_Trigger(g_lineupData, g_lineupEarly);
+    const bool pregameBusy = g_titlePending || g_tipoff.active || g_tipOffPending || g_title.active;
+    if (g_lineupPending && g_imguiInitialized && !pregameBusy && g_tipOffShownForGame && !g_lineupShownForGame) {
+        g_lineupShownForGame = true;
         g_lineupPending = false;
+        if (g_cfg.lineup) Lineup_Trigger(g_lineupData, g_lineupEarly);
     }
     g_lineupDismiss = false;
-    if (g_tipOffDismiss) TitleCard_Dismiss();
-    if (g_tipOffPending && g_imguiInitialized) { TipOff_Dismiss(); Lineup_Dismiss(); TitleCard_Trigger(g_lineupData, g_lineupEarly); } // Reordered: PLAYER MATCHUP after Starting 5
-    if (g_imguiInitialized) g_tipOffPending = false;
-    g_tipOffDismiss = false;
     if (g_eqDismiss) EndQuarter_Dismiss();
     if (g_eqPending && g_imguiInitialized) EndQuarter_Trigger(g_eqPendingData);
     if (g_imguiInitialized) g_eqPending = false;
@@ -3110,12 +3128,19 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (g_lineup.active) Lineup_Dismiss();
         if (g_title.active)  TitleCard_Dismiss();
     }
-    // Detect Starting Five finishing cleanly -> fire PLAYER MATCHUP (TitleCard) once per game
-    if (g_lineup.finished && !g_tipOffShownForGame && !q1LiveTicking && !g_sb.inGame && !g_ht.active && !g_eq.active) {
+    // v27.22 chain: VS Title Card (TipOff) -> PLAYER MATCHUP (TitleCard) -> STARTING 5 (Lineup)
+    const bool inPregameNow = g_refInPregame ? g_refInPregame() : !q1LiveTicking;
+    if (g_tipoff.finished && !g_tipOffShownForGame && !q1LiveTicking && inPregameNow && !g_ht.active && !g_eq.active) {
         g_tipOffShownForGame = true;
-        TipOff_Dismiss();
-        TitleCard_Trigger(g_lineupData, false);
+        TitleCard_Trigger(g_lineupData, false); // Step 2: PLAYER MATCHUP
     }
+    g_tipoff.finished = false;
+    if (g_title.finished && !g_lineupShownForGame && !q1LiveTicking && inPregameNow && !g_ht.active && !g_eq.active) {
+        g_lineupShownForGame = true;
+        g_lineupPending      = false;
+        if (g_cfg.lineup) Lineup_Trigger(g_lineupData, false); // Step 3: STARTING 5
+    }
+    g_title.finished = false;
     g_lineup.finished = false;
 
     const bool allowGear = (g_sb.isPaused || !g_sb.inGame) && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
@@ -3531,7 +3556,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
             const bool onStockSubScreen = g_pauseSubScreenActive && g_pauseIsMain && !g_pauseIsMain();
-            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed;
+            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed && !onStockSubScreen;
             const bool inMatchState = g_sb.inGame || g_sb.inQuarterBreak || g_sb.quarter >= 2 ||
                                       g_ht.active || g_eq.active || g_title.active || g_lineup.active || g_tipoff.active;
             const bool hideStockOvl2D = inMatchState && !g_sb.isPaused && !g_pauseSubScreenActive;
@@ -3775,9 +3800,7 @@ static void obs_PregameLineup2DEnter(void* self) {
     if (g_origPregameLineup2DEnter) g_origPregameLineup2DEnter(self);
 }
 static void obs_PregameLineup2DExit(void* self) {
-    pthread_mutex_lock(&g_wipeMutex);
-    g_lineupPending = false;
-    pthread_mutex_unlock(&g_wipeMutex);
+    // v27.22: do NOT cancel an active/queued TipOff -> Matchup -> Starting 5 sequence here
     if (g_origPregameLineup2DExit) g_origPregameLineup2DExit(self);
 }
 static void obs_PregameLineup3DEnter(void* self) {
@@ -3785,23 +3808,12 @@ static void obs_PregameLineup3DEnter(void* self) {
     if (g_origPregameLineup3DEnter) g_origPregameLineup3DEnter(self);
 }
 static void obs_PregameLineup3DExit(void* self) {
-    pthread_mutex_lock(&g_wipeMutex);
-    g_lineupPending = false;
-    pthread_mutex_unlock(&g_wipeMutex);
+    // v27.22: do NOT cancel an active/queued TipOff -> Matchup -> Starting 5 sequence here
     if (g_origPregameLineup3DExit) g_origPregameLineup3DExit(self);
 }
 static void obs_PregameBreakHuddleEnter(void* self) {
-    pthread_mutex_lock(&g_wipeMutex);
-    g_titlePending  = false;
-    g_titleDismiss  = true;
-    g_lineupPending = false;
-    g_lineupDismiss = true;
-    if (g_lineupShownForGame && !g_tipOffShownForGame) {
-        g_tipOffShownForGame = true;
-        g_tipOffDismiss      = false;
-        g_tipOffPending      = true;
-    }
-    pthread_mutex_unlock(&g_wipeMutex);
+    // v27.22: let the active VS Title Card -> Player Matchup -> Starting 5 chain finish cleanly;
+    // obs_PregameJumpBallEnter + q1LiveTicking always dismiss before live play starts.
     if (g_origPregameBreakHuddleEnter) g_origPregameBreakHuddleEnter(self);
 }
 static void obs_PregameJumpBallEnter(void* self) {
@@ -3967,6 +3979,8 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pauseTimeoutOk    = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z26PauseMenu_IsTimeoutAllowedv"));
             g_pauseCallTimeout  = reinterpret_cast<PauseCallToFn_t>(dlsym(h, "_Z21Simulator_CallTimeoutP16PROCESS_INSTANCE13SIM_TEAM_TYPE5_bool"));
             g_assocIsPlayoffs   = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19GameMode_IsPlayoffsv"));
+            g_refInPregame      = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z24REF_IsInPregamePlayStatev"));
+            g_crowdReady        = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19Crowd_IsInitializedv"));
             g_pauseEndFn        = reinterpret_cast<PauseEndFn_t>(dlsym(h, "_Z22CON_HandlePauseMenuEndi"));
             g_evtPauseEnd       = reinterpret_cast<PauseEvtVoidFn_t>(dlsym(h, "_Z16EVT_PauseMenuEndv"));
             g_cameraMenuActive  = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19CameraMenu_IsActivev"));

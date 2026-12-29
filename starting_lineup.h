@@ -384,25 +384,36 @@ inline void Lineup_Draw() {
 
     const ImU32 accent = lineup_detail::PickCardAccent(team);
 
-    // Optional shared arena_bg.jpg backdrop + subtle translucent vignette
+    // Shared matchup_bg (.png/.jpg/.jpeg) -> fallback arena_bg + dynamic team-color split wash
     static bool s_slBgTried = false;
     static CachedTexture s_slBgTex{};
     if (!s_slBgTried) {
         s_slBgTried = true;
-        s_slBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
+        s_slBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "matchup_bg", "matchup_bg");
+        if (s_slBgTex.id == 0) s_slBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
         if (s_slBgTex.id == 0) s_slBgTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "arena_bg", "arena_bg_alt");
     }
+    const ImU32 slTeamCol = (team.primary & 0x00FFFFFFu) ? team.primary : accent;
+    const ImU32 slOppCol  = (oppTeam.primary & 0x00FFFFFFu) ? oppTeam.primary : IM_COL32(30, 36, 48, 255);
+    c.dl->AddRectFilled(ImVec2(0, 0), sz, wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 255), bgA));
     if (s_slBgTex.id != 0) {
         c.dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(s_slBgTex.id)),
                        ImVec2(0, 0), sz, ImVec2(0, 0), ImVec2(1, 1),
-                       wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), bgA));
+                       wipe_detail::WithAlpha(IM_COL32(228, 232, 240, 255), bgA * 0.88f));
     }
     c.dl->AddRectFilledMultiColor(
-        ImVec2(0, 0), sz,
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 42), bgA),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 42), bgA),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 130), bgA),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 130), bgA)
+        ImVec2(0, 0), ImVec2(sz.x * 0.55f, sz.y),
+        wipe_detail::WithAlpha(slTeamCol, bgA * 0.42f),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 180), bgA * 0.28f),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 220), bgA * 0.68f),
+        wipe_detail::WithAlpha(slTeamCol, bgA * 0.50f)
+    );
+    c.dl->AddRectFilledMultiColor(
+        ImVec2(sz.x * 0.45f, 0), sz,
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 180), bgA * 0.28f),
+        wipe_detail::WithAlpha(slOppCol, bgA * 0.36f),
+        wipe_detail::WithAlpha(slOppCol, bgA * 0.44f),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 220), bgA * 0.68f)
     );
 
     // Layout constants (1344x756)

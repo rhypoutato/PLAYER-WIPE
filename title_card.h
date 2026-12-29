@@ -1,6 +1,6 @@
 #pragma once
-// Custom 2K27 Pregame Overlays: Tip-Off Title Card -> Starting Five -> PLAYER MATCHUP
-// Flow: 2K27 Title Card (TipOff_*) -> Starting Five (Lineup_*) -> PLAYER MATCHUP (TitleCard_*) -> Tip-off
+// Custom 2K27 Pregame Overlays: v27.22 flow
+// Flow: VS Title Card (TipOff_*) -> PLAYER MATCHUP (TitleCard_*) -> STARTING 5 (Lineup_*) -> Tip-off
 #include "halftime_report.h"
 #include <algorithm>
 #include <cctype>
@@ -11,12 +11,13 @@
 #include <utility>
 
 static constexpr double kTitleCardDelay = 0.00;
-static constexpr double kTitleCardSec   = 3.60; // v27.17: longer readable PLAYER MATCHUP card
+static constexpr double kTitleCardSec   = 3.20; // v27.22: crisp PLAYER MATCHUP card
 
 struct TitleCardState {
-    bool       active = false;
-    bool       hold   = false;
-    double     start  = 0.0;
+    bool       active   = false;
+    bool       hold     = false;
+    bool       finished = false;
+    double     start    = 0.0;
     LineupData lineupData{};
 };
 
@@ -42,12 +43,13 @@ inline void TitleCard_Trigger(const LineupData& data, bool hold) {
     g_titleTex         = {};
     g_title.lineupData = data;
     g_title.hold       = hold;
+    g_title.finished   = false;
     g_title.start      = ImGui::GetTime();
     g_title.active     = true;
     Lineup_Dismiss();
 }
 
-inline void TitleCard_Dismiss() { g_title.active = false; }
+inline void TitleCard_Dismiss() { g_title.active = false; g_title.finished = false; }
 
 namespace title_detail {
 
@@ -202,7 +204,8 @@ inline void TitleCard_Draw() {
     if (!g_title.active) return;
     const double elapsed = ImGui::GetTime() - g_title.start;
     if (elapsed < 0.0 || elapsed >= kTitleCardSec) {
-        g_title.active = false;
+        g_title.active   = false;
+        g_title.finished = true;
         return;
     }
     // Slight pre-reveal delay so tip-off camera/intro settles first
@@ -243,31 +246,41 @@ inline void TitleCard_Draw() {
     lineup_detail::Canvas cond = c;
     if (g_sbCondFont) cond.font = g_sbCondFont;
 
-    // Optional shared arena_bg.jpg backdrop + subtle translucent vignette
+    const ImU32 awayCol = (away.primary & 0x00FFFFFFu) ? away.primary : IM_COL32(0, 83, 140, 255);
+    const ImU32 homeCol = (home.primary & 0x00FFFFFFu) ? home.primary : IM_COL32(90, 45, 129, 255);
+    const ImU32 awayAcc = (away.secondary & 0x00FFFFFFu) ? away.secondary : IM_COL32(253, 187, 48, 255);
+    const ImU32 homeAcc = (home.secondary & 0x00FFFFFFu) ? home.secondary : IM_COL32(200, 16, 46, 255);
+
+    // Optional matchup_bg (.png/.jpg/.jpeg) -> fallback arena_bg + dynamic team-color split tint
     static bool s_tcBgTried = false;
     static CachedTexture s_tcBgTex{};
     if (!s_tcBgTried) {
         s_tcBgTried = true;
-        s_tcBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
+        s_tcBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "matchup_bg", "matchup_bg");
+        if (s_tcBgTex.id == 0) s_tcBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
         if (s_tcBgTex.id == 0) s_tcBgTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "arena_bg", "arena_bg_alt");
     }
+    c.dl->AddRectFilled(ImVec2(0, 0), sz, wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 255), alpha));
     if (s_tcBgTex.id != 0) {
         c.dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(s_tcBgTex.id)),
                        ImVec2(0, 0), sz, ImVec2(0, 0), ImVec2(1, 1),
-                       wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+                       wipe_detail::WithAlpha(IM_COL32(220, 224, 232, 255), alpha * 0.85f));
     }
+    // Dynamic left/right team-color energy wash (adapts to all 30 teams)
     c.dl->AddRectFilledMultiColor(
-        ImVec2(0, 0), sz,
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 48), alpha),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 48), alpha),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 138), alpha),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 138), alpha)
+        ImVec2(0, 0), ImVec2(sz.x * 0.52f, sz.y),
+        wipe_detail::WithAlpha(title_detail::ScaleRgb(awayCol, 0.88f), alpha * 0.58f),
+        wipe_detail::WithAlpha(IM_COL32(10, 12, 18, 180), alpha * 0.25f),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 220), alpha * 0.72f),
+        wipe_detail::WithAlpha(title_detail::ScaleRgb(awayCol, 0.55f), alpha * 0.70f)
     );
-
-    const ImU32 awayCol = away.primary ? away.primary : IM_COL32(134, 0, 56, 255);
-    const ImU32 homeCol = home.primary ? home.primary : IM_COL32(29, 66, 138, 255);
-    const ImU32 awayAcc = away.secondary ? away.secondary : IM_COL32(253, 187, 48, 255);
-    const ImU32 homeAcc = home.secondary ? home.secondary : IM_COL32(200, 16, 46, 255);
+    c.dl->AddRectFilledMultiColor(
+        ImVec2(sz.x * 0.48f, 0), sz,
+        wipe_detail::WithAlpha(IM_COL32(10, 12, 18, 180), alpha * 0.25f),
+        wipe_detail::WithAlpha(title_detail::ScaleRgb(homeCol, 0.88f), alpha * 0.58f),
+        wipe_detail::WithAlpha(title_detail::ScaleRgb(homeCol, 0.55f), alpha * 0.70f),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 220), alpha * 0.72f)
+    );
 
     // Panel coordinates (1344x756)
     const float panX   = 112.0f;
@@ -308,6 +321,11 @@ inline void TitleCard_Draw() {
     lineup_detail::UpperCopy(awayUp, sizeof(awayUp), away.teamName);
     wide.Text(awayUp, panX + wingW * 0.50f, bodyY + 194.0f, 23.0f, 1.0f,
               lineup_detail::OnColor(awayCol), 0.5f, wingW - 24.0f, true);
+    if (g_titleTex.awayStarIdx >= 0 && g_titleTex.awayStarIdx < 5 && away.players[g_titleTex.awayStarIdx].ovr > 0) {
+        char ovrTxt[16];
+        std::snprintf(ovrTxt, sizeof(ovrTxt), "%d OVR", away.players[g_titleTex.awayStarIdx].ovr);
+        cond.Text(ovrTxt, panX + wingW * 0.50f, bodyY + 166.0f, 18.0f, 1.0f, awayAcc, 0.5f, wingW - 24.0f, true);
+    }
 
     // 4. Right team wing (home)
     const float rWingX = panX + panW - wingW;
@@ -325,6 +343,11 @@ inline void TitleCard_Draw() {
     lineup_detail::UpperCopy(homeUp, sizeof(homeUp), home.teamName);
     wide.Text(homeUp, rWingX + wingW * 0.50f, bodyY + 194.0f, 23.0f, 1.0f,
               lineup_detail::OnColor(homeCol), 0.5f, wingW - 24.0f, true);
+    if (g_titleTex.homeStarIdx >= 0 && g_titleTex.homeStarIdx < 5 && home.players[g_titleTex.homeStarIdx].ovr > 0) {
+        char ovrTxt[16];
+        std::snprintf(ovrTxt, sizeof(ovrTxt), "%d OVR", home.players[g_titleTex.homeStarIdx].ovr);
+        cond.Text(ovrTxt, rWingX + wingW * 0.50f, bodyY + 166.0f, 18.0f, 1.0f, homeAcc, 0.5f, wingW - 24.0f, true);
+    }
 
     // 5. Center 5-row PLAYER MATCHUP table
     static const char* const kPos[5] = { "PG", "SG", "SF", "PF", "C" };
@@ -399,13 +422,14 @@ inline void TitleCard_Draw() {
 }
 
 // =========================================================================
-// TIP-OFF BAR
+// VS TITLE CARD (v27.22): NO container, dynamic team colors, BIG sideways 3D logos
 // =========================================================================
-static constexpr double kTipOffBarSec = 3.8; // v27.17: longer readable TIP-OFF bar
+static constexpr double kTipOffBarSec = 3.2; // v27.22: punchy VS Title Card before Key Matchup
 
 struct TipOffBarState {
-    bool       active = false;
-    double     start  = 0.0;
+    bool       active   = false;
+    bool       finished = false;
+    double     start    = 0.0;
     char       arenaCache[96] = "";
     LineupData data{};
 };
@@ -420,16 +444,18 @@ inline TipOffBarState g_tipoff    = {};
 inline TipOffTexCache g_tipoffTex = {};
 
 inline void TipOff_Dismiss() {
-    g_tipoff.active = false;
+    g_tipoff.active   = false;
+    g_tipoff.finished = false;
 }
 
 inline void TipOff_Trigger(const LineupData& data) {
     TitleCard_Dismiss();
     Lineup_Dismiss();
-    g_tipoffTex     = {};
-    g_tipoff.data   = data;
-    g_tipoff.start  = ImGui::GetTime();
-    g_tipoff.active = true;
+    g_tipoffTex       = {};
+    g_tipoff.data     = data;
+    g_tipoff.start    = ImGui::GetTime();
+    g_tipoff.active   = true;
+    g_tipoff.finished = false;
     const char* arenaFull = title_detail::LookupArena(data.home.teamName, data.home.logoKey);
     std::snprintf(g_tipoff.arenaCache, sizeof(g_tipoff.arenaCache), "%s",
                   (arenaFull && arenaFull[0]) ? arenaFull : "NBA ARENA");
@@ -469,21 +495,75 @@ inline void SplitCityMascot(const char* fullName, const char* key,
         std::snprintf(mascotOut, mascotCap, "%s", s.c_str());
     }
 }
+
+// Draw a logo tilted sideways with subtle 3D drop-shadow (pure ImGui AddImageQuad, zero FBOs)
+inline void DrawLogoTilted3D(ImDrawList* dl, const CachedTexture& tex,
+                             float cx, float cy, float targetPx,
+                             float angleRad, float perspectiveTilt, float alpha) {
+    if (!dl || tex.id == 0 || tex.w <= 0 || tex.h <= 0 || alpha <= 0.01f) return;
+    if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(targetPx) || targetPx <= 1.0f) return;
+
+    const float asp = static_cast<float>(tex.w) / static_cast<float>(tex.h);
+    float dw = targetPx;
+    float dh = targetPx;
+    if (asp > 1.0f) dh = targetPx / asp;
+    else if (asp < 1.0f) dw = targetPx * asp;
+
+    // Slight sideways 3D foreshortening on X edges for depth
+    const float hw = dw * 0.5f;
+    const float hh = dh * 0.5f;
+    const float c = std::cos(angleRad);
+    const float s = std::sin(angleRad);
+    const float p = std::clamp(perspectiveTilt, -0.22f, 0.22f);
+
+    // Local corners: TL, TR, BR, BL (inner edge slightly taller than outer edge for 3D skew)
+    const float lScale = (p >= 0.0f) ? (1.0f - p) : 1.0f;
+    const float rScale = (p < 0.0f)  ? (1.0f + p) : 1.0f;
+    const ImVec2 local[4] = {
+        ImVec2(-hw, -hh * lScale),
+        ImVec2( hw, -hh * rScale),
+        ImVec2( hw,  hh * rScale),
+        ImVec2(-hw,  hh * lScale),
+    };
+    auto xform = [&](ImVec2 v, float ox, float oy) {
+        return ImVec2(cx + ox + (v.x * c - v.y * s), cy + oy + (v.x * s + v.y * c));
+    };
+    const ImTextureID id = static_cast<ImTextureID>(static_cast<uintptr_t>(tex.id));
+    // Soft extruded dark 3D back layers (2 cheap quad passes)
+    const float shDir = (p >= 0.0f) ? -1.0f : 1.0f;
+    const ImU32 shCol1 = wipe_detail::WithAlpha(IM_COL32(0, 0, 0, 120), alpha * 0.70f);
+    const ImU32 shCol2 = wipe_detail::WithAlpha(IM_COL32(0, 0, 0, 165), alpha * 0.85f);
+    dl->AddImageQuad(id,
+                     xform(local[0], shDir * 10.0f, 12.0f), xform(local[1], shDir * 10.0f, 12.0f),
+                     xform(local[2], shDir * 10.0f, 12.0f), xform(local[3], shDir * 10.0f, 12.0f),
+                     ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), shCol1);
+    dl->AddImageQuad(id,
+                     xform(local[0], shDir * 5.0f, 6.0f), xform(local[1], shDir * 5.0f, 6.0f),
+                     xform(local[2], shDir * 5.0f, 6.0f), xform(local[3], shDir * 5.0f, 6.0f),
+                     ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), shCol2);
+    // Front glossy logo face
+    dl->AddImageQuad(id,
+                     xform(local[0], 0.0f, 0.0f), xform(local[1], 0.0f, 0.0f),
+                     xform(local[2], 0.0f, 0.0f), xform(local[3], 0.0f, 0.0f),
+                     ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1),
+                     wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+}
 } // namespace tipoff_detail
 
 inline void TipOff_Draw() {
     if (!g_tipoff.active) return;
     const double elapsed = ImGui::GetTime() - g_tipoff.start;
     if (elapsed < 0.0 || elapsed >= kTipOffBarSec) {
-        g_tipoff.active = false;
+        g_tipoff.active   = false;
+        g_tipoff.finished = true;
         return;
     }
 
-    const float inRaw  = std::clamp(static_cast<float>(elapsed / 0.30), 0.0f, 1.0f);
-    const float outT   = std::clamp(static_cast<float>((kTipOffBarSec - elapsed) / 0.25), 0.0f, 1.0f);
+    const float inRaw  = std::clamp(static_cast<float>(elapsed / 0.28), 0.0f, 1.0f);
+    const float outT   = std::clamp(static_cast<float>((kTipOffBarSec - elapsed) / 0.26), 0.0f, 1.0f);
     const float easeIn = wipe_detail::EaseOutCubic(inRaw);
     const float alpha  = std::min(inRaw * 2.0f, outT);
-    const float slideY = (1.0f - easeIn) * 190.0f;
+    const float slideX = (1.0f - easeIn) * 140.0f;
 
     const LineupTeam& away = g_tipoff.data.away;
     const LineupTeam& home = g_tipoff.data.home;
@@ -491,7 +571,9 @@ inline void TipOff_Draw() {
     if (!g_tipoffTex.loaded) {
         g_tipoffTex.loaded   = true;
         g_tipoffTex.awayLogo = Wipe_LoadTeamLogo3D(away.logoKey, away.teamName);
+        if (g_tipoffTex.awayLogo.id == 0) g_tipoffTex.awayLogo = Wipe_LoadTeamLogo(away.logoKey, away.teamName);
         g_tipoffTex.homeLogo = Wipe_LoadTeamLogo3D(home.logoKey, home.teamName);
+        if (g_tipoffTex.homeLogo.id == 0) g_tipoffTex.homeLogo = Wipe_LoadTeamLogo(home.logoKey, home.teamName);
     }
 
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
@@ -504,103 +586,83 @@ inline void TipOff_Draw() {
     c.alpha = alpha;
     c.font  = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : ImGui::GetFont();
     lineup_detail::Canvas big = c;
-    if (g_wipeNameFont) big.font = g_wipeNameFont;
+    if (g_sbWideFont) big.font = g_sbWideFont;
+    else if (g_wipeNameFont) big.font = g_wipeNameFont;
 
-    const float fullL  = -c.ox / c.s;
-    const float fullR  = (sz.x - c.ox) / c.s;
-    // Tip-Off Option A: raised taller matte bar with beveled metallic obsidian shield
-    const float barTop  = 540.0f + slideY;
-    const float barBot  = (sz.y - c.oy) / c.s + 4.0f;
-    const float wingBot = 708.0f + slideY;
-    const float midX    = 672.0f;
-    const float ctrW    = 396.0f;
-    const float ctrTopW = 344.0f;
-    // Optional shared arena_bg.jpg backdrop + subtle bottom vignette
+    const ImU32 kWhite  = IM_COL32(255, 255, 255, 255);
+    const ImU32 awayCol = (away.primary & 0x00FFFFFFu) ? away.primary : IM_COL32(0, 83, 140, 255);
+    const ImU32 homeCol = (home.primary & 0x00FFFFFFu) ? home.primary : IM_COL32(90, 45, 129, 255);
+    const ImU32 awayAcc = (away.secondary & 0x00FFFFFFu) ? away.secondary : IM_COL32(236, 186, 62, 255);
+    const ImU32 homeAcc = (home.secondary & 0x00FFFFFFu) ? home.secondary : IM_COL32(255, 92, 118, 255);
+
+    // Optional VS background image (title_vs_bg -> fallback arena_bg) + dynamic team-color split energy
     static bool s_toBgTried = false;
     static CachedTexture s_toBgTex{};
     if (!s_toBgTried) {
         s_toBgTried = true;
-        s_toBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
+        s_toBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "title_vs_bg", "title_vs_bg");
+        if (s_toBgTex.id == 0) s_toBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
         if (s_toBgTex.id == 0) s_toBgTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "arena_bg", "arena_bg_alt");
     }
+    c.dl->AddRectFilled(ImVec2(0, 0), sz, wipe_detail::WithAlpha(IM_COL32(6, 8, 14, 255), alpha));
     if (s_toBgTex.id != 0) {
         c.dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(s_toBgTex.id)),
                        ImVec2(0, 0), sz, ImVec2(0, 0), ImVec2(1, 1),
-                       wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+                       wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha * 0.90f));
     }
+    // Dynamic team-color gradient halves (works for every NBA matchup)
     c.dl->AddRectFilledMultiColor(
-        ImVec2(0, 0), sz,
-        wipe_detail::WithAlpha(IM_COL32(6, 8, 12, 18), alpha),
-        wipe_detail::WithAlpha(IM_COL32(6, 8, 12, 18), alpha),
-        wipe_detail::WithAlpha(IM_COL32(6, 8, 12, 148), alpha),
-        wipe_detail::WithAlpha(IM_COL32(6, 8, 12, 148), alpha)
+        ImVec2(0, 0), ImVec2(sz.x * 0.50f, sz.y),
+        wipe_detail::WithAlpha(title_detail::ScaleRgb(awayCol, 1.05f), alpha * 0.42f),
+        wipe_detail::WithAlpha(IM_COL32(6, 8, 14, 220), alpha * 0.36f),
+        wipe_detail::WithAlpha(IM_COL32(6, 8, 14, 235), alpha * 0.55f),
+        wipe_detail::WithAlpha(title_detail::ScaleRgb(awayCol, 0.70f), alpha * 0.48f)
+    );
+    c.dl->AddRectFilledMultiColor(
+        ImVec2(sz.x * 0.50f, 0), sz,
+        wipe_detail::WithAlpha(IM_COL32(6, 8, 14, 220), alpha * 0.36f),
+        wipe_detail::WithAlpha(title_detail::ScaleRgb(homeCol, 1.05f), alpha * 0.42f),
+        wipe_detail::WithAlpha(title_detail::ScaleRgb(homeCol, 0.70f), alpha * 0.48f),
+        wipe_detail::WithAlpha(IM_COL32(6, 8, 14, 235), alpha * 0.55f)
     );
 
-    const ImU32 kWhite   = IM_COL32(255, 255, 255, 255);
-    const ImU32 kGold    = IM_COL32(236, 186, 62, 255);
-    const ImU32 kBarBg   = IM_COL32(28, 32, 40, 246);
-    const ImU32 kBarDeep = IM_COL32(18, 21, 27, 252);
-    const ImU32 kRedTop  = IM_COL32(182, 22, 34, 255);
-    const ImU32 kRedBot  = IM_COL32(116, 12, 20, 255);
-    const ImU32 awayAcc  = (away.secondary & 0x00FFFFFFu) ? away.secondary : kGold;
-    const ImU32 homeAcc  = (home.secondary & 0x00FFFFFFu) ? home.secondary : IM_COL32(245, 132, 38, 255);
+    // Subtle diagonal center clash accent (NO opaque box / NO container)
+    const float midX = 672.0f;
+    c.dl->AddLine(c.P(midX + 26.0f, 120.0f), c.P(midX - 26.0f, 596.0f),
+                  c.C(kWhite, 0.14f), 2.0f * c.s);
 
-    // Slim straight-90-deg horizontal matte graphite bar (no slanted shapes!)
-    const float slimL = 56.0f;
-    const float slimR = 1288.0f;
-    const float slimT = 602.0f + slideY;
-    const float slimB = 678.0f + slideY;
-    c.dl->AddRectFilledMultiColor(
-        c.P(slimL, slimT), c.P(slimR, slimB),
-        c.C(kBarBg), c.C(kBarBg), c.C(kBarDeep), c.C(kBarDeep));
-    c.dl->AddRect(c.P(slimL, slimT), c.P(slimR, slimB), c.C(kWhite, 0.20f), 0.0f, 0, 1.2f * c.s);
+    // BIG sideways tilted 3D logos floating directly over the VS background
+    const float logoSz = 310.0f * c.s;
+    const ImVec2 lc = c.P(332.0f - slideX, 326.0f);
+    const ImVec2 rc = c.P(1012.0f + slideX, 326.0f);
+    if (g_tipoffTex.awayLogo.id != 0) {
+        tipoff_detail::DrawLogoTilted3D(c.dl, g_tipoffTex.awayLogo, lc.x, lc.y, logoSz, -0.09f, 0.14f, alpha);
+    }
+    if (g_tipoffTex.homeLogo.id != 0) {
+        tipoff_detail::DrawLogoTilted3D(c.dl, g_tipoffTex.homeLogo, rc.x, rc.y, logoSz, 0.09f, -0.14f, alpha);
+    }
 
-    // Compact straight-90-deg gold-trimmed red NBA 2K27 / TIP-OFF center square
-    const float boxW = 198.0f;
-    const float boxT = slimT - 10.0f;
-    const float boxB = slimB + 4.0f;
-    const float boxL = midX - boxW * 0.5f;
-    const float boxR = midX + boxW * 0.5f;
-    c.dl->AddRectFilledMultiColor(
-        c.P(boxL, boxT), c.P(boxR, boxB),
-        c.C(kRedTop), c.C(kRedTop), c.C(kRedBot), c.C(kRedBot));
-    c.dl->AddRect(c.P(boxL, boxT), c.P(boxR, boxB), c.C(kGold, 0.92f), 0.0f, 0, 2.0f * c.s);
-    big.Text("NBA 2K27", midX, boxT + 14.0f, 36.0f, 1.2f, kWhite, 0.5f, boxW - 18.0f, true);
-    c.Text("TIP-OFF", midX, boxT + 56.0f, 19.0f, 2.2f, IM_COL32(252, 232, 168, 255), 0.5f, boxW - 24.0f, true);
+    // Center floating "VS" emblem (shadow + crisp white/pink-red glow)
+    big.Text("VS", midX + 3.0f, 304.0f, 92.0f, 2.0f, IM_COL32(0, 0, 0, 200), 0.5f, 190.0f, true);
+    big.Text("VS", midX, 300.0f, 92.0f, 2.0f, IM_COL32(255, 58, 106, 255), 0.5f, 190.0f, true);
 
-    // Narrow straight rectangular arena strip directly underneath the center box
-    const float venW = 310.0f;
-    const float venT = boxB;
-    const float venB = venT + 26.0f;
-    c.dl->AddRectFilled(c.P(midX - venW * 0.5f, venT), c.P(midX + venW * 0.5f, venB),
-                        c.C(IM_COL32(14, 16, 22, 248)));
-    c.dl->AddRect(c.P(midX - venW * 0.5f, venT), c.P(midX + venW * 0.5f, venB),
-                  c.C(kWhite, 0.16f), 0.0f, 0, 1.0f * c.s);
-    c.Text(g_tipoff.arenaCache[0] ? g_tipoff.arenaCache : "NBA ARENA",
-           midX, venT + 4.0f, 15.0f, 1.6f, IM_COL32(232, 236, 244, 255), 0.5f, venW - 18.0f, true);
-
-    // City + mascot placed cleanly BESIDE the oversized logos (zero overlap!)
+    // Floating team city + mascot directly under each logo (NO container box)
     char aCity[48], aMascot[48], hCity[48], hMascot[48];
     Wipe_SplitCityMascot(away.teamName, away.logoKey, aCity, sizeof(aCity), aMascot, sizeof(aMascot));
     Wipe_SplitCityMascot(home.teamName, home.logoKey, hCity, sizeof(hCity), hMascot, sizeof(hMascot));
 
-    const float aTextX = 296.0f;
-    const float hTextX = 812.0f;
-    const float nameMaxW = 242.0f;
-    if (aCity[0]) c.Text(aCity, aTextX, slimT + 10.0f, 20.0f, 1.6f, IM_COL32(226, 232, 240, 255), 0.0f, nameMaxW, true);
-    big.Text(aMascot, aTextX, slimT + 34.0f, 34.0f, 1.2f, awayAcc, 0.0f, nameMaxW, true);
+    const float textY = 516.0f;
+    if (aCity[0]) c.Text(aCity, 332.0f - slideX, textY, 24.0f, 2.0f, IM_COL32(236, 240, 248, 255), 0.5f, 380.0f, true);
+    big.Text(aMascot, 332.0f - slideX, textY + 28.0f, 46.0f, 1.4f, kWhite, 0.5f, 420.0f, true);
+    c.dl->AddRectFilled(c.P(210.0f - slideX, textY + 80.0f), c.P(454.0f - slideX, textY + 84.0f), c.C(awayAcc, 0.92f));
 
-    if (hCity[0]) c.Text(hCity, hTextX, slimT + 10.0f, 20.0f, 1.6f, IM_COL32(226, 232, 240, 255), 0.0f, nameMaxW, true);
-    big.Text(hMascot, hTextX, slimT + 34.0f, 34.0f, 1.2f, homeAcc, 0.0f, nameMaxW, true);
+    if (hCity[0]) c.Text(hCity, 1012.0f + slideX, textY, 24.0f, 2.0f, IM_COL32(236, 240, 248, 255), 0.5f, 380.0f, true);
+    big.Text(hMascot, 1012.0f + slideX, textY + 28.0f, 46.0f, 1.4f, kWhite, 0.5f, 420.0f, true);
+    c.dl->AddRectFilled(c.P(890.0f + slideX, textY + 80.0f), c.P(1134.0f + slideX, textY + 84.0f), c.C(homeAcc, 0.92f));
 
-    // Oversized breakout team logos towering above the slim bar (retained huge size!)
-    const float logoSz = 224.0f * c.s;
-    const ImVec2 lc = c.P(168.0f, slimT - 12.0f);
-    const ImVec2 rc = c.P(1176.0f, slimT - 12.0f);
-    if (g_tipoffTex.awayLogo.id != 0) {
-        wipe_detail::DrawLogoNormalized(c.dl, g_tipoffTex.awayLogo, lc.x, lc.y, logoSz, alpha);
-    }
-    if (g_tipoffTex.homeLogo.id != 0) {
-        wipe_detail::DrawLogoNormalized(c.dl, g_tipoffTex.homeLogo, rc.x, rc.y, logoSz, alpha);
-    }
+    // Minimal floating bottom line (no box): NBA 2K27  •  TIP-OFF  •  ARENA
+    char metaLine[140];
+    std::snprintf(metaLine, sizeof(metaLine), "NBA 2K27   |   TIP-OFF   |   %s",
+                  g_tipoff.arenaCache[0] ? g_tipoff.arenaCache : "NBA ARENA");
+    c.Text(metaLine, midX, 684.0f, 20.0f, 2.2f, IM_COL32(236, 240, 248, 242), 0.5f, 1080.0f, true);
 }
