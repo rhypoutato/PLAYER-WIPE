@@ -33,6 +33,7 @@
 
 #define LOG_TAG "libpwipe"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 
 // Set to false once verified in-game to restore 0% idle overhead & remove debug strip
 static constexpr bool kDebugMode = false;
