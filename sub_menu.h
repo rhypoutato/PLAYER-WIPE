@@ -243,13 +243,13 @@ inline void SubMenu_DrawRow(ImDrawList* dl, ImFont* font, ImFont* bold,
     dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + barW * fill, by0 + barH), submenu_detail::EnergyColor(fill), 2.5f * s);
 }
 
-inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const CachedTexture& teamLogo, ImU32 teamCol) {
+inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const CachedTexture& teamLogo, ImU32 teamCol, float pauseTop = 0.0f) {
     g_subMenu.pillShown = allowPill;
     if (!allowPill && !g_subMenu.open) return;
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
     if (sz.x <= 1.0f || sz.y <= 1.0f) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const float s = std::clamp(std::min(sz.x / 1344.0f, sz.y / 756.0f), 0.55f, 2.20f);
+    float s = std::clamp(std::min(sz.x / 1344.0f, sz.y / 756.0f), 0.55f, 2.20f);
     const float margin = 20.0f * s;
     ImFont* font  = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : ImGui::GetFont();
     ImFont* bold  = g_wipeNameFont ? g_wipeNameFont : font;
@@ -279,10 +279,17 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
 
     // Upper-right compact floating card (shifted down cleanly below stock top-right gear icon)
     const float topClearY = py0 + ph + 46.0f * s;
-    const float cw = std::min(640.0f * s, sz.x * 0.62f);
-    const float ch = std::min(346.0f * s, sz.y - topClearY - 24.0f * s);
-    const float x0 = std::max(margin, sz.x - margin - cw);
-    const float y0 = topClearY;
+    float cw = std::min(640.0f * s, sz.x * 0.62f);
+    float ch = std::min(346.0f * s, sz.y - topClearY - 24.0f * s);
+    float x0 = std::max(margin, sz.x - margin - cw);
+    float y0 = topClearY;
+    if (pauseTop > 0.0f) { // bigger, centred under the pause tiles; pill and in-game size unchanged
+        s  = std::min((sz.y - pauseTop - 12.0f) / 346.0f, sz.x * 0.9f / 640.0f);
+        cw = 640.0f * s;
+        ch = 346.0f * s;
+        x0 = (sz.x - cw) * 0.5f;
+        y0 = pauseTop;
+    }
     g_subMenu.panX0 = x0; g_subMenu.panY0 = y0; g_subMenu.panX1 = x0 + cw; g_subMenu.panY1 = y0 + ch;
 
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + cw, y0 + ch), IM_COL32(16, 19, 25, 246), 10.0f * s);

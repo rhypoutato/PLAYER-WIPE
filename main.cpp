@@ -246,7 +246,7 @@ static CtrlVoidInt_t       g_gdDecCtrlLS       = nullptr;
 static CtrlGetInt_t        g_gdGetCtrlRSS      = nullptr;
 static CtrlSetInt_t        g_gdSetCtrlRSS      = nullptr;
 using SwitchMenuFn_t       = void (*)(void* proc, const void* sub);
-using QueryQuitFn_t        = void (*)(void* proc, int quitType);
+using QueryQuitFn_t        = void (*)(void* proc, void* item);
 static SwitchMenuFn_t      g_switchGameRules   = nullptr;
 static SwitchMenuFn_t      g_switchPres        = nullptr;
 static QueryQuitFn_t       g_queryQuitConsent  = nullptr;
@@ -1860,88 +1860,45 @@ static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur)
     else        std::snprintf(buf, sizeof(buf), "%s", shortLabel);
     QueueSbPill(mode, buf, dur);
 }
-static int SbAiFouls(void* ai) {
-    if (!g_getPlayerFouls || !g_defGetPlayerData || !IsPlausiblePtr(ai)) return -1;
-    const void* pd = g_defGetPlayerData(ai);
-    return (IsPlausiblePtr(pd) && IsMapped(pd, 0x194)) ? g_getPlayerFouls(pd) : -1;
-}
-// Argument order of the foul events is not trustworthy: the fouler is whoever's personal fouls go up,
-// which can happen a few frames after the event. Guarded by g_wipeMutex.
-static struct {
-    bool active; const char* call; const char* badge; void* a; void* b; int pfA, pfB; double dur, at;
-} s_foulWait = {};
-static void SbFoulToastAB(const char* call, const char* badge, void* a, void* b, int pfA, int pfB, double dur) {
-    pthread_mutex_lock(&g_wipeMutex);
-    // a second hook for the same foul must not overwrite the earlier "before" counts
-    if (!(s_foulWait.active && s_foulWait.a == a && s_foulWait.b == b))
-        s_foulWait = {true, call, badge, a, b, pfA, pfB, dur, MonotonicNowSec()};
-    pthread_mutex_unlock(&g_wipeMutex);
-}
-static void SbResolveFoul() {
-    pthread_mutex_lock(&g_wipeMutex);
-    const auto w = s_foulWait;
-    pthread_mutex_unlock(&g_wipeMutex);
-    if (!w.active) return;
-    const int nowA = SbAiFouls(w.a), nowB = SbAiFouls(w.b);
-    const bool aUp = w.pfA >= 0 && nowA > w.pfA;
-    const bool bUp = w.pfB >= 0 && nowB > w.pfB;
-    if (!aUp && !bUp && MonotonicNowSec() - w.at < 1.0) return;
-    pthread_mutex_lock(&g_wipeMutex);
-    s_foulWait.active = false;
-    pthread_mutex_unlock(&g_wipeMutex);
-    if (FILE* f = std::fopen("/storage/emulated/0/Download/pwipe_foul.txt", "a")) {
-        std::fprintf(f, "%s a:%d>%d b:%d>%d\n", w.call, w.pfA, nowA, w.pfB, nowB);
-        std::fclose(f);
-    }
-    QueueSbFoulToast(w.call, w.badge, bUp ? w.b : w.a, w.dur, nullptr);
-}
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
-    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
-    SbFoulToastAB("SHOOTING FOUL", "PF", a, b, pfA, pfB, 3.6);
+    QueueSbFoulToast("SHOOTING FOUL", "PF", b, 3.6, nullptr);  // b = fouler, a = victim
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
-    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
-    SbFoulToastAB("BLOCKING FOUL", "PF", a, b, pfA, pfB, 3.6);
+    QueueSbFoulToast("BLOCKING FOUL", "PF", b, 3.6, nullptr);  // b = fouler, a = victim
 }
 static void hooked_EvtGChargeFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
-    SbFoulToastAB("CHARGING FOUL", "OFF", a, b, pfA, pfB, 3.6);
+    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, nullptr);  // b = fouler, a = victim
 }
 static void hooked_EvtGCharge(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGCharge) g_origEvtGCharge(a, b);
-    SbFoulToastAB("CHARGING FOUL", "OFF", a, b, pfA, pfB, 3.6);
+    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, nullptr);  // b = fouler, a = victim
 }
 static void hooked_EvtGReachFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
-    SbFoulToastAB("REACHING FOUL", "PF", a, b, pfA, pfB, 3.4);
+    QueueSbFoulToast("REACHING FOUL", "PF", b, 3.4, nullptr);  // b = fouler, a = victim
 }
 static void hooked_EvtGLooseFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
-    SbFoulToastAB("LOOSE BALL FOUL", "PF", a, b, pfA, pfB, 3.4);
+    QueueSbFoulToast("LOOSE BALL FOUL", "PF", b, 3.4, nullptr);  // b = fouler, a = victim
 }
 static void hooked_EvtGOverBack(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
-    SbFoulToastAB("OVER THE BACK", "PF", a, b, pfA, pfB, 3.6);
+    QueueSbFoulToast("OVER THE BACK", "PF", b, 3.6, nullptr);  // b = fouler, a = victim
 }
 static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
-    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
-    SbFoulToastAB("INTENTIONAL FOUL", "TECH", a, b, pfA, pfB, 3.8);
+    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", b, 3.8, nullptr);  // b = fouler, a = victim
 }
 static void hooked_EvtGTechFoul(void* a) {
     g_deadBallFlag.store(true);
@@ -1950,9 +1907,8 @@ static void hooked_EvtGTechFoul(void* a) {
 }
 static void hooked_EvtDefOffball(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
-    SbFoulToastAB("OFF-BALL FOUL", "PF", a, b, pfA, pfB, 3.4);
+    QueueSbFoulToast("OFF-BALL FOUL", "PF", b, 3.4, nullptr);  // b = fouler, a = victim
 }
 static void hooked_EvtGTravel(void* p) {
     g_deadBallFlag.store(true);
@@ -2471,7 +2427,7 @@ static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_OpenSubsCb,
     &PauseMenu_OptionItemCb,
     &PauseMenu_OpenCameraCb,
-    +[](){ if (g_queryQuitConsent && g_pauseProc) { g_pauseMenu.dismissed = true; g_queryQuitConsent(g_pauseProc, 2); } else { g_pauseMenu.dismissed = true; } }, // Direct 1-tap Quit consent dialog
+    +[](){ void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc; if (g_queryQuitConsent && proc) { g_pauseMenu.dismissed = true; g_queryQuitConsent(proc, s_dummySubItem); } else { g_pauseMenu.dismissed = true; } }, // Direct 1-tap Quit consent dialog
     &PauseMenu_GetAudioVolCb,
     &PauseMenu_StepAudioVolCb,
     &PauseMenu_OpenPauseCb,
@@ -3071,7 +3027,6 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     }
     t_inSwap = true;
     g_eglFrames = g_eglFrames + 1;
-    SbResolveFoul();
 
     pthread_mutex_lock(&g_wipeMutex);
     const double   monoNow        = MonotonicNowSec();
@@ -3635,7 +3590,13 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 const CachedTexture nbaTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "nba_pause_btn");
                 PauseMenu_DrawNbaButton(hideStockOvl2D && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active, nbaTex);
             }
-            SubMenu_Draw(allowPill, kSubCallbacks, subLogo, subTm.primary);
+            float subTop = 0.0f; // > 0: pause menu showing, drawer goes under its tiles
+            if (hideStockPause) {
+                const ImVec2 dsz = ImGui::GetIO().DisplaySize;
+                const auto L = pause_detail::ComputeTopBar(dsz.x, dsz.y);
+                subTop = L.stripY0 + L.tileH + 10.0f * L.s;
+            }
+            SubMenu_Draw(allowPill, kSubCallbacks, subLogo, subTm.primary, subTop);
         }
         ModMenu_Draw(allowGear);
         if (kDebugMode) DrawDebugBar();
@@ -4105,7 +4066,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_gdSetCtrlRSS  = reinterpret_cast<CtrlSetInt_t>(dlsym(h, "_Z31GlobalData_SetControllerRSSModei19GLOBALDATA_RSS_MODE"));
             g_switchGameRules   = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z30OptionsMenu_SwitchTo_GameRulesP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
             g_switchPres        = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z33OptionsMenu_SwitchTo_PresentationP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
-            g_queryQuitConsent  = reinterpret_cast<QueryQuitFn_t>(dlsym(h, "_Z28OnlineMenus_QueryQuitConsentP16PROCESS_INSTANCE28ONLINE_MENUS_QUERY_QUIT_TYPE"));
+            g_queryQuitConsent  = reinterpret_cast<QueryQuitFn_t>(dlsym(h, "_Z42SlideOnNav_PauseMenu_Main_QueryQuitConsentP16PROCESS_INSTANCEP29MENU_NAVIGATION_INSTANCE_ITEM"));
 
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
