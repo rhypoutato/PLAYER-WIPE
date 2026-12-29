@@ -50,6 +50,8 @@ struct LineupTexCache {
     int           teamIdx = -1; // 0 = away, 1 = home
     CachedTexture logo{};
     CachedTexture oppLogo{};
+    CachedTexture awayLogo3d{};
+    CachedTexture homeLogo3d{};
     CachedTexture nba{};
     CachedTexture portraits[5]{};
 };
@@ -71,6 +73,8 @@ inline void Lineup_Trigger(const LineupData& data, bool hold) {
 inline void Lineup_Dismiss() { g_lineup.active = false; g_lineup.finished = false; }
 
 namespace lineup_detail {
+
+static constexpr const char* kLogo3dDir = "/sdcard/PatatasPortraits/logos_3d";
 
 // Coordinates below are pixels of the 1344x756 target canvas
 struct Canvas {
@@ -150,8 +154,8 @@ inline ImU32 ScaleRgb(ImU32 col, float k) {
 
 inline ImU32 MixRgb(ImU32 a, ImU32 b, float t) {
     t = std::clamp(t, 0.0f, 1.0f);
-    const float r = ((a >> IM_COL32_R_SHIFT) & 0xFF) * (1.0f - t) + ((b >> IM_COL32_R_SHIFT) & 0xFF) * t;
-    const float g = ((a >> IM_COL32_G_SHIFT) & 0xFF) * (1.0f - t) + ((b >> IM_COL32_G_SHIFT) & 0xFF) * t;
+    const float r  = ((a >> IM_COL32_R_SHIFT) & 0xFF) * (1.0f - t) + ((b >> IM_COL32_R_SHIFT) & 0xFF) * t;
+    const float g  = ((a >> IM_COL32_G_SHIFT) & 0xFF) * (1.0f - t) + ((b >> IM_COL32_G_SHIFT) & 0xFF) * t;
     const float bl = ((a >> IM_COL32_B_SHIFT) & 0xFF) * (1.0f - t) + ((b >> IM_COL32_B_SHIFT) & 0xFF) * t;
     return IM_COL32(static_cast<int>(r), static_cast<int>(g), static_cast<int>(bl), 255);
 }
@@ -177,6 +181,127 @@ inline void UpperCopy(char* dst, size_t cap, const char* src) {
             dst[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(src[i])));
     }
     dst[i] = '\0';
+}
+
+inline void LowerCopy(char* dst, size_t cap, const char* src) {
+    if (!cap) return;
+    size_t i = 0;
+    if (src) {
+        for (; src[i] && i + 1 < cap; ++i)
+            dst[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(src[i])));
+    }
+    dst[i] = '\0';
+}
+
+inline CachedTexture TryLogo3D(const char* key) {
+    if (!key || !key[0]) return {};
+    return Wipe_GetTexture(kLogo3dDir, kLogo3dDir, key, "logo3d");
+}
+
+inline CachedTexture LoadTeamLogo3D(const LineupTeam& team) {
+    // 1. Direct attempts using logoKey (verbatim, lowercase, uppercase)
+    if (team.logoKey[0]) {
+        if (CachedTexture t = TryLogo3D(team.logoKey); t.id != 0) return t;
+        char keyLow[48], keyUp[48];
+        LowerCopy(keyLow, sizeof(keyLow), team.logoKey);
+        UpperCopy(keyUp, sizeof(keyUp), team.logoKey);
+        if (std::strcmp(keyLow, team.logoKey) != 0) {
+            if (CachedTexture t = TryLogo3D(keyLow); t.id != 0) return t;
+        }
+        if (std::strcmp(keyUp, team.logoKey) != 0) {
+            if (CachedTexture t = TryLogo3D(keyUp); t.id != 0) return t;
+        }
+    }
+
+    // 2. Resolve NBA abbreviation / team ID / nickname from logoKey or teamName
+    struct NbaTeamEntry {
+        const char* abbrLow;
+        const char* abbrUp;
+        const char* altLow;
+        const char* altUp;
+        const char* nbaId;
+        const char* nick;
+    };
+    static constexpr NbaTeamEntry kTeams[] = {
+        { "atl", "ATL", "",     "",    "1610612737", "hawks"        },
+        { "bos", "BOS", "",     "",    "1610612738", "celtics"      },
+        { "bkn", "BKN", "brk",  "BRK", "1610612751", "nets"         },
+        { "cha", "CHA", "cho",  "CHO", "1610612766", "hornets"      },
+        { "chi", "CHI", "",     "",    "1610612741", "bulls"        },
+        { "cle", "CLE", "",     "",    "1610612739", "cavaliers"    },
+        { "dal", "DAL", "",     "",    "1610612742", "mavericks"    },
+        { "den", "DEN", "",     "",    "1610612743", "nuggets"      },
+        { "det", "DET", "",     "",    "1610612765", "pistons"      },
+        { "gsw", "GSW", "gs",   "GS",  "1610612744", "warriors"     },
+        { "hou", "HOU", "",     "",    "1610612745", "rockets"      },
+        { "ind", "IND", "",     "",    "1610612754", "pacers"       },
+        { "lac", "LAC", "",     "",    "1610612746", "clippers"     },
+        { "lal", "LAL", "",     "",    "1610612747", "lakers"       },
+        { "mem", "MEM", "",     "",    "1610612763", "grizzlies"    },
+        { "mia", "MIA", "",     "",    "1610612748", "heat"         },
+        { "mil", "MIL", "",     "",    "1610612749", "bucks"        },
+        { "min", "MIN", "",     "",    "1610612750", "timberwolves" },
+        { "nop", "NOP", "no",   "NO",  "1610612740", "pelicans"     },
+        { "nyk", "NYK", "ny",   "NY",  "1610612752", "knicks"       },
+        { "okc", "OKC", "",     "",    "1610612760", "thunder"      },
+        { "orl", "ORL", "",     "",    "1610612753", "magic"        },
+        { "phi", "PHI", "",     "",    "1610612755", "76ers"        },
+        { "phx", "PHX", "pho",  "PHO", "1610612756", "suns"         },
+        { "por", "POR", "",     "",    "1610612757", "blazers"      },
+        { "sac", "SAC", "",     "",    "1610612758", "kings"        },
+        { "sas", "SAS", "sa",   "SA",  "1610612759", "spurs"        },
+        { "tor", "TOR", "",     "",    "1610612761", "raptors"      },
+        { "uta", "UTA", "utah", "UTAH","1610612762", "jazz"         },
+        { "was", "WAS", "wsh",  "WSH", "1610612764", "wizards"      },
+    };
+
+    char keyLow[48], nameLow[48];
+    LowerCopy(keyLow, sizeof(keyLow), team.logoKey);
+    LowerCopy(nameLow, sizeof(nameLow), team.teamName);
+
+    for (const NbaTeamEntry& e : kTeams) {
+        const bool matchKey = keyLow[0] && (
+            std::strcmp(keyLow, e.abbrLow) == 0 ||
+            (e.altLow[0] && std::strcmp(keyLow, e.altLow) == 0) ||
+            std::strcmp(keyLow, e.nbaId) == 0 ||
+            std::strstr(keyLow, e.nick) != nullptr
+        );
+        const bool matchName = nameLow[0] && (
+            std::strstr(nameLow, e.nick) != nullptr ||
+            (std::strcmp(e.abbrLow, "phi") == 0 && std::strstr(nameLow, "sixers") != nullptr) ||
+            (std::strcmp(e.abbrLow, "cle") == 0 && std::strstr(nameLow, "cavs") != nullptr) ||
+            (std::strcmp(e.abbrLow, "dal") == 0 && std::strstr(nameLow, "mavs") != nullptr) ||
+            (std::strcmp(e.abbrLow, "min") == 0 && std::strstr(nameLow, "wolves") != nullptr)
+        );
+        if (matchKey || matchName) {
+            const char* const cands[] = { e.abbrLow, e.abbrUp, e.nbaId, e.altLow, e.altUp, e.nick };
+            for (const char* cand : cands) {
+                if (CachedTexture t = TryLogo3D(cand); t.id != 0) return t;
+            }
+            break;
+        }
+    }
+
+    // 3. Safe fallback to standard 2D team logo if logos_3d file is missing
+    return Wipe_LoadTeamLogo(team.logoKey, team.teamName);
+}
+
+inline void TeamAbbrFallback(const LineupTeam& team, char* out, size_t cap) {
+    if (!cap) return;
+    if (team.logoKey[0] && std::strlen(team.logoKey) <= 4) {
+        UpperCopy(out, cap, team.logoKey);
+        return;
+    }
+    const char* lastWord = team.teamName;
+    for (const char* p = team.teamName; *p; ++p) {
+        if (*p == ' ' && p[1]) lastWord = p + 1;
+    }
+    size_t n = 0;
+    for (const char* p = lastWord; *p && n + 1 < std::min<size_t>(cap, 4); ++p) {
+        if (std::isalnum(static_cast<unsigned char>(*p)))
+            out[n++] = static_cast<char>(std::toupper(static_cast<unsigned char>(*p)));
+    }
+    out[n] = '\0';
 }
 
 inline void ExtractDigits(const char* posNum, char* out, size_t cap) {
@@ -251,24 +376,24 @@ inline void Column(const Canvas& c, const Canvas& wide, const Canvas& cond, cons
     else
         std::snprintf(metaLine, sizeof(metaLine), "%s  %s", kSlot[slot], firstUp);
 
-    // Column backdrop (subtle dark slate top -> deeper bottom)
+    // 1. Backdrop (subtle dark slate top -> deeper bottom)
     c.dl->AddRectFilledMultiColor(
         c.P(x, cy), c.P(x + w, cy + bodyH),
         c.C(IM_COL32(34, 38, 48, 245)), c.C(IM_COL32(30, 34, 43, 245)),
         c.C(IM_COL32(18, 20, 26, 250)), c.C(IM_COL32(18, 20, 26, 250))
     );
 
-    // Clip portrait + giant ghost number inside the column body
+    // Clip jersey number + portrait inside the column body
     c.dl->PushClipRect(c.P(x, cy), c.P(x + w, cy + bodyH), true);
 
-    // Huge faded jersey number behind player shoulders (uses 192px digit font)
+    // 2. Huge faded jersey number behind player shoulders
     if (numStr[0]) {
         const float dSize = (std::strlen(numStr) >= 2) ? 124.0f : 146.0f;
         const float dX = x + 8.0f;
-        digits.Text(numStr, dX, cy + 12.0f, dSize, -4.0f, IM_COL32(220, 226, 238, 40), 0.0f, w - 12.0f, false);
+        digits.Text(numStr, dX, cy + 12.0f, dSize, -4.0f, IM_COL32(220, 226, 238, 46), 0.0f, w - 12.0f, false);
     }
 
-    // Player portrait standing cleanly in front of the ghost jersey number
+    // 3. Player portrait standing in front of the ghost jersey number
     if (pic.id != 0) {
         const float padX = 4.0f;
         const float px = x + padX;
@@ -288,7 +413,11 @@ inline void Column(const Canvas& c, const Canvas& wide, const Canvas& cond, cons
         c.dl->AddImage((ImTextureID)(uintptr_t)pic.id, c.P(px, py), c.P(px + pw, py + ph),
                        ImVec2(u0, v0), ImVec2(u1, v1), c.C(kWhite));
     } else {
-        const char initials[3] = { firstUp[0], lastUp[0], '\0' };
+        char initials[3];
+        size_t n = 0;
+        if (firstUp[0]) initials[n++] = firstUp[0];
+        if (lastUp[0])  initials[n++] = lastUp[0];
+        initials[n] = '\0';
         wide.Text(initials, x + w * 0.5f, cy + bodyH * 0.44f, 64.0f, 1.0f, accent, 0.5f, w - 20.0f, true);
     }
 
@@ -296,12 +425,12 @@ inline void Column(const Canvas& c, const Canvas& wide, const Canvas& cond, cons
     c.dl->AddRectFilledMultiColor(
         c.P(x, cy + bodyH - 54.0f), c.P(x + w, cy + bodyH),
         c.C(IM_COL32(10, 12, 16, 0)), c.C(IM_COL32(10, 12, 16, 0)),
-        c.C(IM_COL32(10, 12, 16, 150)), c.C(IM_COL32(10, 12, 16, 150))
+        c.C(IM_COL32(10, 12, 16, 155)), c.C(IM_COL32(10, 12, 16, 155))
     );
 
     c.dl->PopClipRect();
 
-    // Glossy team-color gradient nameplate bar (SportsNet base + Bulls City typography)
+    // 4. Nameplate: glossy team-color gradient bar
     const float npY = cy + bodyH;
     c.dl->AddRectFilledMultiColor(
         c.P(x + 2.0f, npY), c.P(x + w - 2.0f, npY + plateH),
@@ -345,6 +474,10 @@ inline void Lineup_Draw() {
 
     // Resolve textures once per team change instead of every frame (FPS optimization)
     if (g_lineupTex.teamIdx != teamIdx) {
+        if (g_lineupTex.teamIdx == -1) {
+            g_lineupTex.awayLogo3d = lineup_detail::LoadTeamLogo3D(g_lineup.data.away);
+            g_lineupTex.homeLogo3d = lineup_detail::LoadTeamLogo3D(g_lineup.data.home);
+        }
         g_lineupTex.teamIdx = teamIdx;
         g_lineupTex.logo    = Wipe_LoadTeamLogo(team.logoKey, team.teamName);
         g_lineupTex.oppLogo = Wipe_LoadTeamLogo(oppTeam.logoKey, oppTeam.teamName);
@@ -382,9 +515,11 @@ inline void Lineup_Draw() {
     if (g_wipeDigitFont) digits.font = g_wipeDigitFont;
     else if (g_wipeNameFont) digits.font = g_wipeNameFont;
 
-    const ImU32 accent = lineup_detail::PickCardAccent(team);
+    const ImU32 accent     = lineup_detail::PickCardAccent(team);
+    const ImU32 awayAccent = lineup_detail::PickCardAccent(g_lineup.data.away);
+    const ImU32 homeAccent = lineup_detail::PickCardAccent(g_lineup.data.home);
 
-    // Shared matchup_bg (.png/.jpg/.jpeg) -> fallback arena_bg + dynamic team-color split wash
+    // 1. Split team-colored dark gradient background + optional subtle arena/matchup texture + watermark
     static bool s_slBgTried = false;
     static CachedTexture s_slBgTex{};
     if (!s_slBgTried) {
@@ -393,28 +528,46 @@ inline void Lineup_Draw() {
         if (s_slBgTex.id == 0) s_slBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
         if (s_slBgTex.id == 0) s_slBgTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "arena_bg", "arena_bg_alt");
     }
-    const ImU32 slTeamCol = (team.primary & 0x00FFFFFFu) ? team.primary : accent;
-    const ImU32 slOppCol  = (oppTeam.primary & 0x00FFFFFFu) ? oppTeam.primary : IM_COL32(30, 36, 48, 255);
-    c.dl->AddRectFilled(ImVec2(0, 0), sz, wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 255), bgA));
+    const ImU32 darkBase  = IM_COL32(9, 11, 16, 255);
+    const ImU32 deepBase  = IM_COL32(6, 7, 11, 255);
+    const ImU32 rawLeft   = (team.primary & 0x00FFFFFFu) ? team.primary : accent;
+    const ImU32 rawRight  = (oppTeam.primary & 0x00FFFFFFu) ? oppTeam.primary : IM_COL32(28, 34, 46, 255);
+    const ImU32 leftTop   = lineup_detail::MixRgb(darkBase, rawLeft, 0.36f);
+    const ImU32 leftBot   = lineup_detail::MixRgb(deepBase, rawLeft, 0.24f);
+    const ImU32 rightTop  = lineup_detail::MixRgb(darkBase, rawRight, 0.30f);
+    const ImU32 rightBot  = lineup_detail::MixRgb(deepBase, rawRight, 0.20f);
+    const ImU32 midTop    = IM_COL32(11, 13, 19, 255);
+    const ImU32 midBot    = IM_COL32(7, 8, 12, 255);
+
+    c.dl->AddRectFilled(ImVec2(0, 0), sz, wipe_detail::WithAlpha(deepBase, bgA));
     if (s_slBgTex.id != 0) {
         c.dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(s_slBgTex.id)),
                        ImVec2(0, 0), sz, ImVec2(0, 0), ImVec2(1, 1),
-                       wipe_detail::WithAlpha(IM_COL32(228, 232, 240, 255), bgA * 0.88f));
+                       wipe_detail::WithAlpha(IM_COL32(190, 200, 218, 255), bgA * 0.26f));
     }
+    // Seamless left-to-center / center-to-right split team-colored dark gradient
+    const float midX = sz.x * 0.50f;
     c.dl->AddRectFilledMultiColor(
-        ImVec2(0, 0), ImVec2(sz.x * 0.55f, sz.y),
-        wipe_detail::WithAlpha(slTeamCol, bgA * 0.42f),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 180), bgA * 0.28f),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 220), bgA * 0.68f),
-        wipe_detail::WithAlpha(slTeamCol, bgA * 0.50f)
+        ImVec2(0, 0), ImVec2(midX, sz.y),
+        wipe_detail::WithAlpha(leftTop, bgA * 0.88f),
+        wipe_detail::WithAlpha(midTop,  bgA * 0.86f),
+        wipe_detail::WithAlpha(midBot,  bgA * 0.92f),
+        wipe_detail::WithAlpha(leftBot, bgA * 0.92f)
     );
     c.dl->AddRectFilledMultiColor(
-        ImVec2(sz.x * 0.45f, 0), sz,
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 180), bgA * 0.28f),
-        wipe_detail::WithAlpha(slOppCol, bgA * 0.36f),
-        wipe_detail::WithAlpha(slOppCol, bgA * 0.44f),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 220), bgA * 0.68f)
+        ImVec2(midX, 0), sz,
+        wipe_detail::WithAlpha(midTop,   bgA * 0.86f),
+        wipe_detail::WithAlpha(rightTop, bgA * 0.88f),
+        wipe_detail::WithAlpha(rightBot, bgA * 0.92f),
+        wipe_detail::WithAlpha(midBot,   bgA * 0.92f)
     );
+
+    // Subtle background watermark behind the graphic
+    if (g_lineupTex.logo.id != 0) {
+        wipe_detail::DrawLogo(c.dl, g_lineupTex.logo,
+                              c.P(210.0f, 390.0f).x, c.P(210.0f, 390.0f).y,
+                              520.0f * c.s, c.alpha * 0.065f);
+    }
 
     // Layout constants (1344x756)
     const float panelX   = 44.0f;
@@ -430,20 +583,70 @@ inline void Lineup_Draw() {
     const float footY    = bodyY + bodyH + 10.0f; // 646.0f
     const float footH    = 50.0f;
 
-    // Subtle dark panel behind left wing + floating STARTING 5
-    c.dl->AddRectFilled(c.P(panelX, bodyY), c.P(colsX, bodyY + bodyH), c.C(IM_COL32(16, 18, 24, 240)));
+    // 2. Left rail backdrop + subtle rail watermark + STARTING 5 + two 3D team logos
+    c.dl->AddRectFilled(c.P(panelX, bodyY), c.P(colsX, bodyY + bodyH), c.C(IM_COL32(14, 17, 23, 242)));
+    c.dl->AddLine(c.P(wingX, bodyY + 12.0f), c.P(wingX, bodyY + bodyH - 12.0f), c.C(kWhite, 0.10f), 1.0f * c.s);
 
-    // Oversized faded team logo watermark inside the left wing
     c.dl->PushClipRect(c.P(panelX, bodyY), c.P(colsX, bodyY + bodyH), true);
     if (g_lineupTex.logo.id != 0) {
         wipe_detail::DrawLogo(c.dl, g_lineupTex.logo,
                               c.P(wingX + wingW * 0.50f, bodyY + bodyH * 0.50f).x,
                               c.P(wingX + wingW * 0.50f, bodyY + bodyH * 0.50f).y,
-                              270.0f * c.s, c.alpha * 0.34f);
+                              240.0f * c.s, c.alpha * 0.09f);
     }
     c.dl->PopClipRect();
 
-    // Floating borderless rotated vertical "STARTING 5" (NO container box!) — auto-fitted to panel height
+    // Two left-rail 3D team logos (Away top, Home bottom; active team highlighted)
+    {
+        const float railCx = wingX + wingW * 0.50f;
+        const float slotPadX = 12.0f;
+        const float slotHalfH = (bodyH - 36.0f) * 0.5f;
+
+        auto drawRailSlot = [&](const LineupTeam& slotTeam, const CachedTexture& logo3d,
+                                ImU32 slotAccent, const char* tag, bool isActive, float topY) {
+            const float boxX0 = wingX + slotPadX;
+            const float boxX1 = colsX - slotPadX;
+            const float boxY0 = topY;
+            const float boxY1 = topY + slotHalfH - 10.0f;
+            const float boxCy = (boxY0 + boxY1) * 0.5f + 6.0f;
+
+            const ImU32 cardBg = isActive
+                ? lineup_detail::MixRgb(IM_COL32(18, 22, 30, 255), slotAccent, 0.24f)
+                : IM_COL32(18, 21, 28, 255);
+            c.dl->AddRectFilled(c.P(boxX0, boxY0), c.P(boxX1, boxY1), c.C(cardBg, isActive ? 0.85f : 0.45f));
+            c.dl->AddRect(c.P(boxX0, boxY0), c.P(boxX1, boxY1),
+                          c.C(isActive ? slotAccent : kWhite, isActive ? 0.72f : 0.12f), 0.0f, 0,
+                          (isActive ? 1.5f : 1.0f) * c.s);
+            if (isActive) {
+                c.dl->AddRectFilled(c.P(boxX0, boxY0), c.P(boxX1, boxY0 + 3.0f), c.C(slotAccent, 0.95f));
+            }
+            cond.Text(tag, railCx, boxY0 + 8.0f, 12.0f, 1.2f,
+                      isActive ? kWhite : IM_COL32(170, 178, 194, 255), 0.5f, wingW - 32.0f, isActive);
+
+            const float logoAlpha = c.alpha * (isActive ? 1.0f : 0.52f);
+            const float logoSize  = (isActive ? 104.0f : 86.0f) * c.s;
+            if (logo3d.id != 0) {
+                wipe_detail::DrawLogo(c.dl, logo3d, c.P(railCx, boxCy).x, c.P(railCx, boxCy).y, logoSize, logoAlpha);
+            } else {
+                char abbr[8];
+                lineup_detail::TeamAbbrFallback(slotTeam, abbr, sizeof(abbr));
+                const float savedA = wide.alpha;
+                wide.alpha = logoAlpha;
+                wide.Text(abbr, railCx, boxCy - 14.0f, 28.0f, 1.0f,
+                          isActive ? kWhite : IM_COL32(180, 188, 204, 255), 0.5f, wingW - 32.0f, true);
+                wide.alpha = savedA;
+            }
+        };
+
+        drawRailSlot(g_lineup.data.away, g_lineupTex.awayLogo3d, awayAccent, "AWAY", !home, bodyY + 14.0f);
+        const float midRailY = bodyY + bodyH * 0.50f;
+        c.dl->AddLine(c.P(wingX + 18.0f, midRailY), c.P(railCx - 16.0f, midRailY), c.C(kWhite, 0.18f), 1.0f * c.s);
+        c.dl->AddLine(c.P(railCx + 16.0f, midRailY), c.P(colsX - 18.0f, midRailY), c.C(kWhite, 0.18f), 1.0f * c.s);
+        cond.Text("VS", railCx, midRailY - 7.0f, 13.0f, 0.8f, IM_COL32(196, 204, 218, 220), 0.5f, 0.0f, true);
+        drawRailSlot(g_lineup.data.home, g_lineupTex.homeLogo3d, homeAccent, "HOME", home, midRailY + 12.0f);
+    }
+
+    // Floating borderless rotated vertical "STARTING 5" — auto-fitted to panel height
     ImFont* rotFont = g_sbWideFont ? g_sbWideFont : (g_wipeNameFont ? g_wipeNameFont : c.font);
     const char* rotLabel = "STARTING 5";
     float rotFs = 38.0f * c.s;
@@ -462,13 +665,33 @@ inline void Lineup_Draw() {
         rotFs *= k;
         rotSpace *= k;
     }
+    const ImU32 start5Col = (lineup_detail::Luma(accent) < 75.0f)
+        ? lineup_detail::MixRgb(accent, kWhite, 0.45f)
+        : accent;
     lineup_detail::DrawRotatedText(
         c.dl, rotFont, rotFs,
-        c.P(panelX + 36.0f, bodyY + bodyH * 0.48f),
-        c.C(accent), rotLabel, -1.5707963f, rotSpace
+        c.P(panelX + 34.0f, bodyY + bodyH * 0.49f),
+        c.C(start5Col), rotLabel, -1.5707963f, rotSpace
     );
 
-    // Top header strip: "PRESENTED BY 2K SPORTS" in Bulls City wide geometric font
+    // 3. Top-left "NBA TIPOFF" badge + "PRESENTED BY 2K SPORTS" header strip
+    c.dl->AddRectFilled(c.P(panelX, hdrY), c.P(colsX - 4.0f, bodyY), c.C(IM_COL32(18, 22, 31, 250)));
+    c.dl->AddRectFilled(c.P(panelX, hdrY), c.P(panelX + 3.0f, bodyY), c.C(IM_COL32(29, 66, 138, 255)));
+    c.dl->AddRectFilled(c.P(panelX + 3.0f, hdrY), c.P(panelX + 6.0f, bodyY), c.C(IM_COL32(200, 16, 46, 255)));
+    c.dl->AddRect(c.P(panelX, hdrY), c.P(colsX - 4.0f, bodyY), c.C(kWhite, 0.16f), 0.0f, 0, 1.0f * c.s);
+    {
+        float badgeTextX = panelX + 16.0f;
+        if (g_lineupTex.nba.id != 0) {
+            wipe_detail::DrawLogo(c.dl, g_lineupTex.nba,
+                                  c.P(panelX + 24.0f, hdrY + hdrH * 0.50f).x,
+                                  c.P(panelX + 24.0f, hdrY + hdrH * 0.50f).y,
+                                  26.0f * c.s, c.alpha * 0.95f);
+            badgeTextX = panelX + 42.0f;
+        }
+        wide.Text("NBA TIPOFF", badgeTextX, hdrY + 13.0f, 17.5f, 0.9f, kWhite,
+                  0.0f, (colsX - 12.0f) - badgeTextX, true);
+    }
+
     c.dl->AddRectFilled(c.P(colsX, hdrY), c.P(colsX + colsW, bodyY), c.C(IM_COL32(18, 21, 28, 248)));
     c.dl->AddRectFilled(c.P(colsX, hdrY), c.P(colsX + 6.0f, bodyY), c.C(accent));
     c.dl->AddLine(c.P(colsX, bodyY - 0.5f), c.P(colsX + colsW, bodyY - 0.5f), c.C(kWhite, 0.16f), 1.0f * c.s);
@@ -477,17 +700,11 @@ inline void Lineup_Draw() {
     const float accLen = 360.0f;
     c.dl->AddLine(c.P(colsX + 20.0f, bodyY - 4.0f), c.P(colsX + 20.0f + accLen, bodyY - 4.0f), c.C(accent, 0.85f), 2.0f * c.s);
     c.dl->AddLine(c.P(colsX + 20.0f + accLen, bodyY - 4.0f), c.P(colsX + 20.0f + accLen + 14.0f, bodyY - 12.0f), c.C(accent, 0.65f), 1.5f * c.s);
-    if (g_lineupTex.nba.id != 0) {
-        wipe_detail::DrawLogo(c.dl, g_lineupTex.nba,
-                              c.P(colsX + colsW - 34.0f, hdrY + hdrH * 0.50f).x,
-                              c.P(colsX + colsW - 34.0f, hdrY + hdrH * 0.50f).y,
-                              30.0f * c.s, c.alpha * 0.90f);
-    }
 
-    // Thin vertical team-color border separating logo wing and columns
+    // Thin vertical team-color border separating left rail and columns
     c.dl->AddLine(c.P(colsX, bodyY), c.P(colsX, bodyY + bodyH), c.C(accent, 0.72f), 2.0f * c.s);
 
-    // 5 equal vertical player columns with staggered broadcast slide-up reveal
+    // 4. 5 equal vertical player columns (backdrop -> jersey number -> portrait -> nameplate)
     c.dl->PushClipRect(c.P(colsX, bodyY), c.P(colsX + colsW + 1.0f, bodyY + bodyH + 1.0f), true);
     for (int i = 0; i < 5; ++i) {
         const float ct = std::clamp((t - 0.08f - i * 0.075f) / 0.30f, 0.0f, 1.0f);
@@ -507,10 +724,11 @@ inline void Lineup_Draw() {
     }
     c.dl->PopClipRect();
 
-    // Subtle crisp outer border framing header + columns
+    // Crisp outer borders framing left rail + header + columns
+    c.dl->AddRect(c.P(panelX, bodyY), c.P(colsX, bodyY + bodyH), c.C(kWhite, 0.14f), 0.0f, 0, 1.0f * c.s);
     c.dl->AddRect(c.P(colsX, hdrY), c.P(colsX + colsW, bodyY + bodyH), c.C(kWhite, 0.16f), 0.0f, 0, 1.0f * c.s);
 
-    // Bottom footer bar (Bulls City placement): [tick] TEAM NAME   [LOGO] VS [OPP LOGO]
+    // 5. Bottom footer bar: [tick] TEAM NAME   [LOGO] VS [OPP LOGO]
     c.dl->AddRectFilled(c.P(colsX, footY), c.P(colsX + colsW, footY + footH), c.C(IM_COL32(16, 19, 25, 248)));
     c.dl->AddRectFilled(c.P(colsX, footY), c.P(colsX + 6.0f, footY + footH), c.C(accent));
     char teamUp[48];
@@ -520,15 +738,21 @@ inline void Lineup_Draw() {
     const float teamTxtW = std::min(teamMaxW, wide.Width(teamUp, 24.0f, 1.2f));
     const float vsX = colsX + 20.0f + teamTxtW + 26.0f;
     const float logoCy = footY + footH * 0.50f;
-    if (g_lineupTex.logo.id != 0) {
+    const CachedTexture& footLogo = (g_lineupTex.logo.id != 0)
+        ? g_lineupTex.logo
+        : (home ? g_lineupTex.homeLogo3d : g_lineupTex.awayLogo3d);
+    const CachedTexture& footOppLogo = (g_lineupTex.oppLogo.id != 0)
+        ? g_lineupTex.oppLogo
+        : (home ? g_lineupTex.awayLogo3d : g_lineupTex.homeLogo3d);
+    if (footLogo.id != 0) {
         c.dl->AddRect(c.P(vsX, logoCy - 18.0f), c.P(vsX + 42.0f, logoCy + 18.0f), c.C(kWhite, 0.22f), 0.0f, 0, 1.0f * c.s);
-        wipe_detail::DrawLogo(c.dl, g_lineupTex.logo, c.P(vsX + 21.0f, logoCy).x, c.P(vsX + 21.0f, logoCy).y, 30.0f * c.s, c.alpha);
+        wipe_detail::DrawLogo(c.dl, footLogo, c.P(vsX + 21.0f, logoCy).x, c.P(vsX + 21.0f, logoCy).y, 30.0f * c.s, c.alpha);
     }
     cond.Text("VS", vsX + 58.0f, logoCy - 9.0f, 17.0f, 0.8f, IM_COL32(200, 206, 220, 230), 0.5f, 0.0f, true);
-    if (g_lineupTex.oppLogo.id != 0) {
+    if (footOppLogo.id != 0) {
         const float ox2 = vsX + 74.0f;
         c.dl->AddRect(c.P(ox2, logoCy - 18.0f), c.P(ox2 + 42.0f, logoCy + 18.0f), c.C(kWhite, 0.22f), 0.0f, 0, 1.0f * c.s);
-        wipe_detail::DrawLogo(c.dl, g_lineupTex.oppLogo, c.P(ox2 + 21.0f, logoCy).x, c.P(ox2 + 21.0f, logoCy).y, 30.0f * c.s, c.alpha);
+        wipe_detail::DrawLogo(c.dl, footOppLogo, c.P(ox2 + 21.0f, logoCy).x, c.P(ox2 + 21.0f, logoCy).y, 30.0f * c.s, c.alpha);
     }
 
     // Brief staggered skew sweep on each team reveal
