@@ -167,11 +167,10 @@ static GetUserTeamFlag_t   g_getUserTeamFlag   = nullptr;
 static GetPlayerPos_t      g_getPlayerPos      = nullptr;
 using PauseVoidFn_t        = void (*)(void* proc);
 using PauseBoolFn_t        = bool (*)();
-using PauseCallToFn_t      = void (*)(void* proc, int simTeam, bool full);
 static PauseVoidFn_t       g_pauseResume       = nullptr;
 static PauseBoolFn_t       g_pauseIsMain       = nullptr;
 static PauseBoolFn_t       g_pauseTimeoutOk    = nullptr;
-static PauseCallToFn_t     g_pauseCallTimeout  = nullptr;
+static PauseVoidFn_t       g_pauseCallTimeout  = nullptr;
 static PauseBoolFn_t       g_assocIsPlayoffs   = nullptr;
 static PauseBoolFn_t       g_refInPregame      = nullptr;
 static PauseBoolFn_t       g_crowdReady        = nullptr;
@@ -2271,19 +2270,38 @@ static void PauseMenu_ResumeCb() {
         g_pauseEndFn(0);
     }
 }
-static void PauseMenu_TimeoutCb() {
+static void SetSbPaused(bool paused);
+// Taps arrive in the input hook; game menu calls run later from the swap hook (game thread).
+static int   g_pauseAct = 0; // 1 = resume, 2 = timeout, 3 = quit
+static pid_t g_pauseTapTid = 0;
+static void PauseMenu_Queue(int act) {
+    g_pauseTapTid = gettid();
+    __atomic_store_n(&g_pauseAct, act, __ATOMIC_RELEASE);
+}
+static void PauseMenu_RunQueued() {
+    const int act = __atomic_exchange_n(&g_pauseAct, 0, __ATOMIC_ACQ_REL);
+    if (!act) return;
     void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc;
-    const bool allowed = g_pauseTimeoutOk ? g_pauseTimeoutOk() : true;
-    LOGI("PauseMenu_TimeoutCb: proc=%p call=%p allowed=%d", proc, reinterpret_cast<void*>(g_pauseCallTimeout), allowed ? 1 : 0);
-    if (!allowed || !g_pauseCallTimeout || !proc) return;
-    DetectUserTeamIdx(g_subMenu.teamIdx); // Subs may never have been opened
-    const int simTeam = (g_subMenu.teamIdx == 1) ? 1 : 0;
-    g_pauseCallTimeout(proc, simTeam, true);
-    // Resume out of the pause menu right away so the called timeout triggers immediately
-    g_pauseMenu.dismissed = true;
-    g_pauseMenu.showStats = false;
-    g_pauseMenu.inOptions = false;
+    if (FILE* f = std::fopen("/storage/emulated/0/Download/pwipe_pause.txt", "a")) {
+        const auto* p = static_cast<const uint8_t*>(proc);
+        const int state = (IsPlausiblePtr(p) && IsMapped(p, 0x200)) ? *reinterpret_cast<const int*>(p + 0x1fc) : -1;
+        std::fprintf(f, "act=%d proc=%p live=%p state=%d tap=%d run=%d\n", act, proc, g_pauseProc, state,
+                     static_cast<int>(g_pauseTapTid), static_cast<int>(gettid()));
+        std::fclose(f);
+    }
+    if (act == 3) {
+        if (g_queryQuitConsent && proc) g_queryQuitConsent(proc, s_dummySubItem);
+        return;
+    }
+    // same order as the stock timeout: needs the pause proc, so call before closing it
+    if (act == 2 && g_pauseCallTimeout && proc) g_pauseCallTimeout(proc);
     PauseMenu_ResumeCb();
+    g_pauseMenu.dismissed = true;
+    SetSbPaused(false);
+}
+static void PauseMenu_TimeoutCb() {
+    const bool allowed = g_pauseTimeoutOk ? g_pauseTimeoutOk() : true;
+    if (allowed) PauseMenu_Queue(2);
 }
 static void PauseMenu_OpenSubsCb() {
     g_subMenu.open = true;
@@ -2422,12 +2440,12 @@ static void PauseMenu_OpenBoxScoreCb() {
     LaunchStockPauseMenu(g_menuBoxScoreInGame);
 }
 static const PauseMenuCallbacks kPauseCallbacks = {
-    &PauseMenu_ResumeCb,
+    +[](){ PauseMenu_Queue(1); },
     &PauseMenu_TimeoutCb,
     &PauseMenu_OpenSubsCb,
     &PauseMenu_OptionItemCb,
     &PauseMenu_OpenCameraCb,
-    +[](){ void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc; if (g_queryQuitConsent && proc) { g_pauseMenu.dismissed = true; g_queryQuitConsent(proc, s_dummySubItem); } else { g_pauseMenu.dismissed = true; } }, // Direct 1-tap Quit consent dialog
+    +[](){ g_pauseMenu.dismissed = true; PauseMenu_Queue(3); }, // Direct 1-tap Quit consent dialog
     &PauseMenu_GetAudioVolCb,
     &PauseMenu_StepAudioVolCb,
     &PauseMenu_OpenPauseCb,
@@ -3027,6 +3045,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     }
     t_inSwap = true;
     g_eglFrames = g_eglFrames + 1;
+    PauseMenu_RunQueued(); // before any g_wipeMutex use: game hooks it triggers lock it
 
     pthread_mutex_lock(&g_wipeMutex);
     const double   monoNow        = MonotonicNowSec();
@@ -3987,7 +4006,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pauseResume       = reinterpret_cast<PauseVoidFn_t>(dlsym(h, "_Z31SlideOnNav_PauseMenu_ResumeGameP16PROCESS_INSTANCE"));
             g_pauseIsMain       = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z25PauseMenu_IsMainPauseMenuv"));
             g_pauseTimeoutOk    = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z26PauseMenu_IsTimeoutAllowedv"));
-            g_pauseCallTimeout  = reinterpret_cast<PauseCallToFn_t>(dlsym(h, "_Z21Simulator_CallTimeoutP16PROCESS_INSTANCE13SIM_TEAM_TYPE5_bool"));
+            g_pauseCallTimeout  = reinterpret_cast<PauseVoidFn_t>(dlsym(h, "_Z22TimeOut_UpdateOnDemandP16PROCESS_INSTANCE"));
             g_assocIsPlayoffs   = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19GameMode_IsPlayoffsv"));
             g_refInPregame      = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z24REF_IsInPregamePlayStatev"));
             g_crowdReady        = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19Crowd_IsInitializedv"));

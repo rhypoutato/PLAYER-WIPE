@@ -268,18 +268,18 @@ inline void TitleCard_Draw() {
     }
     // Dynamic left/right team-color energy wash (adapts to all 30 teams)
     c.dl->AddRectFilledMultiColor(
-        ImVec2(0, 0), ImVec2(sz.x * 0.52f, sz.y),
+        ImVec2(0, 0), ImVec2(sz.x * 0.50f, sz.y),
         wipe_detail::WithAlpha(title_detail::ScaleRgb(awayCol, 0.88f), alpha * 0.58f),
         wipe_detail::WithAlpha(IM_COL32(10, 12, 18, 180), alpha * 0.25f),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 220), alpha * 0.72f),
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 220), alpha * 0.40f),
         wipe_detail::WithAlpha(title_detail::ScaleRgb(awayCol, 0.55f), alpha * 0.70f)
     );
     c.dl->AddRectFilledMultiColor(
-        ImVec2(sz.x * 0.48f, 0), sz,
+        ImVec2(sz.x * 0.50f, 0), sz,
         wipe_detail::WithAlpha(IM_COL32(10, 12, 18, 180), alpha * 0.25f),
         wipe_detail::WithAlpha(title_detail::ScaleRgb(homeCol, 0.88f), alpha * 0.58f),
         wipe_detail::WithAlpha(title_detail::ScaleRgb(homeCol, 0.55f), alpha * 0.70f),
-        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 220), alpha * 0.72f)
+        wipe_detail::WithAlpha(IM_COL32(8, 10, 14, 220), alpha * 0.40f)
     );
 
     // Panel coordinates (1344x756)
@@ -308,10 +308,10 @@ inline void TitleCard_Draw() {
     // 3. Left team wing (away)
     c.dl->AddRectFilledMultiColor(
         c.P(panX, bodyY), c.P(midX, bodyY + bodyH),
-        c.C(title_detail::MixRgb(awayCol, lineup_detail::kWhite, 0.08f), 0.96f),
-        c.C(title_detail::ScaleRgb(awayCol, 0.72f), 0.96f),
-        c.C(title_detail::ScaleRgb(awayCol, 0.44f), 0.98f),
-        c.C(title_detail::ScaleRgb(awayCol, 0.62f), 0.98f)
+        c.C(title_detail::MixRgb(awayCol, awayAcc, 0.42f), 0.96f),
+        c.C(title_detail::MixRgb(title_detail::ScaleRgb(awayCol, 0.72f), awayAcc, 0.30f), 0.96f),
+        c.C(title_detail::MixRgb(title_detail::ScaleRgb(awayCol, 0.44f), awayAcc, 0.18f), 0.98f),
+        c.C(title_detail::MixRgb(title_detail::ScaleRgb(awayCol, 0.62f), awayAcc, 0.28f), 0.98f)
     );
     // Accent bottom-left diagonal stripe on away wing
     const ImVec2 aTri[3] = { c.P(panX, bodyY + bodyH - 52.0f), c.P(panX + 52.0f, bodyY + bodyH), c.P(panX, bodyY + bodyH) };
@@ -319,12 +319,14 @@ inline void TitleCard_Draw() {
 
     char awayUp[48];
     lineup_detail::UpperCopy(awayUp, sizeof(awayUp), away.teamName);
-    wide.Text(awayUp, panX + wingW * 0.50f, bodyY + 194.0f, 23.0f, 1.0f,
+    wide.Text(awayUp, panX + wingW * 0.50f, bodyY + 200.0f, 23.0f, 1.0f,
               lineup_detail::OnColor(awayCol), 0.5f, wingW - 24.0f, true);
     if (g_titleTex.awayStarIdx >= 0 && g_titleTex.awayStarIdx < 5 && away.players[g_titleTex.awayStarIdx].ovr > 0) {
         char ovrTxt[16];
         std::snprintf(ovrTxt, sizeof(ovrTxt), "%d OVR", away.players[g_titleTex.awayStarIdx].ovr);
-        cond.Text(ovrTxt, panX + wingW * 0.50f, bodyY + 166.0f, 18.0f, 1.0f, awayAcc, 0.5f, wingW - 24.0f, true);
+        c.dl->AddRectFilled(c.P(panX + wingW * 0.50f - 62.0f, bodyY + 162.0f), c.P(panX + wingW * 0.50f + 62.0f, bodyY + 192.0f),
+                            c.C(IM_COL32(0, 0, 0, 255), 0.58f), 15.0f * c.s);
+        cond.Text(ovrTxt, panX + wingW * 0.50f, bodyY + 165.0f, 25.0f, 1.0f, lineup_detail::kWhite, 0.5f, 112.0f, true);
     }
 
     // 4. Right team wing (home)
@@ -341,12 +343,14 @@ inline void TitleCard_Draw() {
 
     char homeUp[48];
     lineup_detail::UpperCopy(homeUp, sizeof(homeUp), home.teamName);
-    wide.Text(homeUp, rWingX + wingW * 0.50f, bodyY + 194.0f, 23.0f, 1.0f,
+    wide.Text(homeUp, rWingX + wingW * 0.50f, bodyY + 200.0f, 23.0f, 1.0f,
               lineup_detail::OnColor(homeCol), 0.5f, wingW - 24.0f, true);
     if (g_titleTex.homeStarIdx >= 0 && g_titleTex.homeStarIdx < 5 && home.players[g_titleTex.homeStarIdx].ovr > 0) {
         char ovrTxt[16];
         std::snprintf(ovrTxt, sizeof(ovrTxt), "%d OVR", home.players[g_titleTex.homeStarIdx].ovr);
-        cond.Text(ovrTxt, rWingX + wingW * 0.50f, bodyY + 166.0f, 18.0f, 1.0f, homeAcc, 0.5f, wingW - 24.0f, true);
+        c.dl->AddRectFilled(c.P(rWingX + wingW * 0.50f - 62.0f, bodyY + 162.0f), c.P(rWingX + wingW * 0.50f + 62.0f, bodyY + 192.0f),
+                            c.C(IM_COL32(0, 0, 0, 255), 0.58f), 15.0f * c.s);
+        cond.Text(ovrTxt, rWingX + wingW * 0.50f, bodyY + 165.0f, 25.0f, 1.0f, lineup_detail::kWhite, 0.5f, 112.0f, true);
     }
 
     // 5. Center 5-row PLAYER MATCHUP table
@@ -370,14 +374,14 @@ inline void TitleCard_Draw() {
         std::snprintf(hTag, sizeof(hTag), "#%s", hNum[0] ? hNum : "-");
 
         // Away side: #NUM  F. LAST (left-aligned near midX)
-        cond.Text(aTag, midX + 18.0f, ry + 12.0f, 21.0f, 0.5f, awayAcc, 0.0f, 46.0f, true);
+        cond.Text(aTag, midX + 18.0f, ry + 11.0f, 23.0f, 0.5f, title_detail::MixRgb(awayAcc, lineup_detail::kWhite, 0.55f), 0.0f, 46.0f, true);
         cond.Text(aName, midX + 66.0f, ry + 11.0f, 22.0f, 0.6f, lineup_detail::kWhite, 0.0f, 198.0f, true);
 
         // Center position badge (PG/SG/SF/PF/C)
         wide.Text(kPos[i], cx, ry + 14.0f, 17.0f, 0.8f, IM_COL32(246, 249, 255, 255), 0.5f, 50.0f, true);
 
         // Home side: #NUM  F. LAST
-        cond.Text(hTag, cx + 36.0f, ry + 12.0f, 21.0f, 0.5f, homeAcc, 0.0f, 46.0f, true);
+        cond.Text(hTag, cx + 36.0f, ry + 11.0f, 23.0f, 0.5f, title_detail::MixRgb(homeAcc, lineup_detail::kWhite, 0.55f), 0.0f, 46.0f, true);
         cond.Text(hName, cx + 84.0f, ry + 11.0f, 22.0f, 0.6f, lineup_detail::kWhite, 0.0f, 198.0f, true);
     }
 
@@ -412,11 +416,11 @@ inline void TitleCard_Draw() {
     // 8. Overlapping team logos — no container, scaled up ~48% (142 -> 210px) overlapping the wing/header edges
     const float overlapLogoSz = 210.0f * c.s;
     if (g_titleTex.awayLogo.id != 0) {
-        const ImVec2 lp = c.P(panX + wingW * 0.50f, bodyY + 72.0f);
+        const ImVec2 lp = c.P(panX + wingW * 0.50f, bodyY + 56.0f);
         wipe_detail::DrawLogoNormalized(c.dl, g_titleTex.awayLogo, lp.x, lp.y, overlapLogoSz, alpha);
     }
     if (g_titleTex.homeLogo.id != 0) {
-        const ImVec2 rp = c.P(rWingX + wingW * 0.50f, bodyY + 72.0f);
+        const ImVec2 rp = c.P(rWingX + wingW * 0.50f, bodyY + 56.0f);
         wipe_detail::DrawLogoNormalized(c.dl, g_titleTex.homeLogo, rp.x, rp.y, overlapLogoSz, alpha);
     }
 }
@@ -510,13 +514,13 @@ inline void DrawLogoTilted3D(ImDrawList* dl, const CachedTexture& tex,
     else if (asp < 1.0f) dw = targetPx * asp;
 
     // Slight sideways 3D foreshortening on X edges for depth
-    const float hw = dw * 0.5f;
+    const float hw = dw * 0.46f; // a little narrower: reads as turned
     const float hh = dh * 0.5f;
     const float c = std::cos(angleRad);
     const float s = std::sin(angleRad);
     const float p = std::clamp(perspectiveTilt, -0.22f, 0.22f);
 
-    // Local corners: TL, TR, BR, BL (inner edge slightly taller than outer edge for 3D skew)
+    // Turned toward center: the inner edge recedes, so it is the shorter one
     const float lScale = (p >= 0.0f) ? (1.0f - p) : 1.0f;
     const float rScale = (p < 0.0f)  ? (1.0f + p) : 1.0f;
     const ImVec2 local[4] = {
@@ -529,24 +533,41 @@ inline void DrawLogoTilted3D(ImDrawList* dl, const CachedTexture& tex,
         return ImVec2(cx + ox + (v.x * c - v.y * s), cy + oy + (v.x * s + v.y * c));
     };
     const ImTextureID id = static_cast<ImTextureID>(static_cast<uintptr_t>(tex.id));
-    // Soft extruded dark 3D back layers (2 cheap quad passes)
-    const float shDir = (p >= 0.0f) ? -1.0f : 1.0f;
-    const ImU32 shCol1 = wipe_detail::WithAlpha(IM_COL32(0, 0, 0, 120), alpha * 0.70f);
-    const ImU32 shCol2 = wipe_detail::WithAlpha(IM_COL32(0, 0, 0, 165), alpha * 0.85f);
-    dl->AddImageQuad(id,
-                     xform(local[0], shDir * 10.0f, 12.0f), xform(local[1], shDir * 10.0f, 12.0f),
-                     xform(local[2], shDir * 10.0f, 12.0f), xform(local[3], shDir * 10.0f, 12.0f),
-                     ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), shCol1);
-    dl->AddImageQuad(id,
-                     xform(local[0], shDir * 5.0f, 6.0f), xform(local[1], shDir * 5.0f, 6.0f),
-                     xform(local[2], shDir * 5.0f, 6.0f), xform(local[3], shDir * 5.0f, 6.0f),
-                     ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), shCol2);
-    // Front glossy logo face
-    dl->AddImageQuad(id,
-                     xform(local[0], 0.0f, 0.0f), xform(local[1], 0.0f, 0.0f),
-                     xform(local[2], 0.0f, 0.0f), xform(local[3], 0.0f, 0.0f),
-                     ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1),
-                     wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+    // Vertical strips so the trapezoid does not kink along a triangle diagonal
+    auto face = [&](float ox, float oy, ImU32 col) {
+        constexpr int kStrips = 12;
+        auto lerp = [](ImVec2 a, ImVec2 b, float t) { return ImVec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t); };
+        for (int i = 0; i < kStrips; ++i) {
+            const float u0 = static_cast<float>(i) / kStrips, u1 = static_cast<float>(i + 1) / kStrips;
+            dl->AddImageQuad(id,
+                             xform(lerp(local[0], local[1], u0), ox, oy), xform(lerp(local[0], local[1], u1), ox, oy),
+                             xform(lerp(local[3], local[2], u1), ox, oy), xform(lerp(local[3], local[2], u0), ox, oy),
+                             ImVec2(u0, 0), ImVec2(u1, 0), ImVec2(u1, 1), ImVec2(u0, 1), col);
+        }
+    };
+    // Soft extruded dark 3D back layers, then the front face
+    const float shDir = (angleRad >= 0.0f) ? -1.0f : 1.0f;
+    face(shDir * 10.0f, 12.0f, wipe_detail::WithAlpha(IM_COL32(0, 0, 0, 120), alpha * 0.70f));
+    face(shDir * 5.0f, 6.0f, wipe_detail::WithAlpha(IM_COL32(0, 0, 0, 165), alpha * 0.85f));
+    face(0.0f, 0.0f, wipe_detail::WithAlpha(IM_COL32(255, 255, 255, 255), alpha));
+}
+
+// Flat radial glow (vertex-colored fan, fades to zero at the rim)
+inline void DrawGlow(ImDrawList* dl, ImVec2 c, float rx, float ry, ImU32 col) {
+    constexpr int kSeg = 40;
+    const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    dl->PrimReserve(kSeg * 3, kSeg + 1);
+    const unsigned base = dl->_VtxCurrentIdx;
+    dl->PrimWriteVtx(c, uv, col);
+    for (int i = 0; i < kSeg; ++i) {
+        const float a = i * (6.2831853f / kSeg);
+        dl->PrimWriteVtx(ImVec2(c.x + std::cos(a) * rx, c.y + std::sin(a) * ry), uv, col & ~IM_COL32_A_MASK);
+    }
+    for (int i = 0; i < kSeg; ++i) {
+        dl->PrimWriteIdx(static_cast<ImDrawIdx>(base));
+        dl->PrimWriteIdx(static_cast<ImDrawIdx>(base + 1 + i));
+        dl->PrimWriteIdx(static_cast<ImDrawIdx>(base + 1 + (i + 1) % kSeg));
+    }
 }
 } // namespace tipoff_detail
 
@@ -632,37 +653,44 @@ inline void TipOff_Draw() {
                   c.C(kWhite, 0.14f), 2.0f * c.s);
 
     // BIG sideways tilted 3D logos floating directly over the VS background
-    const float logoSz = 310.0f * c.s;
+    const float logoSz = 370.0f * c.s;
     const ImVec2 lc = c.P(332.0f - slideX, 326.0f);
     const ImVec2 rc = c.P(1012.0f + slideX, 326.0f);
+    // Overhead arena spotlights, one per logo (they fade out before the center line)
+    for (const float gx : {332.0f, 1012.0f}) {
+        tipoff_detail::DrawGlow(c.dl, c.P(gx, 120.0f), 320.0f * c.s, 260.0f * c.s,
+                                wipe_detail::WithAlpha(IM_COL32(235, 242, 255, 255), alpha * 0.20f));
+    }
     if (g_tipoffTex.awayLogo.id != 0) {
-        tipoff_detail::DrawLogoTilted3D(c.dl, g_tipoffTex.awayLogo, lc.x, lc.y, logoSz, -0.09f, 0.14f, alpha);
+        tipoff_detail::DrawLogoTilted3D(c.dl, g_tipoffTex.awayLogo, lc.x, lc.y, logoSz, 0.07f, -0.18f, alpha);
     }
     if (g_tipoffTex.homeLogo.id != 0) {
-        tipoff_detail::DrawLogoTilted3D(c.dl, g_tipoffTex.homeLogo, rc.x, rc.y, logoSz, 0.09f, -0.14f, alpha);
+        tipoff_detail::DrawLogoTilted3D(c.dl, g_tipoffTex.homeLogo, rc.x, rc.y, logoSz, -0.07f, 0.18f, alpha);
     }
 
-    // Center floating "VS" emblem (shadow + crisp white/pink-red glow)
-    big.Text("VS", midX + 3.0f, 304.0f, 92.0f, 2.0f, IM_COL32(0, 0, 0, 200), 0.5f, 190.0f, true);
-    big.Text("VS", midX, 300.0f, 92.0f, 2.0f, IM_COL32(255, 58, 106, 255), 0.5f, 190.0f, true);
+    // Center floating "VS" emblem (silver with a soft shadow)
+    lineup_detail::Canvas shade = big;
+    shade.alpha *= 0.55f; // Text() replaces the color's alpha with the canvas alpha
+    shade.Text("VS", midX + 3.0f, 304.0f, 92.0f, 2.0f, IM_COL32(0, 0, 0, 255), 0.5f, 190.0f, true);
+    big.Text("VS", midX, 300.0f, 92.0f, 2.0f, IM_COL32(222, 228, 238, 255), 0.5f, 190.0f, true);
 
     // Floating team city + mascot directly under each logo (NO container box)
     char aCity[48], aMascot[48], hCity[48], hMascot[48];
     Wipe_SplitCityMascot(away.teamName, away.logoKey, aCity, sizeof(aCity), aMascot, sizeof(aMascot));
     Wipe_SplitCityMascot(home.teamName, home.logoKey, hCity, sizeof(hCity), hMascot, sizeof(hMascot));
 
-    const float textY = 516.0f;
-    if (aCity[0]) c.Text(aCity, 332.0f - slideX, textY, 24.0f, 2.0f, IM_COL32(236, 240, 248, 255), 0.5f, 380.0f, true);
-    big.Text(aMascot, 332.0f - slideX, textY + 28.0f, 46.0f, 1.4f, kWhite, 0.5f, 420.0f, true);
-    c.dl->AddRectFilled(c.P(210.0f - slideX, textY + 80.0f), c.P(454.0f - slideX, textY + 84.0f), c.C(awayAcc, 0.92f));
+    const float textY = 528.0f;
+    if (aCity[0]) c.Text(aCity, 332.0f - slideX, textY, 32.0f, 2.0f, IM_COL32(236, 240, 248, 255), 0.5f, 380.0f, true);
+    big.Text(aMascot, 332.0f - slideX, textY + 36.0f, 60.0f, 1.4f, kWhite, 0.5f, 420.0f, true);
+    c.dl->AddRectFilled(c.P(210.0f - slideX, textY + 106.0f), c.P(454.0f - slideX, textY + 111.0f), c.C(awayAcc, 0.92f));
 
-    if (hCity[0]) c.Text(hCity, 1012.0f + slideX, textY, 24.0f, 2.0f, IM_COL32(236, 240, 248, 255), 0.5f, 380.0f, true);
-    big.Text(hMascot, 1012.0f + slideX, textY + 28.0f, 46.0f, 1.4f, kWhite, 0.5f, 420.0f, true);
-    c.dl->AddRectFilled(c.P(890.0f + slideX, textY + 80.0f), c.P(1134.0f + slideX, textY + 84.0f), c.C(homeAcc, 0.92f));
+    if (hCity[0]) c.Text(hCity, 1012.0f + slideX, textY, 32.0f, 2.0f, IM_COL32(236, 240, 248, 255), 0.5f, 380.0f, true);
+    big.Text(hMascot, 1012.0f + slideX, textY + 36.0f, 60.0f, 1.4f, kWhite, 0.5f, 420.0f, true);
+    c.dl->AddRectFilled(c.P(890.0f + slideX, textY + 106.0f), c.P(1134.0f + slideX, textY + 111.0f), c.C(homeAcc, 0.92f));
 
     // Minimal floating bottom line (no box): NBA 2K27  •  TIP-OFF  •  ARENA
     char metaLine[140];
     std::snprintf(metaLine, sizeof(metaLine), "NBA 2K27   |   TIP-OFF   |   %s",
                   g_tipoff.arenaCache[0] ? g_tipoff.arenaCache : "NBA ARENA");
-    c.Text(metaLine, midX, 684.0f, 20.0f, 2.2f, IM_COL32(236, 240, 248, 242), 0.5f, 1080.0f, true);
+    c.Text(metaLine, midX, 684.0f, 26.0f, 2.2f, IM_COL32(236, 240, 248, 242), 0.5f, 1080.0f, true);
 }
