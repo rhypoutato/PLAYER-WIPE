@@ -41,6 +41,7 @@ struct LineupData {
 struct LineupState {
     bool       active;
     bool       hold;
+    bool       finished; // ran its full time (not dismissed)
     double     start;
     LineupData data;
 };
@@ -63,10 +64,11 @@ inline void Lineup_Trigger(const LineupData& data, bool hold) {
     g_lineup.data   = data;
     g_lineup.start  = ImGui::GetTime();
     g_lineup.active = true;
-    g_lineup.hold   = hold;
+    g_lineup.hold     = hold;
+    g_lineup.finished = false;
 }
 
-inline void Lineup_Dismiss() { g_lineup.active = false; }
+inline void Lineup_Dismiss() { g_lineup.active = false; g_lineup.finished = false; }
 
 namespace lineup_detail {
 
@@ -202,9 +204,11 @@ inline void DrawRotatedText(ImDrawList* dl, ImFont* font, float fs, ImVec2 cente
         if (p[1]) totalW += spacePx;
     }
     const ImVec2 base = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, txt);
+    const ImVec2 dsz = ImGui::GetIO().DisplaySize;
+    const ImVec2 tmpCenter(dsz.x * 0.5f, dsz.y * 0.5f);
     const int vStart = dl->VtxBuffer.Size;
-    float cx = center.x - totalW * 0.5f;
-    const float cy = center.y - base.y * 0.5f;
+    float cx = tmpCenter.x - totalW * 0.5f;
+    const float cy = tmpCenter.y - base.y * 0.5f;
     if (spacePx == 0.0f) {
         dl->AddText(font, fs, ImVec2(cx, cy), col, txt);
     } else {
@@ -218,8 +222,8 @@ inline void DrawRotatedText(ImDrawList* dl, ImFont* font, float fs, ImVec2 cente
     const float cs = std::cos(angleRad), sn = std::sin(angleRad);
     for (int i = vStart; i < vEnd; ++i) {
         ImVec2& pos = dl->VtxBuffer[i].pos;
-        const float dx = pos.x - center.x;
-        const float dy = pos.y - center.y;
+        const float dx = pos.x - tmpCenter.x;
+        const float dy = pos.y - tmpCenter.y;
         pos.x = center.x + dx * cs - dy * sn;
         pos.y = center.y + dx * sn + dy * cs;
     }
@@ -326,7 +330,7 @@ inline void Lineup_Draw() {
     const double elapsed = ImGui::GetTime() - g_lineup.start;
     const double first   = g_lineup.hold ? kLineupAwaySec : kLineupTeamSec;
     const double total   = g_lineup.hold ? kLineupMaxSec : 2.0 * kLineupTeamSec;
-    if (elapsed < 0.0 || elapsed >= total) { g_lineup.active = false; return; }
+    if (elapsed < 0.0 || elapsed >= total) { g_lineup.active = false; g_lineup.finished = true; return; }
 
     const bool  home = elapsed >= first;
     const float t    = static_cast<float>(home ? elapsed - first : elapsed);

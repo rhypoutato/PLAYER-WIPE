@@ -73,10 +73,18 @@ struct CachedTexture {
 inline std::unordered_map<std::string, CachedTexture> g_texCache;
 
 inline void Wipe_ClearTexCache() {
-    for (auto& kv : g_texCache) {
-        if (kv.second.id != 0) glDeleteTextures(1, &kv.second.id);
+    // Portraits only: logo/background ids are also held in static caches, so deleting
+    // those left black or wrong images.
+    for (auto it = g_texCache.begin(); it != g_texCache.end();) {
+        const std::string tag = it->first.substr(0, it->first.find(':'));
+        if (tag == "port" || tag == "pw" || tag == "s5" || tag == "s5id" || tag == "ht" ||
+            tag == "htid" || tag == "htw" || tag == "pm" || tag == "pmid" || tag == "pm5") {
+            if (it->second.id != 0) glDeleteTextures(1, &it->second.id);
+            it = g_texCache.erase(it);
+        } else {
+            ++it;
+        }
     }
-    g_texCache.clear();
 }
 
 inline CachedTexture Wipe_GetTexture(const char* dir, const char* dirAlt, const char* key, const char* tag) {
@@ -129,6 +137,16 @@ inline CachedTexture Wipe_GetTexture(const char* dir, const char* dirAlt, const 
     }
 
     if (pixels && w > 0 && h > 0 && w <= 4096 && h <= 4096) {
+        // We run inside the game's GL context: an unpack buffer left bound would turn
+        // `pixels` into an offset. Save, upload, restore.
+        GLint prevTex = 0, prevPbo = 0, prevRow = 0, prevAlign = 4;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+        glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &prevPbo);
+        glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prevRow);
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevAlign);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         GLuint id = 0;
         glGenTextures(1, &id);
         glBindTexture(GL_TEXTURE_2D, id);
@@ -137,7 +155,10 @@ inline CachedTexture Wipe_GetTexture(const char* dir, const char* dirAlt, const 
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prevTex));
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, static_cast<GLuint>(prevPbo));
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, prevRow);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, prevAlign);
 
         tex.id = id;
         tex.w  = w;

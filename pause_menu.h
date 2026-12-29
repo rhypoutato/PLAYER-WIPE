@@ -27,7 +27,15 @@ struct PauseMenuCallbacks {
     void (*stepAudioVol)(int ch, int delta); // delta: -1 = Dec, +1 = Inc
     void (*onOpenPause)();                   // optional: triggered by clickable top-left nba.png button
     void (*onOpenBoxScore)();                // optional: direct BoxScoreMenu_InGame launch
-    void (*onOpenTeamStats)();               // optional: direct PauseTeamStatsMenu launch
+    void (*onOpenTeamStats)();               // optional: direct Team Stats card focus
+    int  (*getCtrlVal)(int row);             // 0=Type, 1=Size, 2=LS Mode, 3=RS Mode
+    void (*stepCtrlVal)(int row, int delta); // delta: -1 = Dec, +1 = Inc
+};
+
+struct PauseTeamBox {
+    bool valid = false;
+    int  fgm = 0, tpm = 0, ftm = 0;
+    int  reb = 0, ast = 0, stl = 0, blk = 0, tov = 0;
 };
 
 struct PauseMenuState {
@@ -37,15 +45,18 @@ struct PauseMenuState {
     int    activeTile = 1;     // 0=Timeout, 1=Game Stats, 2=Subs, 3=Options, 4=Camera, 5=Quit
     bool   showStats  = false;
     int    statsTab   = 0;     // 0=Team Stats, 1=Box Score
-    bool   inOptions  = false;
-    bool   inAudio    = false;
-    double openedAt   = 0.0;
+    bool         inOptions    = false;
+    bool         inAudio      = false;
+    bool         inController = false;
+    double       openedAt     = 0.0;
     // Tracked per-quarter scores (auto-updated from live g_sb scores)
-    int    qAway[4]   = {0, 0, 0, 0};
-    int    qHome[4]   = {0, 0, 0, 0};
-    int    lastTotalA = -1;
-    int    lastTotalH = -1;
-    int    lastQtr    = 1;
+    int          qAway[4]     = {0, 0, 0, 0};
+    int          qHome[4]     = {0, 0, 0, 0};
+    int          lastTotalA   = -1;
+    int          lastTotalH   = -1;
+    int          lastQtr      = 1;
+    PauseTeamBox awayBox{};
+    PauseTeamBox homeBox{};
     // Clickable NBA logo pause button hitbox (replaces stock pause button hidden by Option B)
     bool   nbaBtnShown = false;
     float  nbaBtnX0 = 0, nbaBtnY0 = 0, nbaBtnX1 = 0, nbaBtnY1 = 0;
@@ -56,9 +67,10 @@ inline PauseMenuState g_pauseMenu = {};
 inline void PauseMenu_ResetDismiss() {
     g_pauseMenu.dismissed = false;
     g_pauseMenu.showStats = false;
-    g_pauseMenu.inOptions = false;
-    g_pauseMenu.inAudio   = false;
-    g_pauseMenu.touchDown = false;
+    g_pauseMenu.inOptions    = false;
+    g_pauseMenu.inAudio      = false;
+    g_pauseMenu.inController = false;
+    g_pauseMenu.touchDown    = false;
 }
 
 inline void PauseMenu_TrackQuarterScores() {
@@ -92,6 +104,8 @@ struct TopBarLayout {
     float ddRowH = 44, ddGap = 4;
     // Audio mixer metrics
     float audW = 460, audRowH = 38, audGap = 5;
+    // Controller settings metrics
+    float ctrlW = 460, ctrlRowH = 44, ctrlGap = 6;
 };
 
 inline TopBarLayout ComputeTopBar(float sw, float sh) {
@@ -125,7 +139,10 @@ inline TopBarLayout ComputeTopBar(float sw, float sh) {
 
     L.audW    = std::min(sw - 48.0f * s, 468.0f * s);
     L.audRowH = std::clamp((L.resY0 - (L.stripY0 + L.tileH + 28.0f * s) - 7.0f * 5.0f * s) / 8.0f, 30.0f * s, 44.0f * s);
-    L.audGap  = 5.0f * s;
+    L.audGap   = 5.0f * s;
+    L.ctrlW    = std::min(sw - 48.0f * s, 476.0f * s);
+    L.ctrlRowH = 44.0f * s;
+    L.ctrlGap  = 6.0f * s;
     return L;
 }
 
@@ -147,6 +164,19 @@ inline void AudioPanelRect(const TopBarLayout& L, float& x0, float& y0, float& x
     y1 = y0 + totalH;
     x0 = std::clamp((tx0 + tx1) * 0.5f - L.audW * 0.5f, 18.0f * L.s, std::max(18.0f * L.s, L.sw - 18.0f * L.s - L.audW));
     x1 = x0 + L.audW;
+}
+
+inline void CtrlPanelRect(const TopBarLayout& L, float& x0, float& y0, float& x1, float& y1, float& hdrH) {
+    float tx0, ty0, tx1, ty1;
+    TileRect(L, 3, tx0, ty0, tx1, ty1);
+    hdrH = 34.0f * L.s;
+    const float totalH = hdrH + L.ctrlRowH * 4.0f + L.ctrlGap * 3.0f + 16.0f * L.s;
+    y0 = ty1 + 10.0f * L.s;
+    const float maxBottom = L.resY0 - 12.0f * L.s;
+    if (y0 + totalH > maxBottom) y0 = std::max(L.stripY0 + L.tileH + 6.0f * L.s, maxBottom - totalH);
+    y1 = y0 + totalH;
+    x0 = std::clamp((tx0 + tx1) * 0.5f - L.ctrlW * 0.5f, 18.0f * L.s, std::max(18.0f * L.s, L.sw - 18.0f * L.s - L.ctrlW));
+    x1 = x0 + L.ctrlW;
 }
 
 inline void OptionDropdownRect(const TopBarLayout& L, int count, float& ddX0, float& ddY0, float& ddW, float& rowH, float& rowGap) {
@@ -264,7 +294,7 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
     }
     if (g_subMenu.open || g_modMenu.open) {
         g_pauseMenu.touchDown = false;
-        return false;
+        return action != 3; // still paused: do not leak taps to the hidden stock menu
     }
 
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
@@ -281,10 +311,14 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
 
     g_pauseMenu.touchDown = true;
 
-    // 1) Bottom-left RESUME (or BACK when inside AUDIO / OPTIONS)
+    // 1) Bottom-left RESUME (or BACK when inside AUDIO / CONTROLLER / OPTIONS / STATS)
     if (tx >= L.resX0 && tx <= L.resX0 + L.resW && ty >= L.resY0 && ty <= L.resY0 + L.resH) {
         if (g_pauseMenu.inAudio) {
             g_pauseMenu.inAudio = false;
+            return true;
+        }
+        if (g_pauseMenu.inController) {
+            g_pauseMenu.inController = false;
             return true;
         }
         if (g_pauseMenu.inOptions) {
@@ -307,36 +341,42 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
         if (tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1) {
             g_pauseMenu.activeTile = i;
             if (i == 0) { // TIMEOUT (1-tap)
-                g_pauseMenu.showStats = false;
-                g_pauseMenu.inOptions = false;
-                g_pauseMenu.inAudio   = false;
+                g_pauseMenu.showStats    = false;
+                g_pauseMenu.inOptions    = false;
+                g_pauseMenu.inAudio      = false;
+                g_pauseMenu.inController = false;
                 if (cb.onTimeout) cb.onTimeout();
             } else if (i == 1) { // GAME STATS dropdown toggle
-                g_pauseMenu.inOptions = false;
-                g_pauseMenu.inAudio   = false;
-                g_pauseMenu.showStats = !g_pauseMenu.showStats;
+                g_pauseMenu.inOptions    = false;
+                g_pauseMenu.inAudio      = false;
+                g_pauseMenu.inController = false;
+                g_pauseMenu.showStats    = !g_pauseMenu.showStats;
             } else if (i == 2) { // SUBS (1-tap)
-                g_pauseMenu.showStats = false;
-                g_pauseMenu.inOptions = false;
-                g_pauseMenu.inAudio   = false;
+                g_pauseMenu.showStats    = false;
+                g_pauseMenu.inOptions    = false;
+                g_pauseMenu.inAudio      = false;
+                g_pauseMenu.inController = false;
                 if (cb.onOpenSubs) cb.onOpenSubs();
             } else if (i == 3) { // OPTIONS dropdown toggle
                 g_pauseMenu.showStats = false;
-                if (g_pauseMenu.inAudio) {
-                    g_pauseMenu.inAudio = false;
+                if (g_pauseMenu.inAudio || g_pauseMenu.inController) {
+                    g_pauseMenu.inAudio      = false;
+                    g_pauseMenu.inController = false;
                 } else {
                     g_pauseMenu.inOptions = !g_pauseMenu.inOptions;
                 }
             } else if (i == 4) { // CAMERA (1-tap)
-                g_pauseMenu.showStats = false;
-                g_pauseMenu.inOptions = false;
-                g_pauseMenu.inAudio   = false;
+                g_pauseMenu.showStats    = false;
+                g_pauseMenu.inOptions    = false;
+                g_pauseMenu.inAudio      = false;
+                g_pauseMenu.inController = false;
                 if (cb.onOpenCamera) cb.onOpenCamera();
             } else if (i == 5) { // QUIT (reveals stock Quit dialog cleanly)
-                g_pauseMenu.showStats = false;
-                g_pauseMenu.inOptions = false;
-                g_pauseMenu.inAudio   = false;
-                g_pauseMenu.dismissed = true;
+                g_pauseMenu.showStats    = false;
+                g_pauseMenu.inOptions    = false;
+                g_pauseMenu.inAudio      = false;
+                g_pauseMenu.inController = false;
+                g_pauseMenu.dismissed    = true;
                 if (cb.onQuit) cb.onQuit();
             }
             return true;
@@ -370,6 +410,32 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
         return true;
     }
 
+    // 3b) Custom 2K27 Controller Setup card (direct GlobalData_* bindings)
+    if (g_pauseMenu.inController) {
+        float cx0, cy0, cx1, cy1, hdrH;
+        pause_detail::CtrlPanelRect(L, cx0, cy0, cx1, cy1, hdrH);
+        const float pad     = 8.0f * L.s;
+        const float innerX0 = cx0 + pad;
+        const float innerW  = (cx1 - cx0) - pad * 2.0f;
+        const float btnW    = 38.0f * L.s;
+        const float plusX1  = innerX0 + innerW - 4.0f * L.s;
+        const float plusX0  = plusX1 - btnW;
+        const float minusX0 = innerX0 + innerW * 0.48f;
+        const float minusX1 = minusX0 + btnW;
+        for (int i = 0; i < 4; ++i) {
+            const float y0 = cy0 + hdrH + 6.0f * L.s + i * (L.ctrlRowH + L.ctrlGap);
+            if (ty >= y0 && ty <= y0 + L.ctrlRowH) {
+                if (tx >= minusX0 - 4.0f * L.s && tx <= minusX1 + 4.0f * L.s) {
+                    if (cb.stepCtrlVal) cb.stepCtrlVal(i, -1);
+                } else if (tx >= plusX0 - 4.0f * L.s && tx <= plusX1 + 4.0f * L.s) {
+                    if (cb.stepCtrlVal) cb.stepCtrlVal(i, +1);
+                }
+                return true;
+            }
+        }
+        return true;
+    }
+
     // 4) OPTIONS dropdown directly beneath Options tile (tile 3)
     if (g_pauseMenu.inOptions) {
         float ddX0, ddY0, ddW, rowH, rowGap;
@@ -377,6 +443,10 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
         for (int i = 0; i < 9; ++i) {
             const float ry0 = ddY0 + i * (rowH + rowGap);
             if (tx >= ddX0 && tx <= ddX0 + ddW && ty >= ry0 && ty <= ry0 + rowH) {
+                if (i == 3) {
+                    g_pauseMenu.inController = true;
+                    return true;
+                }
                 if (i == 7) {
                     g_pauseMenu.inAudio = true;
                     return true;
@@ -417,15 +487,17 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
     return true;
 }
 
-inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& homeLogo, float (*getAudioVol)(int) = nullptr) {
+inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& homeLogo,
+                           float (*getAudioVol)(int) = nullptr, int (*getCtrlVal)(int) = nullptr) {
     PauseMenu_TrackQuarterScores();
     if (!g_sb.isPaused) {
-        g_pauseMenu.open      = false;
-        g_pauseMenu.dismissed = false;
-        g_pauseMenu.showStats = false;
-        g_pauseMenu.inOptions = false;
-        g_pauseMenu.inAudio   = false;
-        g_pauseMenu.touchDown = false;
+        g_pauseMenu.open         = false;
+        g_pauseMenu.dismissed    = false;
+        g_pauseMenu.showStats    = false;
+        g_pauseMenu.inOptions    = false;
+        g_pauseMenu.inAudio      = false;
+        g_pauseMenu.inController = false;
+        g_pauseMenu.touchDown    = false;
         return;
     }
     if (g_pauseMenu.dismissed) return;
@@ -540,7 +612,7 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
     }
 
     // Dropdown 1: GAME STATS (Team Stats / Box Score) + compact live card
-    if (g_pauseMenu.showStats && !g_pauseMenu.inOptions && !g_pauseMenu.inAudio) {
+    if (g_pauseMenu.showStats && !g_pauseMenu.inOptions && !g_pauseMenu.inAudio && !g_pauseMenu.inController) {
         float tx0, ty0, tx1, ty1;
         pause_detail::TileRect(L, 1, tx0, ty0, tx1, ty1);
         const float ddY0 = ty1 + 6.0f * s;
@@ -557,7 +629,8 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
         // Live Stats Card cleanly to the right of the dropdown
         const float px0 = tx1 + 14.0f * s;
         const float pw  = std::min(L.sw - px0 - 20.0f * s, 500.0f * s);
-        const float ph  = 168.0f * s;
+        const bool  hasBox = (g_pauseMenu.statsTab == 0 && g_pauseMenu.awayBox.valid && g_pauseMenu.homeBox.valid);
+        const float ph  = hasBox ? 256.0f * s : 168.0f * s;
         const float py0 = ddY0;
         dl->AddRectFilled(ImVec2(px0, py0), ImVec2(px0 + pw, py0 + ph), kCardBg, 7.0f * s);
         dl->AddRect(ImVec2(px0, py0), ImVec2(px0 + pw, py0 + ph), kBorder, 7.0f * s, 0, 1.2f);
@@ -596,6 +669,30 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
                           aAb, g_sb.away.fouls, g_sb.home.fouls, hAb,
                           g_sb.away.timeoutsLeft, g_sb.home.timeoutsLeft);
             sb_detail::DrawCenteredText(dl, wf, 13.5f * s, ImVec2(px0 + pw * 0.5f, py0 + 142.0f * s), kGold, foot);
+            if (hasBox) {
+                const float byHdr = py0 + 166.0f * s;
+                dl->AddLine(ImVec2(px0 + 12.0f * s, byHdr - 6.0f * s), ImVec2(px0 + pw - 12.0f * s, byHdr - 6.0f * s), kBorder, 1.0f);
+                static const char* kBoxHdrs[8] = { "FG", "3P", "FT", "REB", "AST", "STL", "BLK", "TO" };
+                const int aVals[8] = { g_pauseMenu.awayBox.fgm, g_pauseMenu.awayBox.tpm, g_pauseMenu.awayBox.ftm,
+                                       g_pauseMenu.awayBox.reb, g_pauseMenu.awayBox.ast, g_pauseMenu.awayBox.stl,
+                                       g_pauseMenu.awayBox.blk, g_pauseMenu.awayBox.tov };
+                const int hVals[8] = { g_pauseMenu.homeBox.fgm, g_pauseMenu.homeBox.tpm, g_pauseMenu.homeBox.ftm,
+                                       g_pauseMenu.homeBox.reb, g_pauseMenu.homeBox.ast, g_pauseMenu.homeBox.stl,
+                                       g_pauseMenu.homeBox.blk, g_pauseMenu.homeBox.tov };
+                const float bxStart = px0 + pw * 0.22f;
+                const float bxStep  = (pw * 0.74f) / 7.0f;
+                for (int c = 0; c < 8; ++c) {
+                    const float cx = bxStart + c * bxStep;
+                    sb_detail::DrawCenteredText(dl, wf, 11.5f * s, ImVec2(cx, byHdr + 6.0f * s), kMuted, kBoxHdrs[c]);
+                    char ab[8], hb[8];
+                    std::snprintf(ab, sizeof(ab), "%d", aVals[c]);
+                    std::snprintf(hb, sizeof(hb), "%d", hVals[c]);
+                    sb_detail::DrawCenteredText(dl, wf, 14.0f * s, ImVec2(cx, byHdr + 34.0f * s), kWhite, ab);
+                    sb_detail::DrawCenteredText(dl, wf, 14.0f * s, ImVec2(cx, byHdr + 64.0f * s), kWhite, hb);
+                }
+                dl->AddText(wf, 13.5f * s, ImVec2(colT, byHdr + 27.0f * s), kWhite, aAb);
+                dl->AddText(wf, 13.5f * s, ImVec2(colT, byHdr + 57.0f * s), kWhite, hAb);
+            }
         } else {
             // Box Score / Mode summary
             char r1[96], r2[96], r3[96];
@@ -616,12 +713,12 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
     }
 
     // Dropdown 2: OPTIONS (9 verified items, clamped cleanly above bottom pill)
-    if (g_pauseMenu.inOptions && !g_pauseMenu.inAudio) {
+    if (g_pauseMenu.inOptions && !g_pauseMenu.inAudio && !g_pauseMenu.inController) {
         float ddX0, ddY0, ddW, rowH, rowGap;
         pause_detail::OptionDropdownRect(L, 9, ddX0, ddY0, ddW, rowH, rowGap);
         static const char* kOptLabels[9] = {
             "GAME SETTINGS", "GAME RULES", "CONTROLLER",
-            "TOUCH CONTROLS", "CHOOSE SIDE", "CAMERA",
+            "CONTROLLER SETUP", "CHOOSE SIDE", "CAMERA",
             "VIDEO SETTINGS", "PRESENTATION", "INSTANT REPLAY"
         };
         for (int i = 0; i < 9; ++i) {
@@ -695,8 +792,54 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
         }
     }
 
+    // Custom 2K27 Controller Setup Card (GlobalData_* bindings)
+    if (g_pauseMenu.inController) {
+        static const char* kCtrlLabels[4] = { "CONTROLLER TYPE", "BUTTON SIZE", "LEFT STICK", "RIGHT STICK" };
+        float cx0, cy0, cx1, cy1, hdrH;
+        pause_detail::CtrlPanelRect(L, cx0, cy0, cx1, cy1, hdrH);
+        dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx1, cy1), kCardBg, 8.0f * s);
+        dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1), kBorder, 8.0f * s, 0, 1.2f);
+        dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx1, cy0 + 3.0f * s), kGold);
+        sb_detail::DrawCenteredText(dl, wf, 14.0f * s, ImVec2((cx0 + cx1) * 0.5f, cy0 + hdrH * 0.5f + 1.0f * s), kGold, "CONTROLLER SETUP");
+
+        const float pad     = 8.0f * s;
+        const float innerX0 = cx0 + pad;
+        const float innerW  = (cx1 - cx0) - pad * 2.0f;
+        const float btnW    = 38.0f * s;
+        const float plusX1  = innerX0 + innerW - 4.0f * s;
+        const float plusX0  = plusX1 - btnW;
+        const float minusX0 = innerX0 + innerW * 0.48f;
+        const float minusX1 = minusX0 + btnW;
+
+        for (int i = 0; i < 4; ++i) {
+            const float y0 = cy0 + hdrH + 6.0f * s + i * (L.ctrlRowH + L.ctrlGap);
+            const float yc = y0 + L.ctrlRowH * 0.5f;
+            dl->AddRectFilled(ImVec2(innerX0, y0), ImVec2(innerX0 + innerW, y0 + L.ctrlRowH), kTileBg, 4.0f * s);
+
+            const float lFs = sb_detail::FitFontSize(wf, 13.5f * s, 10.0f * s, kCtrlLabels[i], (minusX0 - innerX0) - 12.0f * s);
+            dl->AddText(wf, lFs, ImVec2(innerX0 + 10.0f * s, yc - lFs * 0.5f), kWhite, kCtrlLabels[i]);
+
+            const float by0 = y0 + 4.0f * s, by1 = y0 + L.ctrlRowH - 4.0f * s;
+            dl->AddRectFilled(ImVec2(minusX0, by0), ImVec2(minusX1, by1), IM_COL32(42, 50, 64, 255), 4.0f * s);
+            dl->AddRect(ImVec2(minusX0, by0), ImVec2(minusX1, by1), kBorder, 4.0f * s, 0, 1.0f);
+            sb_detail::DrawCenteredText(dl, wf, 17.0f * s, ImVec2((minusX0 + minusX1) * 0.5f, yc - 1.0f * s), kWhite, "<");
+
+            const int val = getCtrlVal ? getCtrlVal(i) : -1;
+            char vbuf[24];
+            if (val < 0) std::snprintf(vbuf, sizeof(vbuf), "--");
+            else if (i == 1) std::snprintf(vbuf, sizeof(vbuf), val == 1 ? "SMALL" : (val == 2 ? "MEDIUM" : (val == 3 ? "LARGE" : "%d")), val);
+            else if (i == 3) std::snprintf(vbuf, sizeof(vbuf), val == 0 ? "DEFAULT" : (val == 1 ? "ALT" : "%d"), val);
+            else std::snprintf(vbuf, sizeof(vbuf), "%d", val);
+            sb_detail::DrawCenteredText(dl, wf, 13.0f * s, ImVec2((minusX1 + plusX0) * 0.5f, yc), (val >= 0) ? kWhite : kMuted, vbuf);
+
+            dl->AddRectFilled(ImVec2(plusX0, by0), ImVec2(plusX1, by1), IM_COL32(42, 50, 64, 255), 4.0f * s);
+            dl->AddRect(ImVec2(plusX0, by0), ImVec2(plusX1, by1), kBorder, 4.0f * s, 0, 1.0f);
+            sb_detail::DrawCenteredText(dl, wf, 17.0f * s, ImVec2((plusX0 + plusX1) * 0.5f, yc - 1.0f * s), kWhite, ">");
+        }
+    }
+
     // Bottom-left RESUME (or BACK) pill button (1000025952.png style)
-    const bool showBack = (g_pauseMenu.inAudio || g_pauseMenu.inOptions || g_pauseMenu.showStats);
+    const bool showBack = (g_pauseMenu.inAudio || g_pauseMenu.inController || g_pauseMenu.inOptions || g_pauseMenu.showStats);
     dl->AddRectFilled(ImVec2(L.resX0, L.resY0), ImVec2(L.resX0 + L.resW, L.resY0 + L.resH), kTileBg, 7.0f * s);
     dl->AddRect(ImVec2(L.resX0, L.resY0), ImVec2(L.resX0 + L.resW, L.resY0 + L.resH), showBack ? kGold : kBorder, 7.0f * s, 0, 1.3f);
     sb_detail::DrawCenteredText(dl, wf, 16.5f * s, ImVec2(L.resX0 + L.resW * 0.5f, L.resY0 + L.resH * 0.5f),

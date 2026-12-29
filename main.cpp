@@ -225,6 +225,23 @@ struct AudioChannelSyms {
 static AudioChannelSyms    g_audioCh[8]        = {};
 static AudioVoidFn_t       g_globalUpdateAudio = nullptr;
 static AudioVoidFn_t       g_gameUpdateAudio   = nullptr;
+using MainGetInst_t        = void* (*)();
+using MenuGetCtrlId_t      = int (*)(const void* proc);
+using CtrlGetInt_t         = int (*)(int ctrlId);
+using CtrlVoidInt_t        = void (*)(int ctrlId);
+using CtrlSetInt_t         = void (*)(int ctrlId, int val);
+static MainGetInst_t       g_mainGetInst       = nullptr;
+static MenuGetCtrlId_t     g_menuGetCtrlId     = nullptr;
+static CtrlGetInt_t        g_gdGetCtrlCfg      = nullptr;
+static CtrlVoidInt_t       g_gdIncCtrlCfg      = nullptr;
+static CtrlVoidInt_t       g_gdDecCtrlCfg      = nullptr;
+static CtrlGetInt_t        g_gdGetCtrlSize     = nullptr;
+static CtrlSetInt_t        g_gdSetCtrlSize     = nullptr;
+static CtrlGetInt_t        g_gdGetCtrlLS       = nullptr;
+static CtrlVoidInt_t       g_gdIncCtrlLS       = nullptr;
+static CtrlVoidInt_t       g_gdDecCtrlLS       = nullptr;
+static CtrlGetInt_t        g_gdGetCtrlRSS      = nullptr;
+static CtrlSetInt_t        g_gdSetCtrlRSS      = nullptr;
 using SwitchMenuFn_t       = void (*)(void* proc, const void* sub);
 using QueryQuitFn_t        = void (*)(void* proc, int quitType);
 static SwitchMenuFn_t      g_switchGameRules   = nullptr;
@@ -552,7 +569,6 @@ static EvtHandlerOob_t   g_origEvtHandlerOob   = nullptr;
 static QuarterStart_t    g_origEvtGQuarterStart = nullptr;
 static QtrOverlayName_t  g_origQtrReturnOvl    = nullptr;
 static bool              g_tipOffShownForGame  = false;
-static bool              g_lineupWasActive     = false;
 static bool              g_tipOffPending       = false;
 static bool              g_tipOffDismiss       = false;
 static int               g_lastQtrStartFired   = -1;
@@ -971,7 +987,7 @@ static void FillTeamInfo(const void* pd, LiveScorerData& out) {
 }
 
 static bool ReadPlayerDataSnapshot(const void* pd, LiveScorerData& out) {
-    if (!IsPlausiblePtr(pd)) return false;
+    if (!IsPlausiblePtr(pd) || !IsMapped(pd, 0x194)) return false;
 
     const uint8_t* bytes = reinterpret_cast<const uint8_t*>(pd);
     const void* lastPtr  = *reinterpret_cast<const void* const*>(bytes + 0x00);
@@ -1094,7 +1110,7 @@ static void TriggerLineup(const char* event, bool early) {
         g_tipOffShownForGame = false;
         g_lineupEarly        = false;
     }
-    const bool alreadyShown = early ? g_titleShownForGame : g_lineupShownForGame;
+    const bool alreadyShown = g_lineupShownForGame || (early && g_titleShownForGame);
     pthread_mutex_unlock(&g_wipeMutex);
     if (alreadyShown) return;
 
@@ -1112,13 +1128,14 @@ static void TriggerLineup(const char* event, bool early) {
         g_titleShownForGame  = true;
         g_titlePending       = true;
         g_titleDismiss       = false;
-        g_titleBarDelayUntil = t + 2.0; // skip 00:11-00:12 black loading fade-in
+        g_titleBarDelayUntil = t + 1.0; // skip black loading fade-in without getting stomped by LINEUP2D
         g_lineupPending      = false;
         g_lineupDismiss      = false;
         g_tipOffDismiss      = true;
     } else {
-        g_titlePending       = false;
-        g_titleDismiss       = true;
+        if (!g_titlePending && !g_tipoff.active) {
+            g_titleDismiss = false;
+        }
         g_lineupShownForGame = true;
         g_lineupPending      = true;
         g_lineupDismiss      = false;
@@ -1461,6 +1478,7 @@ static void hooked_GameClockTick(int a, int b) {
     const int cand = (a >= 0 && a <= 900) ? a : ((b >= 0 && b <= 900) ? b : -1);
     const double tickNow = MonotonicNowSec();
     pthread_mutex_lock(&g_wipeMutex);
+    g_pauseSubScreenActive = false; // clock running = back in live play
     g_sbLastClockTickAt = tickNow;
     g_sbInGameSet       = true;
     g_sbPendingInGame   = true;
@@ -1990,24 +2008,31 @@ static void SubFillRow(SubPlayerRow& row, const void* pd) {
     }
 }
 
-static void SubMenu_RefreshCb(SubMenuState& st) {
-    // Auto-lock Subs Menu to the user-controlled team (home=0, away=1 in UI)
+static void DetectUserTeamIdx(int& teamIdx) {
+    // Auto-lock Subs / Timeout to the user-controlled team (home=0, away=1 in UI)
     const void* homeTm = g_getHomeTeam ? g_getHomeTeam() : nullptr;
     const void* awayTm = g_getAwayTeam ? g_getAwayTeam() : nullptr;
     if (homeTm && awayTm) {
         if (g_getUserTeamFlag) {
             const bool uHome = (g_getUserTeamFlag(homeTm) != 0);
             const bool uAway = (g_getUserTeamFlag(awayTm) != 0);
-            if (uAway && !uHome) st.teamIdx = 1;
-            else if (uHome && !uAway) st.teamIdx = 0;
+            if (uAway && !uHome) teamIdx = 1;
+            else if (uHome && !uAway) teamIdx = 0;
         } else if (g_getUserTeam) {
             const void* ut = g_getUserTeam();
-            if (ut == awayTm) st.teamIdx = 1;
-            else if (ut == homeTm) st.teamIdx = 0;
+            if (ut == awayTm) teamIdx = 1;
+            else if (ut == homeTm) teamIdx = 0;
         }
     }
+}
+
+static void SubMenu_RefreshCb(SubMenuState& st) {
+    DetectUserTeamIdx(st.teamIdx);
     st.canSubNow = g_subAreAllowed ? g_subAreAllowed() : false;
     if (g_subGetAuto) st.autoSubs = g_subGetAuto(st.teamIdx == 0 ? 1 : 0);
+    // Selections are row indexes: remember the players so a reorder cannot swap the wrong one
+    const void* outSel = (st.selOut >= 0 && st.selOut < kSubMaxCourt) ? st.court[st.selOut].pd : nullptr;
+    const void* inSel  = (st.selIn >= 0 && st.selIn < static_cast<int>(st.bench.size())) ? st.bench[st.selIn].pd : nullptr;
     for (int i = 0; i < kSubMaxCourt; ++i) st.court[i] = {};
     st.bench.clear();
     st.benchCount = 0;
@@ -2059,6 +2084,12 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
         }
         st.benchCount = static_cast<int>(st.bench.size());
     }
+    st.selOut = -1;
+    st.selIn  = -1;
+    for (int i = 0; outSel && i < kSubMaxCourt; ++i)
+        if (st.court[i].pd == outSel) st.selOut = i;
+    for (int i = 0; inSel && i < static_cast<int>(st.bench.size()); ++i)
+        if (st.bench[i].pd == inSel) st.selIn = i;
 }
 
 struct PendingSubEntry {
@@ -2070,15 +2101,20 @@ struct PendingSubEntry {
     double      queuedAt  = 0.0;
     double      lastTryAt = 0.0;
 };
+static pthread_mutex_t              g_pendingSubsMutex = PTHREAD_MUTEX_INITIALIZER;
 static std::vector<PendingSubEntry> g_pendingSubs;
 
 static void SubMenu_FlushPendingWhistleSub() {
-    if (g_pendingSubs.empty() || !g_subSetPending) return;
+    if (!g_subSetPending) return;
+    pthread_mutex_lock(&g_pendingSubsMutex);
+    const bool hasPending = !g_pendingSubs.empty();
+    pthread_mutex_unlock(&g_pendingSubsMutex);
+    if (!hasPending) return;
+
     const double now      = ImGui::GetTime();
     const bool   deadBall = g_deadBallFlag.exchange(false);
     const bool   allowed  = g_subAreAllowed ? g_subAreAllowed() : false;
 
-    // 1) Read both teams' current 5-man lineups & drop entries that are confirmed IN or expired (>35s)
     const void* line5Team[2][5]{};
     bool okTeam[2] = {false, false};
     for (int apiTeam = 0; apiTeam <= 1; ++apiTeam) {
@@ -2093,6 +2129,10 @@ static void SubMenu_FlushPendingWhistleSub() {
         okTeam[apiTeam] = ok5;
     }
 
+    const void* desired[2][5]{};
+    bool anyChange[2] = {false, false};
+
+    pthread_mutex_lock(&g_pendingSubsMutex);
     size_t writeIdx = 0;
     for (size_t k = 0; k < g_pendingSubs.size(); ++k) {
         PendingSubEntry& q = g_pendingSubs[k];
@@ -2120,48 +2160,47 @@ static void SubMenu_FlushPendingWhistleSub() {
         ++writeIdx;
     }
     g_pendingSubs.resize(writeIdx);
-    if (g_pendingSubs.empty()) return;
 
-    // 2) Only submit when dead ball hit, engine allows subs, OR short retry timer elapsed (free-throw walk-up)
     bool anyRetryDue = false;
     for (const auto& q : g_pendingSubs) {
         if (now - q.lastTryAt >= 0.25) { anyRetryDue = true; break; }
     }
-    if (!deadBall && !allowed && !anyRetryDue) return;
-
-    for (int apiTeam = 0; apiTeam <= 1; ++apiTeam) {
-        if (!okTeam[apiTeam]) continue; // keep queued; do NOT drop!
-        const void* desired[5]{};
-        for (int i = 0; i < 5; ++i) desired[i] = line5Team[apiTeam][i];
-        bool anyChange = false;
-        for (auto& q : g_pendingSubs) {
-            if (q.apiTeam != apiTeam) continue;
-            for (int i = 0; i < 5; ++i) {
-                if (desired[i] == q.outPd && q.inPd) {
-                    desired[i] = q.inPd;
-                    anyChange = true;
-                    q.lastTryAt = now;
-                    break;
+    const size_t pendCount = g_pendingSubs.size();
+    if (pendCount > 0 && (deadBall || allowed || anyRetryDue)) {
+        for (int apiTeam = 0; apiTeam <= 1; ++apiTeam) {
+            if (!okTeam[apiTeam]) continue;
+            for (int i = 0; i < 5; ++i) desired[apiTeam][i] = line5Team[apiTeam][i];
+            for (auto& q : g_pendingSubs) {
+                if (q.apiTeam != apiTeam) continue;
+                for (int i = 0; i < 5; ++i) {
+                    if (desired[apiTeam][i] == q.outPd && q.inPd) {
+                        desired[apiTeam][i] = q.inPd;
+                        anyChange[apiTeam]  = true;
+                        q.lastTryAt = now;
+                        break;
+                    }
                 }
             }
         }
-        if (anyChange) {
-            if (g_subSetAuto) g_subSetAuto(false, apiTeam);
-            g_subSetPending(apiTeam, desired);
-            if (g_subApplyPending && (deadBall || allowed)) {
-                g_subApplyPending(apiTeam);
-            }
-            LOGI("dead-ball sub submitted/retried (apiTeam=%d, deadBall=%d, allowed=%d, pending=%zu)",
-                 apiTeam, deadBall ? 1 : 0, allowed ? 1 : 0, g_pendingSubs.size());
+    }
+    pthread_mutex_unlock(&g_pendingSubsMutex);
+
+    for (int apiTeam = 0; apiTeam <= 1; ++apiTeam) {
+        if (!anyChange[apiTeam]) continue;
+        if (g_subSetAuto) g_subSetAuto(false, apiTeam);
+        g_subSetPending(apiTeam, desired[apiTeam]);
+        if (g_subApplyPending && (deadBall || allowed)) {
+            g_subApplyPending(apiTeam);
         }
+        LOGI("dead-ball sub submitted/retried (apiTeam=%d, deadBall=%d, allowed=%d, pending=%zu)",
+             apiTeam, deadBall ? 1 : 0, allowed ? 1 : 0, pendCount);
     }
 }
 
 static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const SubPlayerRow& inP, SubMenuState& st) {
     if (!outP.valid || !inP.valid || !g_subSetPending) return;
-    // In NBA 2K20 PLAYERDATA_TEAM: 0 = away, 1 = home. Our UI teamIdx 0 = home, 1 = away.
     const int apiTeam = (teamIdx == 0) ? 1 : 0;
-    if (g_subSetAuto) g_subSetAuto(false, apiTeam); // keep CPU auto-sub from undoing user sub
+    if (g_subSetAuto) g_subSetAuto(false, apiTeam);
 
     PendingSubEntry entry{};
     entry.teamIdx   = teamIdx;
@@ -2171,15 +2210,17 @@ static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const Sub
     entry.queuedAt  = ImGui::GetTime();
     entry.lastTryAt = 0.0;
     std::snprintf(entry.inName, sizeof(entry.inName), "%s", inP.lastName);
-    g_pendingSubs.push_back(entry);
 
-    // Build preview 5-man lineup to register pending swap with the engine immediately
     const void* line5[5]{};
     bool ok5 = true;
     for (int i = 0; i < 5; ++i) {
         if (!st.court[i].valid || !st.court[i].pd) { ok5 = false; break; }
         line5[i] = st.court[i].pd;
     }
+
+    pthread_mutex_lock(&g_pendingSubsMutex);
+    g_pendingSubs.push_back(entry);
+    const size_t pendCount = g_pendingSubs.size();
     if (ok5) {
         for (const auto& q : g_pendingSubs) {
             if (q.apiTeam != apiTeam) continue;
@@ -2187,15 +2228,17 @@ static void SubMenu_ApplySwapCb(int teamIdx, const SubPlayerRow& outP, const Sub
                 if (line5[i] == q.outPd && q.inPd) { line5[i] = q.inPd; break; }
             }
         }
-        g_subSetPending(apiTeam, line5);
     }
+    pthread_mutex_unlock(&g_pendingSubsMutex);
+
+    if (ok5) g_subSetPending(apiTeam, line5);
 
     st.canSubNow = g_subAreAllowed ? g_subAreAllowed() : false;
     if (st.canSubNow) {
         SubMenu_FlushPendingWhistleSub();
     } else {
         LOGI("dead-ball sub queued (%zu pending): %s -> %s (apiTeam=%d)",
-             g_pendingSubs.size(), outP.lastName, inP.lastName, apiTeam);
+             pendCount, outP.lastName, inP.lastName, apiTeam);
     }
 }
 
@@ -2221,6 +2264,7 @@ static void PauseMenu_ResumeCb() {
 static void PauseMenu_TimeoutCb() {
     if (g_pauseTimeoutOk && !g_pauseTimeoutOk()) return;
     if (g_pauseCallTimeout && g_pauseProc) {
+        DetectUserTeamIdx(g_subMenu.teamIdx); // Subs may never have been opened
         const int simTeam = (g_subMenu.teamIdx == 1) ? 1 : 0;
         g_pauseCallTimeout(g_pauseProc, simTeam, true);
     }
@@ -2260,7 +2304,7 @@ static void PauseMenu_OptionItemCb(int optIdx) {
                 g_pauseSubScreenActive = true;
                 g_pauseMenu.inOptions  = false;
                 g_pauseMenu.showStats  = false;
-                g_switchGameRules(g_pauseProc ? g_pauseProc : g_lastPauseProc, nullptr);
+                g_switchGameRules(g_pauseProc ? g_pauseProc : g_lastPauseProc, s_dummySubItem);
                 return;
             }
             if (LaunchStockPauseMenu(g_menuOptionsGameRules)) return;
@@ -2268,9 +2312,9 @@ static void PauseMenu_OptionItemCb(int optIdx) {
         case 2: // CONTROLLER
             if (LaunchStockPauseMenu(g_menuControllerCfg)) return;
             break;
-        case 3: // TOUCH CONTROLS
-            if (LaunchStockPauseMenu(g_menuAdvControls)) return;
-            break;
+        case 3: // CONTROLLER SETUP (custom 2K27 panel)
+            g_pauseMenu.inController = true;
+            return;
         case 4: // CHOOSE SIDE
             if (LaunchStockPauseMenu(g_menuChooseSide)) return;
             break;
@@ -2301,6 +2345,55 @@ static void PauseMenu_StepAudioVolCb(int ch, int delta) {
     if (g_globalUpdateAudio) g_globalUpdateAudio();
     if (g_gameUpdateAudio)   g_gameUpdateAudio();
 }
+static int GetActiveCtrlId() {
+    if (g_mainGetInst && g_menuGetCtrlId) {
+        const void* proc = g_mainGetInst();
+        if (IsPlausiblePtr(proc)) return g_menuGetCtrlId(proc);
+    }
+    return 0;
+}
+static int PauseMenu_GetCtrlValCb(int row) {
+    const int id = GetActiveCtrlId();
+    switch (row) {
+        case 0: return g_gdGetCtrlCfg  ? g_gdGetCtrlCfg(id)  : -1;
+        case 1: return g_gdGetCtrlSize ? g_gdGetCtrlSize(id) : -1;
+        case 2: return g_gdGetCtrlLS   ? g_gdGetCtrlLS(id)   : -1;
+        case 3: return g_gdGetCtrlRSS  ? g_gdGetCtrlRSS(id)  : -1;
+        default: return -1;
+    }
+}
+static void PauseMenu_StepCtrlValCb(int row, int delta) {
+    const int id = GetActiveCtrlId();
+    switch (row) {
+        case 0:
+            if (delta > 0 && g_gdIncCtrlCfg) g_gdIncCtrlCfg(id);
+            else if (delta < 0 && g_gdDecCtrlCfg) g_gdDecCtrlCfg(id);
+            break;
+        case 1:
+            if (g_gdGetCtrlSize && g_gdSetCtrlSize) {
+                const int cfg   = g_gdGetCtrlCfg ? g_gdGetCtrlCfg(id) : 0;
+                const int maxSz = (cfg == 1) ? 3 : 2;
+                const int cur   = g_gdGetCtrlSize(id);
+                int next = cur + (delta >= 0 ? 1 : -1);
+                if (next < 1) next = maxSz;
+                else if (next > maxSz) next = 1;
+                g_gdSetCtrlSize(id, next);
+            }
+            break;
+        case 2:
+            if (delta > 0 && g_gdIncCtrlLS) g_gdIncCtrlLS(id);
+            else if (delta < 0 && g_gdDecCtrlLS) g_gdDecCtrlLS(id);
+            break;
+        case 3:
+            if (g_gdGetCtrlRSS && g_gdSetCtrlRSS) {
+                const int cur = g_gdGetCtrlRSS(id);
+                g_gdSetCtrlRSS(id, (cur <= 0) ? 1 : 0);
+            }
+            break;
+        default:
+            break;
+    }
+}
 static void PauseMenu_OpenPauseCb() {
     if (g_pauseGameFn && IsPlausiblePtr(g_lastPauseProc)) {
         g_pauseSubScreenActive = false;
@@ -2323,7 +2416,9 @@ static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_StepAudioVolCb,
     &PauseMenu_OpenPauseCb,
     &PauseMenu_OpenBoxScoreCb,
-    &PauseMenu_OpenTeamStatsCb
+    &PauseMenu_OpenTeamStatsCb,
+    &PauseMenu_GetCtrlValCb,
+    &PauseMenu_StepCtrlValCb
 };
 
 static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** outEvent) {
@@ -2711,6 +2806,7 @@ static void HandleQuarterStartCommon(int quarter) {
     g_sbToastPending = false;
     g_sbToastDismiss = true;
     g_tipOffDismiss = (quarter >= 2);
+    g_pauseSubScreenActive = false;
     g_sbInGameSet     = true;
     g_sbPendingInGame = true;
     g_sbPausedSet     = true;
@@ -2933,8 +3029,13 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     }
     g_titleDismiss = false;
     if (g_lineupDismiss) Lineup_Dismiss();
-    if (g_lineupPending && g_imguiInitialized) { TipOff_Dismiss(); TitleCard_Dismiss(); Lineup_Trigger(g_lineupData, g_lineupEarly); }
-    if (g_imguiInitialized) g_lineupPending = false;
+    const bool tipOffBusy = g_titlePending || g_tipoff.active;
+    if (g_lineupPending && g_imguiInitialized && !tipOffBusy) {
+        TipOff_Dismiss();
+        TitleCard_Dismiss();
+        Lineup_Trigger(g_lineupData, g_lineupEarly);
+        g_lineupPending = false;
+    }
     g_lineupDismiss = false;
     if (g_tipOffDismiss) TitleCard_Dismiss();
     if (g_tipOffPending && g_imguiInitialized) { TipOff_Dismiss(); Lineup_Dismiss(); TitleCard_Trigger(g_lineupData, g_lineupEarly); } // Reordered: PLAYER MATCHUP after Starting 5
@@ -2955,7 +3056,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     if (g_sbInGameSet) { g_sb.inGame = g_sbPendingInGame; g_sbInGameSet = false; }
     if (g_sbPausedSet)   { g_sb.isPaused = g_sbPendingPaused; g_sbPausedSet = false; }
     if (g_sbQtrBreakSet) { g_sb.inQuarterBreak = g_sbPendingQtrBrk; g_sbQtrBreakSet = false; }
-    if (g_sbPendingQtr > 0) g_sb.quarter = g_sbPendingQtr;
+    if (g_sbPendingQtr > 0) { g_sb.quarter = g_sbPendingQtr; g_sbPendingQtr = 0; }
     if (g_sbPendingClock >= 0) { g_sb.clockSec = g_sbPendingClock; g_sb.hasClock = true; g_sbPendingClock = -1; }
     if (g_sbPendingShot >= 0)  { g_sb.shotClock = g_sbPendingShot; g_sb.hasShotClock = true; g_sbPendingShot = -1; }
     PendingSbSubEvt localSubs[4];
@@ -2989,24 +3090,32 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         ModCfg_Load();
     }
 
+    // Only Draw() retires an overlay, so a switched-off one must be dismissed here
+    if (!g_cfg.tipOffBar)  TipOff_Dismiss();
+    if (!g_cfg.lineup)     Lineup_Dismiss();
+    if (!g_cfg.halftime)   Halftime_Dismiss();
+    if (!g_cfg.qtrBanners) EndQuarter_Dismiss();
+    if (!g_cfg.playerWipe) Wipe_Dismiss();
+
     // Safety reset: never leave g_pauseSubScreenActive stuck once live gameplay resumes
     if (g_pauseSubScreenActive && g_sb.inGame && !g_sb.isPaused && g_pauseIsMain && g_pauseIsMain()) {
         g_pauseSubScreenActive = false;
     }
-    // Auto-dismiss any lingering pregame overlay once Q1 live clock starts ticking
-    if (g_sb.inGame && !g_sb.isPaused && g_sb.quarter == 1 && g_sb.hasClock && g_sb.clockSec < 60 && g_sb.clockSec > 0) {
+    // Auto-dismiss any lingering pregame overlay once Q1 live clock is actively ticking (any quarter length)
+    const bool q1LiveTicking = g_sb.inGame && !g_sb.isPaused && g_sb.quarter == 1 &&
+                               g_sb.hasClock && g_sbLastClockTickAt > 0.0 && g_sb.clockSec > 0;
+    if (q1LiveTicking) {
         if (g_tipoff.active) TipOff_Dismiss();
         if (g_lineup.active) Lineup_Dismiss();
         if (g_title.active)  TitleCard_Dismiss();
     }
-    // Detect Starting Five finishing cleanly -> fire PLAYER MATCHUP (TitleCard) once per game (unless live Q1 clock is already running)
-    const bool q1LiveTicking = g_sb.inGame && !g_sb.isPaused && g_sb.quarter == 1 && g_sb.hasClock && g_sb.clockSec < 60 && g_sb.clockSec > 0;
-    if (g_lineupWasActive && !g_lineup.active && !g_tipOffShownForGame && !q1LiveTicking && !g_ht.active && !g_eq.active) {
+    // Detect Starting Five finishing cleanly -> fire PLAYER MATCHUP (TitleCard) once per game
+    if (g_lineup.finished && !g_tipOffShownForGame && !q1LiveTicking && !g_sb.inGame && !g_ht.active && !g_eq.active) {
         g_tipOffShownForGame = true;
         TipOff_Dismiss();
         TitleCard_Trigger(g_lineupData, false);
     }
-    g_lineupWasActive = g_lineup.active;
+    g_lineup.finished = false;
 
     const bool allowGear = (g_sb.isPaused || !g_sb.inGame) && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
     const bool allowPill = g_cfg.subMenu && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
@@ -3028,9 +3137,13 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
 
         ImGui::GetIO().DisplaySize = ImVec2(static_cast<float>(w), static_cast<float>(h));
         ImGui_ImplOpenGL3_NewFrame();
+        // No platform backend sets DeltaTime, so timers would count frames (1/60 each).
+        static double s_lastFrameAt = 0.0;
+        ImGui::GetIO().DeltaTime = std::clamp(static_cast<float>(monoNow - s_lastFrameAt), 0.0001f, 0.1f);
+        s_lastFrameAt = monoNow;
         ImGui::NewFrame();
 
-        if (doTrigger) {
+        if (doTrigger && g_cfg.playerWipe) {
             g_lastWipeAt = ImGui::GetTime();
             const double dur = (mode == WIPE_MODE_OUTRO_CREST) ? 0.90 : 1.45;
             Wipe_Trigger(
@@ -3051,7 +3164,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
 
         // Update & draw Prime-style Scorebug underneath fullscreen wipes/reports
-        g_sb.suppressHud = g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_wipe.active;
+        g_sb.suppressHud = g_pauseSubScreenActive || g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_wipe.active;
         if (g_sb.inGame) {
             for (int qi = 0; qi < localSubCnt; ++qi) Scorebug_TriggerSub(localSubs[qi].isAway, localSubs[qi].inP, localSubs[qi].outP);
             if (doSbToDismiss) Scorebug_DismissTimeoutPill();
@@ -3417,16 +3530,33 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
             const bool onStockSubScreen = g_pauseSubScreenActive && g_pauseIsMain && !g_pauseIsMain();
-            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed && !onStockSubScreen;
+            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed;
             const bool inMatchState = g_sb.inGame || g_sb.inQuarterBreak || g_sb.quarter >= 2 ||
                                       g_ht.active || g_eq.active || g_title.active || g_lineup.active || g_tipoff.active;
             const bool hideStockOvl2D = inMatchState && !g_sb.isPaused && !g_pauseSubScreenActive;
             UpdateStockPauseVisibility(hideStockPause);
             UpdateStockOverlay2DVisibility(hideStockOvl2D);
+            if (g_cfg.pauseMenu && g_sb.isPaused && g_pauseMenu.showStats && g_pauseMenu.statsTab == 0) {
+                static double s_lastPauseBoxAt = -10.0;
+                if (monoNow - s_lastPauseBoxAt >= 0.50) {
+                    s_lastPauseBoxAt = monoNow;
+                    auto fillBox = [](const void* tmPtr, int sc, PauseTeamBox& dst) {
+                        ReportTeamStats ts{};
+                        if (tmPtr && ReadTeamBoxScore(tmPtr, sc, ts)) {
+                            dst.valid = true;
+                            dst.fgm = ts.fgm; dst.tpm = ts.tpm; dst.ftm = ts.ftm;
+                            dst.reb = ts.reb; dst.ast = ts.ast; dst.stl = ts.stl;
+                            dst.blk = ts.blk; dst.tov = ts.tov;
+                        }
+                    };
+                    fillBox(g_getAwayTeam ? g_getAwayTeam() : nullptr, g_sb.away.score, g_pauseMenu.awayBox);
+                    fillBox(g_getHomeTeam ? g_getHomeTeam() : nullptr, g_sb.home.score, g_pauseMenu.homeBox);
+                }
+            }
             if (g_cfg.pauseMenu && !onStockSubScreen) {
                 const CachedTexture pAway = g_sb.away.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
                 const CachedTexture pHome = g_sb.home.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
-                PauseMenu_Draw(pAway, pHome, &PauseMenu_GetAudioVolCb);
+                PauseMenu_Draw(pAway, pHome, &PauseMenu_GetAudioVolCb, &PauseMenu_GetCtrlValCb);
                 const CachedTexture nbaTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "nba_pause_btn");
                 PauseMenu_DrawNbaButton(hideStockOvl2D && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active, nbaTex);
             }
@@ -3692,6 +3822,7 @@ static bool PatchVtableSlotExact(uintptr_t base, uintptr_t vtableOff, uintptr_t 
     void** vt = reinterpret_cast<void**>(base + vtableOff);
     const long ps = sysconf(_SC_PAGESIZE);
     const uintptr_t page = (ps > 0) ? static_cast<uintptr_t>(ps) : 4096u;
+    if (!IsMapped(vt, 16 * sizeof(void*))) return false;
     for (int slot = 2; slot < 16; ++slot) {
         if (reinterpret_cast<uintptr_t>(vt[slot]) == expected) {
             void** target = &vt[slot];
@@ -3896,6 +4027,18 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                        "_Z35InGameOrFEOption_IncMenuMusicVolumev", "_Z35InGameOrFEOption_DecMenuMusicVolumev");
             g_globalUpdateAudio = reinterpret_cast<AudioVoidFn_t>(dlsym(h, "_Z28GlobalData_UpdateAudioSliderv"));
             g_gameUpdateAudio   = reinterpret_cast<AudioVoidFn_t>(dlsym(h, "_Z26GameData_UpdateAudioSliderv"));
+            g_mainGetInst   = reinterpret_cast<MainGetInst_t>(dlsym(h, "_Z16Main_GetInstancev"));
+            g_menuGetCtrlId = reinterpret_cast<MenuGetCtrlId_t>(dlsym(h, "_Z20Menu_GetControllerIDPK16PROCESS_INSTANCE"));
+            g_gdGetCtrlCfg  = reinterpret_cast<CtrlGetInt_t>(dlsym(h, "_Z37GlobalData_GetControllerConfigurationi"));
+            g_gdIncCtrlCfg  = reinterpret_cast<CtrlVoidInt_t>(dlsym(h, "_Z37GlobalData_IncControllerConfigurationi"));
+            g_gdDecCtrlCfg  = reinterpret_cast<CtrlVoidInt_t>(dlsym(h, "_Z37GlobalData_DecControllerConfigurationi"));
+            g_gdGetCtrlSize = reinterpret_cast<CtrlGetInt_t>(dlsym(h, "_Z28GlobalData_GetControllerSizei"));
+            g_gdSetCtrlSize = reinterpret_cast<CtrlSetInt_t>(dlsym(h, "_Z28GlobalData_SetControllerSizei33GLOBALDATA_VIRTUALCONTROLLER_SIZE"));
+            g_gdGetCtrlLS   = reinterpret_cast<CtrlGetInt_t>(dlsym(h, "_Z30GlobalData_GetControllerLSModei"));
+            g_gdIncCtrlLS   = reinterpret_cast<CtrlVoidInt_t>(dlsym(h, "_Z30GlobalData_IncControllerLSModei"));
+            g_gdDecCtrlLS   = reinterpret_cast<CtrlVoidInt_t>(dlsym(h, "_Z30GlobalData_DecControllerLSModei"));
+            g_gdGetCtrlRSS  = reinterpret_cast<CtrlGetInt_t>(dlsym(h, "_Z31GlobalData_GetControllerRSSModei"));
+            g_gdSetCtrlRSS  = reinterpret_cast<CtrlSetInt_t>(dlsym(h, "_Z31GlobalData_SetControllerRSSModei19GLOBALDATA_RSS_MODE"));
             g_switchGameRules   = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z30OptionsMenu_SwitchTo_GameRulesP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
             g_switchPres        = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z33OptionsMenu_SwitchTo_PresentationP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
             g_queryQuitConsent  = reinterpret_cast<QueryQuitFn_t>(dlsym(h, "_Z28OnlineMenus_QueryQuitConsentP16PROCESS_INSTANCE28ONLINE_MENUS_QUERY_QUIT_TYPE"));
@@ -3984,7 +4127,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
         }
     }
 
-    if (!g_qtrVtablePatched) {
+    if (!g_qtrVtablePatched && std::strstr(info->dlpi_name, "libnba2k20")) {
         void* h = dlopen(info->dlpi_name, RTLD_NOLOAD);
         if (h) {
             const uintptr_t page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
