@@ -1860,45 +1860,63 @@ static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur)
     else        std::snprintf(buf, sizeof(buf), "%s", shortLabel);
     QueueSbPill(mode, buf, dur);
 }
+static int SbAiFouls(void* ai) {
+    if (!g_getPlayerFouls || !g_defGetPlayerData || !IsPlausiblePtr(ai)) return -1;
+    const void* pd = g_defGetPlayerData(ai);
+    return (IsPlausiblePtr(pd) && IsMapped(pd, 0x194)) ? g_getPlayerFouls(pd) : -1;
+}
+// a is the fouler unless b's personal fouls just went up
+static void SbFoulToastAB(const char* call, const char* badge, void* a, void* b, int pfB, double dur) {
+    const bool bFouled = pfB >= 0 && SbAiFouls(b) > pfB;
+    QueueSbFoulToast(call, badge, bFouled ? b : a, dur, bFouled ? nullptr : b);
+}
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
+    const int pfB = SbAiFouls(b);
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
-    QueueSbFoulToast("SHOOTING FOUL", "PF", b, 3.6, a);
+    SbFoulToastAB("SHOOTING FOUL", "PF", a, b, pfB, 3.6);
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
+    const int pfB = SbAiFouls(b);
     if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
-    QueueSbFoulToast("BLOCKING FOUL", "PF", b, 3.6, a);
+    SbFoulToastAB("BLOCKING FOUL", "PF", a, b, pfB, 3.6);
 }
 static void hooked_EvtGChargeFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
+    const int pfB = SbAiFouls(b);
     if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);
+    SbFoulToastAB("CHARGING FOUL", "OFF", a, b, pfB, 3.6);
 }
 static void hooked_EvtGCharge(void* a, void* b) {
     g_deadBallFlag.store(true);
+    const int pfB = SbAiFouls(b);
     if (g_origEvtGCharge) g_origEvtGCharge(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);
+    SbFoulToastAB("CHARGING FOUL", "OFF", a, b, pfB, 3.6);
 }
 static void hooked_EvtGReachFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
+    const int pfB = SbAiFouls(b);
     if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
-    QueueSbFoulToast("REACHING FOUL", "PF", b, 3.4, a);
+    SbFoulToastAB("REACHING FOUL", "PF", a, b, pfB, 3.4);
 }
 static void hooked_EvtGLooseFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
+    const int pfB = SbAiFouls(b);
     if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
-    QueueSbFoulToast("LOOSE BALL FOUL", "PF", b, 3.4, a);
+    SbFoulToastAB("LOOSE BALL FOUL", "PF", a, b, pfB, 3.4);
 }
 static void hooked_EvtGOverBack(void* a, void* b) {
     g_deadBallFlag.store(true);
+    const int pfB = SbAiFouls(b);
     if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
-    QueueSbFoulToast("OVER THE BACK", "PF", b, 3.6, a);
+    SbFoulToastAB("OVER THE BACK", "PF", a, b, pfB, 3.6);
 }
 static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
+    const int pfB = SbAiFouls(b);
     if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
-    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", b, 3.8, a);
+    SbFoulToastAB("INTENTIONAL FOUL", "TECH", a, b, pfB, 3.8);
 }
 static void hooked_EvtGTechFoul(void* a) {
     g_deadBallFlag.store(true);
@@ -1907,8 +1925,9 @@ static void hooked_EvtGTechFoul(void* a) {
 }
 static void hooked_EvtDefOffball(void* a, void* b) {
     g_deadBallFlag.store(true);
+    const int pfB = SbAiFouls(b);
     if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
-    QueueSbFoulToast("OFF-BALL FOUL", "PF", b, 3.4, a);
+    SbFoulToastAB("OFF-BALL FOUL", "PF", a, b, pfB, 3.4);
 }
 static void hooked_EvtGTravel(void* p) {
     g_deadBallFlag.store(true);
