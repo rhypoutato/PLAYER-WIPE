@@ -3129,7 +3129,9 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (g_title.active)  TitleCard_Dismiss();
     }
     // v27.22 chain: VS Title Card (TipOff) -> PLAYER MATCHUP (TitleCard) -> STARTING 5 (Lineup)
-    const bool inPregameNow = g_refInPregame ? g_refInPregame() : !q1LiveTicking;
+    // REF_ state is null until a game loads (boot SIGSEGV), so ask only when an overlay just finished
+    const bool inPregameNow = (g_tipoff.finished || g_title.finished) &&
+                              (g_refInPregame ? g_refInPregame() : !q1LiveTicking);
     if (g_tipoff.finished && !g_tipOffShownForGame && !q1LiveTicking && inPregameNow && !g_ht.active && !g_eq.active) {
         g_tipOffShownForGame = true;
         TitleCard_Trigger(g_lineupData, false); // Step 2: PLAYER MATCHUP
