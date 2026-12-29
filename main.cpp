@@ -1865,58 +1865,83 @@ static int SbAiFouls(void* ai) {
     const void* pd = g_defGetPlayerData(ai);
     return (IsPlausiblePtr(pd) && IsMapped(pd, 0x194)) ? g_getPlayerFouls(pd) : -1;
 }
-// a is the fouler unless b's personal fouls just went up
-static void SbFoulToastAB(const char* call, const char* badge, void* a, void* b, int pfB, double dur) {
-    const bool bFouled = pfB >= 0 && SbAiFouls(b) > pfB;
-    QueueSbFoulToast(call, badge, bFouled ? b : a, dur, bFouled ? nullptr : b);
+// Argument order of the foul events is not trustworthy: the fouler is whoever's personal fouls go up,
+// which can happen a few frames after the event. Guarded by g_wipeMutex.
+static struct {
+    bool active; const char* call; const char* badge; void* a; void* b; int pfA, pfB; double dur, at;
+} s_foulWait = {};
+static void SbFoulToastAB(const char* call, const char* badge, void* a, void* b, int pfA, int pfB, double dur) {
+    pthread_mutex_lock(&g_wipeMutex);
+    // a second hook for the same foul must not overwrite the earlier "before" counts
+    if (!(s_foulWait.active && s_foulWait.a == a && s_foulWait.b == b))
+        s_foulWait = {true, call, badge, a, b, pfA, pfB, dur, MonotonicNowSec()};
+    pthread_mutex_unlock(&g_wipeMutex);
+}
+static void SbResolveFoul() {
+    pthread_mutex_lock(&g_wipeMutex);
+    const auto w = s_foulWait;
+    pthread_mutex_unlock(&g_wipeMutex);
+    if (!w.active) return;
+    const int nowA = SbAiFouls(w.a), nowB = SbAiFouls(w.b);
+    const bool aUp = w.pfA >= 0 && nowA > w.pfA;
+    const bool bUp = w.pfB >= 0 && nowB > w.pfB;
+    if (!aUp && !bUp && MonotonicNowSec() - w.at < 1.0) return;
+    pthread_mutex_lock(&g_wipeMutex);
+    s_foulWait.active = false;
+    pthread_mutex_unlock(&g_wipeMutex);
+    if (FILE* f = std::fopen("/storage/emulated/0/Download/pwipe_foul.txt", "a")) {
+        std::fprintf(f, "%s a:%d>%d b:%d>%d\n", w.call, w.pfA, nowA, w.pfB, nowB);
+        std::fclose(f);
+    }
+    QueueSbFoulToast(w.call, w.badge, bUp ? w.b : w.a, w.dur, nullptr);
 }
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
-    const int pfB = SbAiFouls(b);
+    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
-    SbFoulToastAB("SHOOTING FOUL", "PF", a, b, pfB, 3.6);
+    SbFoulToastAB("SHOOTING FOUL", "PF", a, b, pfA, pfB, 3.6);
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
-    const int pfB = SbAiFouls(b);
+    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
-    SbFoulToastAB("BLOCKING FOUL", "PF", a, b, pfB, 3.6);
+    SbFoulToastAB("BLOCKING FOUL", "PF", a, b, pfA, pfB, 3.6);
 }
 static void hooked_EvtGChargeFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfB = SbAiFouls(b);
+    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
-    SbFoulToastAB("CHARGING FOUL", "OFF", a, b, pfB, 3.6);
+    SbFoulToastAB("CHARGING FOUL", "OFF", a, b, pfA, pfB, 3.6);
 }
 static void hooked_EvtGCharge(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfB = SbAiFouls(b);
+    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGCharge) g_origEvtGCharge(a, b);
-    SbFoulToastAB("CHARGING FOUL", "OFF", a, b, pfB, 3.6);
+    SbFoulToastAB("CHARGING FOUL", "OFF", a, b, pfA, pfB, 3.6);
 }
 static void hooked_EvtGReachFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfB = SbAiFouls(b);
+    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
-    SbFoulToastAB("REACHING FOUL", "PF", a, b, pfB, 3.4);
+    SbFoulToastAB("REACHING FOUL", "PF", a, b, pfA, pfB, 3.4);
 }
 static void hooked_EvtGLooseFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfB = SbAiFouls(b);
+    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
-    SbFoulToastAB("LOOSE BALL FOUL", "PF", a, b, pfB, 3.4);
+    SbFoulToastAB("LOOSE BALL FOUL", "PF", a, b, pfA, pfB, 3.4);
 }
 static void hooked_EvtGOverBack(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfB = SbAiFouls(b);
+    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
-    SbFoulToastAB("OVER THE BACK", "PF", a, b, pfB, 3.6);
+    SbFoulToastAB("OVER THE BACK", "PF", a, b, pfA, pfB, 3.6);
 }
 static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
-    const int pfB = SbAiFouls(b);
+    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
-    SbFoulToastAB("INTENTIONAL FOUL", "TECH", a, b, pfB, 3.8);
+    SbFoulToastAB("INTENTIONAL FOUL", "TECH", a, b, pfA, pfB, 3.8);
 }
 static void hooked_EvtGTechFoul(void* a) {
     g_deadBallFlag.store(true);
@@ -1925,9 +1950,9 @@ static void hooked_EvtGTechFoul(void* a) {
 }
 static void hooked_EvtDefOffball(void* a, void* b) {
     g_deadBallFlag.store(true);
-    const int pfB = SbAiFouls(b);
+    const int pfA = SbAiFouls(a), pfB = SbAiFouls(b);
     if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
-    SbFoulToastAB("OFF-BALL FOUL", "PF", a, b, pfB, 3.4);
+    SbFoulToastAB("OFF-BALL FOUL", "PF", a, b, pfA, pfB, 3.4);
 }
 static void hooked_EvtGTravel(void* p) {
     g_deadBallFlag.store(true);
@@ -2280,10 +2305,12 @@ static const SubMenuCallbacks kSubCallbacks = {
 };
 
 static void PauseMenu_ResumeCb() {
-    if (g_evtPauseEnd) {
+    // EVT_PauseMenuEnd only notifies; ResumeGame is what closes the stock menu
+    void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc;
+    if (g_pauseResume && proc) {
+        g_pauseResume(proc);
+    } else if (g_evtPauseEnd) {
         g_evtPauseEnd();
-    } else if (g_pauseResume && g_pauseProc) {
-        g_pauseResume(g_pauseProc);
     } else if (g_pauseEndFn) {
         g_pauseEndFn(0);
     }
@@ -3044,6 +3071,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     }
     t_inSwap = true;
     g_eglFrames = g_eglFrames + 1;
+    SbResolveFoul();
 
     pthread_mutex_lock(&g_wipeMutex);
     const double   monoNow        = MonotonicNowSec();
