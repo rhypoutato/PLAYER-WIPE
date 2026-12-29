@@ -336,10 +336,11 @@ inline void ExtractDigits(const char* posNum, char* out, size_t cap) {
     out[n] = '\0';
 }
 
-inline void Column(const Canvas& c, const Canvas& wide, const Canvas& cond, const Canvas& digits,
+inline void Column(const Canvas& c, const Canvas& wide, const Canvas& cond,
+                   const Canvas& nameFont, const Canvas& digits,
                    const LineupTeam& team, const LineupPlayer& p, const CachedTexture& pic,
                    int slot, float x, float y, float w, float h, float revealShift) {
-    const float plateH = 82.0f;
+    const float plateH = 74.0f;
     const float bodyH  = h - plateH;
     const float cy     = y + revealShift;
     const ImU32 accent = PickCardAccent(team);
@@ -354,29 +355,28 @@ inline void Column(const Canvas& c, const Canvas& wide, const Canvas& cond, cons
     static const char* const kSlot[5] = { "PG", "SG", "SF", "PF", "C" };
     char numStr[8];
     ExtractDigits(p.posNum, numStr, sizeof(numStr));
-    char firstUp[32], lastUp[32], posTag[24], metaFull[56];
+    char firstUp[32], lastUp[32], posTag[24];
     UpperCopy(firstUp, sizeof(firstUp), p.firstName);
     UpperCopy(lastUp, sizeof(lastUp), p.lastName);
     if (numStr[0])
         std::snprintf(posTag, sizeof(posTag), "%s #%s", kSlot[slot], numStr);
     else
         std::snprintf(posTag, sizeof(posTag), "%s", kSlot[slot]);
-    std::snprintf(metaFull, sizeof(metaFull), "%s %s", posTag, firstUp);
 
-    // 1. Backdrop (subtle dark slate top -> deeper bottom)
+    // 1. Backdrop (semi-translucent dark slate so embossed watermarks subtly breathe behind columns)
     c.dl->AddRectFilledMultiColor(
         c.P(x, cy), c.P(x + w, cy + bodyH),
-        c.C(IM_COL32(34, 38, 46, 246)), c.C(IM_COL32(30, 34, 42, 246)),
-        c.C(IM_COL32(18, 20, 26, 250)), c.C(IM_COL32(18, 20, 26, 250))
+        c.C(IM_COL32(34, 38, 46, 194)), c.C(IM_COL32(30, 34, 42, 194)),
+        c.C(IM_COL32(16, 19, 25, 224)), c.C(IM_COL32(16, 19, 25, 224))
     );
 
     // Clip jersey number + portrait inside the column body
     c.dl->PushClipRect(c.P(x, cy), c.P(x + w, cy + bodyH), true);
 
-    // 2. Faded jersey number behind player shoulders (~45% larger)
+    // 2. Faded jersey number behind player shoulders (g_wipeDigitFont)
     if (numStr[0]) {
-        const float dSize = (std::strlen(numStr) >= 2) ? 148.0f : 172.0f;
-        digits.Text(numStr, x + 4.0f, cy + 20.0f, dSize, -6.0f, IM_COL32(236, 240, 248, 224), 0.0f, w - 6.0f, false);
+        const float dSize = (std::strlen(numStr) >= 2) ? 144.0f : 168.0f;
+        digits.Text(numStr, x + 4.0f, cy + 28.0f, dSize, -6.0f, IM_COL32(236, 240, 248, 212), 0.0f, w - 6.0f, false);
     }
 
     // 3. Player portrait cutout standing in front of jersey number (flush to nameplate)
@@ -384,8 +384,8 @@ inline void Column(const Canvas& c, const Canvas& wide, const Canvas& cond, cons
         const float padX = 2.0f;
         const float px = x + padX;
         const float pw = w - padX * 2.0f;
-        const float py = cy + 56.0f;
-        const float ph = (bodyH - 56.0f) * 1.12f; // slight bottom overrun clipped cleanly at npY
+        const float py = cy + 70.0f;
+        const float ph = (bodyH - 70.0f) * 1.14f; // slight bottom overrun clipped cleanly at npY
         const float boxAsp = pw / ph;
         const float imgAsp = static_cast<float>(pic.w) / static_cast<float>(pic.h);
         float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
@@ -404,14 +404,14 @@ inline void Column(const Canvas& c, const Canvas& wide, const Canvas& cond, cons
         if (firstUp[0]) initials[n++] = firstUp[0];
         if (lastUp[0])  initials[n++] = lastUp[0];
         initials[n] = '\0';
-        wide.Text(initials, x + w * 0.5f, cy + bodyH * 0.44f, 64.0f, 1.0f, accent, 0.5f, w - 16.0f, false);
+        wide.Text(initials, x + w * 0.5f, cy + bodyH * 0.44f, 56.0f, 1.0f, accent, 0.5f, w - 16.0f, false);
     }
 
     // Subtle bottom fade vignette behind nameplate seam
     c.dl->AddRectFilledMultiColor(
-        c.P(x, cy + bodyH - 44.0f), c.P(x + w, cy + bodyH),
+        c.P(x, cy + bodyH - 42.0f), c.P(x + w, cy + bodyH),
         c.C(IM_COL32(10, 12, 16, 0)), c.C(IM_COL32(10, 12, 16, 0)),
-        c.C(IM_COL32(10, 12, 16, 155)), c.C(IM_COL32(10, 12, 16, 155))
+        c.C(IM_COL32(10, 12, 16, 150)), c.C(IM_COL32(10, 12, 16, 150))
     );
 
     c.dl->PopClipRect();
@@ -425,29 +425,35 @@ inline void Column(const Canvas& c, const Canvas& wide, const Canvas& cond, cons
         c.C(plateBot), c.C(ScaleRgb(plateBot, 0.85f))
     );
 
-    // Top row: POS #NUM (accent) + FIRSTNAME (white), scaled up ~45% with safe fit
+    // Top row: POS #NUM (g_sbCondFont) + FIRSTNAME (g_wipeNameFont), downscaled ~30% with clean padding
     {
-        const float maxMetaW = w - 14.0f;
-        float metaFs = 23.0f;
+        const float maxMetaW = w - 20.0f;
+        float metaFs = 16.5f;
         float metaSp = 0.4f;
-        const float fullW = cond.Width(metaFull, metaFs, metaSp);
+        const float posW   = cond.Width(posTag, metaFs, metaSp);
+        const float spaceW = cond.Width(" ", metaFs, metaSp);
+        const float firstW = firstUp[0] ? nameFont.Width(firstUp, metaFs, metaSp) : 0.0f;
+        const float fullW  = posW + (firstUp[0] ? (spaceW + firstW) : 0.0f);
         if (fullW > maxMetaW && fullW > 0.0f) {
             const float k = maxMetaW / fullW;
             metaFs *= k;
             metaSp *= k;
         }
-        const float metaX = x + 7.0f;
-        const float metaY = npY + 12.0f;
+        const float metaX = x + 10.0f;
+        const float metaY = npY + 13.0f;
         cond.Text(posTag, metaX, metaY, metaFs, metaSp, posCol, 0.0f, 0.0f, false);
-        const float tagW = cond.Width(posTag, metaFs, metaSp) + cond.Width(" ", metaFs, metaSp);
-        cond.Text(firstUp, metaX + tagW, metaY, metaFs, metaSp, onAcc, 0.0f, std::max(8.0f, maxMetaW - tagW), false);
+        if (firstUp[0]) {
+            const float tagW = cond.Width(posTag, metaFs, metaSp) + cond.Width(" ", metaFs, metaSp);
+            nameFont.Text(firstUp, metaX + tagW, metaY, metaFs, metaSp, onAcc, 0.0f,
+                          std::max(8.0f, maxMetaW - tagW), false);
+        }
     }
 
-    // Bottom row: LASTNAME scaled up ~45% (switch long names >= 9 chars to condensed font)
+    // Bottom row: LASTNAME downscaled ~30% (g_sbWideFont for short names, g_sbCondFont for >= 9 chars)
     const bool longLast = std::strlen(lastUp) >= 9;
     const Canvas& lastCv = (longLast && g_sbCondFont) ? cond : wide;
-    lastCv.Text(lastUp, x + 7.0f, npY + (longLast ? 37.0f : 40.0f),
-                longLast ? 34.0f : 30.0f, longLast ? 0.5f : 0.3f, onAcc, 0.0f, w - 14.0f, false);
+    lastCv.Text(lastUp, x + 10.0f, npY + (longLast ? 35.0f : 37.0f),
+                longLast ? 24.0f : 21.0f, longLast ? 0.4f : 0.3f, onAcc, 0.0f, w - 20.0f, false);
 
     // Crisp hairline column separator
     c.dl->AddLine(c.P(x + w, cy), c.P(x + w, cy + h), c.C(kWhite, 0.12f), 1.0f * c.s);
@@ -505,13 +511,27 @@ inline void Lineup_Draw() {
     c.oy    = (sz.y - 756.0f * c.s) * 0.5f;
     c.alpha = std::max(0.0f, std::min(in, out));
 
-    // Wide geometric Bulls City font (EurostileExtendedBlack.ttf embedded in scorebug.h)
+    // Separated font roles:
+    // - wide:      g_sbWideFont (header, footer, short last names)
+    // - cond:      g_sbCondFont (TIPOFF, POS #NUM metadata, long last names)
+    // - nameFont:  g_wipeNameFont / g_wipeNarrowFont (player first names)
+    // - labelFont: g_wipeNarrowFont / fallback (secondary labels like NBA wordmark)
+    // - digits:    g_wipeDigitFont (giant faded jersey numbers)
     lineup_detail::Canvas wide = c;
     if (g_sbWideFont) wide.font = g_sbWideFont;
     else if (g_wipeNameFont) wide.font = g_wipeNameFont;
 
     lineup_detail::Canvas cond = c;
     if (g_sbCondFont) cond.font = g_sbCondFont;
+    else if (g_wipeNarrowFont) cond.font = g_wipeNarrowFont;
+
+    lineup_detail::Canvas nameFont = c;
+    if (g_wipeNameFont) nameFont.font = g_wipeNameFont;
+    else if (g_wipeNarrowFont) nameFont.font = g_wipeNarrowFont;
+
+    lineup_detail::Canvas labelFont = c;
+    if (g_wipeNarrowFont) labelFont.font = g_wipeNarrowFont;
+    else if (g_wipeNameFont) labelFont.font = g_wipeNameFont;
 
     lineup_detail::Canvas digits = c;
     if (g_wipeDigitFont) digits.font = g_wipeDigitFont;
@@ -540,11 +560,11 @@ inline void Lineup_Draw() {
                        wipe_detail::WithAlpha(IM_COL32(190, 198, 212, 255), bgA * 0.22f));
     }
 
-    const float railX0 = 118.0f;
-    const float railX1 = 340.0f;
-    const float railCx = (railX0 + railX1) * 0.5f; // 229.0f
+    const float railX0  = 104.0f;
+    const float railX1  = 338.0f;
+    const float railCx  = (railX0 + railX1) * 0.5f; // 221.0f
     const float anchorX = c.P(railX1, 0.0f).x;
-    const float splitX  = sz.x * 0.64f;
+    const float splitX  = sz.x * 0.62f;
 
     // Matte-black left anchor -> shaded opponent mid-tone -> shaded active-team right-tone
     c.dl->AddRectFilled(ImVec2(0, 0), ImVec2(anchorX, sz.y), wipe_detail::WithAlpha(kMatteBlack, bgA * 0.96f));
@@ -563,19 +583,19 @@ inline void Lineup_Draw() {
         wipe_detail::WithAlpha(midTone,   bgA * 0.90f)
     );
 
-    // Two larger embossed/ghost watermark logos behind the panel (~0.16-0.19 alpha)
+    // Two larger embossed/ghost watermark logos behind the panel (~0.16-0.20 alpha)
     {
-        const CachedTexture& wmLeft  = (g_lineupTex.oppLogo.id != 0) ? g_lineupTex.oppLogo : g_lineupTex.logo;
-        const CachedTexture& wmRight = (g_lineupTex.logo.id != 0) ? g_lineupTex.logo : g_lineupTex.oppLogo;
+        const CachedTexture& wmLeft  = (g_lineupTex.logo.id != 0) ? g_lineupTex.logo : g_lineupTex.oppLogo;
+        const CachedTexture& wmRight = (g_lineupTex.oppLogo.id != 0) ? g_lineupTex.oppLogo : g_lineupTex.logo;
         if (wmLeft.id != 0) {
             wipe_detail::DrawLogo(c.dl, wmLeft,
-                                  c.P(650.0f, 250.0f).x, c.P(650.0f, 250.0f).y,
-                                  590.0f * c.s, c.alpha * 0.16f);
+                                  c.P(600.0f, 300.0f).x, c.P(600.0f, 300.0f).y,
+                                  610.0f * c.s, c.alpha * 0.19f);
         }
         if (wmRight.id != 0) {
             wipe_detail::DrawLogo(c.dl, wmRight,
-                                  c.P(1160.0f, 340.0f).x, c.P(1160.0f, 340.0f).y,
-                                  640.0f * c.s, c.alpha * 0.19f);
+                                  c.P(1165.0f, 380.0f).x, c.P(1165.0f, 380.0f).y,
+                                  620.0f * c.s, c.alpha * 0.17f);
         }
     }
 
@@ -591,33 +611,33 @@ inline void Lineup_Draw() {
         wipe_detail::WithAlpha(kMatteBlack, bgA * 0.90f), wipe_detail::WithAlpha(kMatteBlack, bgA * 0.90f)
     );
 
-    // 2. Left rail: subtle full-height dark rail band + compact NBA TIPOFF mark + paired 3D team logos
+    // 2. Left rail: subtle full-height dark rail band + NBA TIPOFF lockup + paired 3D team logos
     c.dl->AddRectFilled(
         ImVec2(c.P(railX0, 0.0f).x, 0.0f),
         ImVec2(c.P(railX1, 0.0f).x, sz.y),
         wipe_detail::WithAlpha(IM_COL32(28, 32, 39, 255), bgA * 0.48f)
     );
 
-    // Top of left rail: compact NBA logo next to plain NBA / TIPOFF typography (no red pill/box)
+    // Top of left rail: larger NBA logo next to plain aligned NBA / TIPOFF typography (no red pill/box)
     {
-        const float markCy = 178.0f;
-        const float iconX  = railCx - 72.0f;
-        const float txtX   = railCx - 44.0f;
+        const float markCy = 182.0f;
+        const float iconX  = railCx - 64.0f;
+        const float txtX   = railCx - 28.0f;
         if (g_lineupTex.nba.id != 0) {
             wipe_detail::DrawLogo(c.dl, g_lineupTex.nba,
                                   c.P(iconX, markCy).x, c.P(iconX, markCy).y,
-                                  58.0f * c.s, c.alpha * 0.96f);
+                                  92.0f * c.s, c.alpha * 0.98f);
         }
-        cond.Text("NBA", txtX + 2.0f, 146.0f, 18.0f, 2.0f, IM_COL32(215, 220, 230, 240), 0.0f, 140.0f, false);
-        cond.Text("TIPOFF", txtX, 166.0f, 44.0f, 1.0f, kWhite, 0.0f, 156.0f, true);
+        labelFont.Text("NBA", txtX + 2.0f, 136.0f, 25.0f, 1.4f, IM_COL32(232, 236, 244, 245), 0.0f, 146.0f, false);
+        cond.Text("TIPOFF", txtX, 162.0f, 62.0f, 0.5f, kWhite, 0.0f, 152.0f, true);
     }
 
     // Middle of left rail: both 3D team logos scaled up & cleanly paired (no card frames)
     {
-        const float logosY    = 368.0f;
-        const float logoSize  = 192.0f * c.s;
-        const float awayLogoX = railX0; // 118.0f -> left edge ~22px (no clip)
-        const float homeLogoX = railX1; // 340.0f -> right edge ~436px (clear of colsX = 464px)
+        const float logosY    = 392.0f;
+        const float logoSize  = 226.0f * c.s;
+        const float awayLogoX = 122.0f; // left edge ~9px inside canvas (plus PNG margin)
+        const float homeLogoX = 332.0f; // right edge ~445px, clear of colsX = 466px
 
         auto drawCleanLogo = [&](const LineupTeam& slotTeam, const CachedTexture& logo3d, float cx) {
             if (logo3d.id != 0) {
@@ -634,21 +654,21 @@ inline void Lineup_Draw() {
     }
 
     // Layout constants for main 5-column panel (1344x756)
-    const float colsX = 464.0f;
+    const float colsX = 466.0f;
     const float colsW = 840.0f;
     const float colW  = colsW / 5.0f; // 168.0f
-    const float hdrY  = 140.0f;
+    const float hdrY  = 138.0f;
     const float hdrH  = 48.0f;
-    const float bodyY = hdrY + hdrH;  // 188.0f
+    const float bodyY = hdrY + hdrH;  // 186.0f
     const float bodyH = 418.0f;
-    const float footY = bodyY + bodyH + 8.0f; // 614.0f
-    const float footH = 52.0f;
+    const float footY = bodyY + bodyH + 8.0f; // 612.0f
+    const float footH = 50.0f;
 
-    // 3. Header strip: PRESENTED BY 2K SPORTS (~40% scaled up) + NBA icon
-    c.dl->AddRectFilled(c.P(colsX, hdrY), c.P(colsX + colsW, bodyY), c.C(IM_COL32(18, 20, 26, 248)));
+    // 3. Header strip: PRESENTED BY 2K SPORTS + NBA icon
+    c.dl->AddRectFilled(c.P(colsX, hdrY), c.P(colsX + colsW, bodyY), c.C(IM_COL32(18, 20, 26, 240)));
     c.dl->AddRectFilled(c.P(colsX, hdrY), c.P(colsX + 5.0f, bodyY), c.C(accent));
     c.dl->AddLine(c.P(colsX, bodyY - 0.5f), c.P(colsX + colsW, bodyY - 0.5f), c.C(kWhite, 0.14f), 1.0f * c.s);
-    wide.Text("PRESENTED BY 2K SPORTS", colsX + 18.0f, hdrY + 11.0f, 26.0f, 1.2f, kWhite, 0.0f, colsW - 84.0f, false);
+    wide.Text("PRESENTED BY 2K SPORTS", colsX + 18.0f, hdrY + 12.0f, 25.0f, 1.2f, kWhite, 0.0f, colsW - 84.0f, false);
     if (g_lineupTex.nba.id != 0) {
         wipe_detail::DrawLogo(c.dl, g_lineupTex.nba,
                               c.P(colsX + colsW - 26.0f, hdrY + hdrH * 0.50f).x,
@@ -663,30 +683,29 @@ inline void Lineup_Draw() {
         const float cs = (1.0f - wipe_detail::EaseOutCubic(ct)) * 110.0f;
         const float savedA = c.alpha;
         c.alpha = savedA * std::min(1.0f, ct * 1.5f);
-        wide.alpha = c.alpha;
-        cond.alpha = c.alpha;
-        digits.alpha = c.alpha;
-        lineup_detail::Column(c, wide, cond, digits, team, team.players[i],
+        wide.alpha     = c.alpha;
+        cond.alpha     = c.alpha;
+        nameFont.alpha = c.alpha;
+        digits.alpha   = c.alpha;
+        lineup_detail::Column(c, wide, cond, nameFont, digits, team, team.players[i],
                               g_lineupTex.portraits[i], i,
                               colsX + i * colW, bodyY, colW, bodyH, cs);
-        c.alpha = savedA;
-        wide.alpha = savedA;
-        cond.alpha = savedA;
-        digits.alpha = savedA;
+        c.alpha        = savedA;
+        wide.alpha     = savedA;
+        cond.alpha     = savedA;
+        nameFont.alpha = savedA;
+        digits.alpha   = savedA;
     }
     c.dl->PopClipRect();
 
     // Subtle crisp outer border framing header + columns
     c.dl->AddRect(c.P(colsX, hdrY), c.P(colsX + colsW, bodyY + bodyH), c.C(kWhite, 0.14f), 0.0f, 0, 1.0f * c.s);
 
-    // 5. Clean STARTING 5 footer strip (~45% scaled up) with left accent tick
-    c.dl->AddRectFilled(c.P(colsX, footY), c.P(colsX + colsW, footY + footH), c.C(IM_COL32(18, 20, 26, 248)));
+    // 5. Clean STARTING 5 footer strip with left accent tick
+    c.dl->AddRectFilled(c.P(colsX, footY), c.P(colsX + colsW, footY + footH), c.C(IM_COL32(18, 20, 26, 240)));
     c.dl->AddRectFilled(c.P(colsX, footY), c.P(colsX + 5.0f, footY + footH), c.C(accent));
     c.dl->AddRect(c.P(colsX, footY), c.P(colsX + colsW, footY + footH), c.C(kWhite, 0.12f), 0.0f, 0, 1.0f * c.s);
-    wide.Text("STARTING 5", colsX + 18.0f, footY + 12.0f, 27.0f, 1.4f, kWhite, 0.0f, colsW - 44.0f, false);
-    // Subtle angled accent line matching reference footer bar
-    c.dl->AddLine(c.P(colsX + 290.0f, footY + footH - 4.0f), c.P(colsX + 308.0f, footY + footH - 14.0f), c.C(accent, 0.72f), 1.5f * c.s);
-    c.dl->AddLine(c.P(colsX + 308.0f, footY + footH - 14.0f), c.P(colsX + colsW - 18.0f, footY + footH - 14.0f), c.C(accent, 0.55f), 1.2f * c.s);
+    wide.Text("STARTING 5", colsX + 18.0f, footY + 12.0f, 25.0f, 1.3f, kWhite, 0.0f, colsW - 44.0f, false);
 
     // Brief staggered skew sweep on each team reveal
     const ImU32 wCols[3] = { team.secondary ? team.secondary : accent, accent, IM_COL32(14, 16, 22, 255) };
