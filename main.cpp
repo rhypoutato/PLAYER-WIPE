@@ -4551,4 +4551,3 @@ static void libpwipe_init() {
     pthread_t t;
     if (pthread_create(&t, nullptr, HookThread, nullptr) == 0) pthread_detach(t);
 }
-```
