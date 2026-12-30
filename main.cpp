@@ -1887,7 +1887,7 @@ static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur)
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
-    QueueSbFoulToast("SHOOTING FOUL", "PF", b, 3.6, a);
+    QueueSbFoulToast("SHOOTING FOUL", "PF", a, 3.6, b);
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
@@ -2696,7 +2696,7 @@ static int          g_vcuiLogCount = 0;
 // Step 3: selective VCUI blocklist (verified from pwipe_vcui_log.txt)
 // Keeps all VirtualController2K16 buttons (0x968719d9) & sticks (0x40f2e51f/0xef25b826) visible.
 static bool IsVcuiBlockedCrc(uint32_t crc) {
-    return crc == 0x03b15637u || crc == 0x2cdc2538u || crc == 0x22607172u;
+    return crc == 0x03b15637u || crc == 0x2cdc2538u || crc == 0x22607172u || crc == 0xda306d72u;
 }
 
 static void hooked_VcuiDrawElement(void* vcui, void* el, void* mtx) {
