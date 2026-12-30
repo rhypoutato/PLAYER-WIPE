@@ -1,4 +1,4 @@
-name: Build libpwipe.so (arm64-v8a)
+name: Build libpatatas.so (arm64-v8a)
 
 on:
   push:
@@ -29,7 +29,7 @@ jobs:
         with:
           ndk-version: r27c
 
-      - name: Configure and build libpwipe.so
+      - name: Configure and build libpatatas.so
         run: |
           NDK_ROOT="${{ steps.setup-ndk.outputs.ndk-path }}"
           cmake -S . -B build \
@@ -39,8 +39,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release -j
 
-      - name: Upload libpwipe.so
+      - name: Upload libpatatas.so
         uses: actions/upload-artifact@v4
         with:
-          name: libpwipe-arm64-v8a
-          path: build/libpwipe.so
+          name: libpatatas-arm64-v8a
+          path: build/libpatatas.so

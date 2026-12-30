@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(libpwipe LANGUAGES CXX)
+project(libpatatas LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,29 +14,29 @@ set(IMGUI_SOURCES
     ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
 )
 
-add_library(pwipe SHARED
+add_library(patatas SHARED
     main.cpp
     ${IMGUI_SOURCES}
 )
 
-target_include_directories(pwipe PRIVATE
+target_include_directories(patatas PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${IMGUI_DIR}
     ${IMGUI_DIR}/backends
 )
 
-target_compile_definitions(pwipe PRIVATE
+target_compile_definitions(patatas PRIVATE
     IMGUI_IMPL_OPENGL_ES3
 )
 
-target_compile_options(pwipe PRIVATE
+target_compile_options(patatas PRIVATE
     -O2
     -fvisibility=hidden
     -Wall
     -Wno-unused-function
 )
 
-target_link_libraries(pwipe PRIVATE
+target_link_libraries(patatas PRIVATE
     EGL
     GLESv3
     log
