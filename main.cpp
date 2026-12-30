@@ -226,10 +226,15 @@ static bool      g_commonDrawPatched   = false;
 static constexpr uint32_t kCommonDrawOrigWord = 0x97ffe792u; // bl 0xf2e4f0
 static constexpr uint32_t kArm64NopWord       = 0xd503201fu; // nop
 // Game_DrawCommon2D Test-B sites (hide EOQ/SOQ/halftime/titlecard; auto-restore during live play)
-// 0x157daac (VCUI::Draw) intentionally left unpatched so built-in APK touch controls (Shoot/Pass/Set Pick/Post Up) stay visible
 static constexpr uintptr_t kDraw2DOffsets[2]   = { 0x157da8cu, 0x157da90u };
 static constexpr uint32_t  kDraw2DExpected[2]  = { 0x97d84c31u, 0x97d8ee1cu }; // verified from libnba2k20_clean_opt.so
 static uint32_t  g_draw2DOrigWords[2]  = { 0, 0 };
+// 0x157daac (VCUI::Draw): ON during live play for built-in touch buttons; NOPed during intros/breaks/banners
+static constexpr uintptr_t kVcuiDrawOffset     = 0x157daacu;
+static constexpr uint32_t  kVcuiDrawExpected   = 0x97d84ce1u;
+static uint32_t  g_vcuiDrawOrigWord    = 0;
+static bool      g_vcuiDrawOrigSaved   = false;
+static bool      g_vcuiDrawPatched     = false;
 static bool      g_draw2DOrigSaved     = false;
 static bool      g_draw2DPatched       = false;
 using AudioVoidFn_t        = void (*)();
@@ -2701,6 +2706,18 @@ static void UpdateStockOverlay2DVisibility(bool wantHide) {
     }
     g_draw2DPatched = wantHide;
 }
+static void UpdateVcuiDrawVisibility(bool wantHide) {
+    if (!g_gameBase || wantHide == g_vcuiDrawPatched) return;
+    auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kVcuiDrawOffset);
+    if (!g_vcuiDrawOrigSaved) {
+        if (!wantHide) return;
+        if (!IsMapped(site, 4) || *site != kVcuiDrawExpected) return;
+        g_vcuiDrawOrigWord = *site;
+        g_vcuiDrawOrigSaved = true;
+    }
+    WriteTextWordSafe(site, wantHide ? kArm64NopWord : g_vcuiDrawOrigWord);
+    g_vcuiDrawPatched = wantHide;
+}
 static void hooked_PauseMainInit(void* proc) {
     g_pauseProc = proc;
     g_lastPauseProc = proc;
@@ -3115,6 +3132,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     pthread_mutex_lock(&g_wipeMutex);
     const double   monoNow        = MonotonicNowSec();
     const bool     gameWipeActive = (monoNow - g_lastWipeCallSec) < 0.22;
+    const bool     sbWipeHold     = (monoNow - g_lastWipeCallSec) < 0.90;
     bool           doTrigger      = g_pendingTrigger;
     int            mode           = g_pendingMode;
     LiveScorerData snap           = g_pendingData;
@@ -3234,7 +3252,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     const bool allowGear = !QuitDialogUp() && (g_sb.isPaused || !g_sb.inGame) && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
     const bool replay = IsAnyReplayActive();
     const bool allowPill = !replay && g_cfg.subMenu && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
-    const bool sbWantDraw = !replay && g_cfg.scorebug && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active && !gameWipeActive;
+    const bool sbWantDraw = !replay && g_cfg.scorebug && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active && !sbWipeHold;
     if (!g_commonDrawPatched && !g_draw2DPatched && !kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
         !g_tipoff.active && !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting && !sbWantDraw &&
         !allowGear && !allowPill && !g_modMenu.open && !g_subMenu.open) {
@@ -3279,7 +3297,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
 
         // Update & draw Prime-style Scorebug underneath fullscreen wipes/reports
-        g_sb.suppressHud = replay || g_pauseSubScreenActive || g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_wipe.active || gameWipeActive;
+        g_sb.suppressHud = replay || g_pauseSubScreenActive || g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_wipe.active || sbWipeHold;
         if (g_sb.inGame) {
             for (int qi = 0; qi < localSubCnt; ++qi) Scorebug_TriggerSub(localSubs[qi].isAway, localSubs[qi].inP, localSubs[qi].outP);
             if (doSbToDismiss) Scorebug_DismissTimeoutPill();
@@ -3649,8 +3667,10 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             const bool inMatchState = g_sb.inGame || g_sb.inQuarterBreak || g_sb.quarter >= 2 ||
                                       g_ht.active || g_eq.active || g_title.active || g_lineup.active || g_tipoff.active;
             const bool hideStockOvl2D = inMatchState && !g_sb.isPaused && !g_pauseSubScreenActive;
+            const bool hideVcuiBanners = hideStockOvl2D && (g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_sb.inQuarterBreak || g_wipe.active || gameWipeActive);
             UpdateStockPauseVisibility(hideStockPause);
             UpdateStockOverlay2DVisibility(hideStockOvl2D);
+            UpdateVcuiDrawVisibility(hideVcuiBanners);
             if (g_cfg.pauseMenu && g_sb.isPaused && g_pauseMenu.showStats && g_pauseMenu.statsTab == 0) {
                 static double s_lastPauseBoxAt = -10.0;
                 if (monoNow - s_lastPauseBoxAt >= 0.50) {
