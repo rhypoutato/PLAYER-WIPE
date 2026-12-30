@@ -2774,15 +2774,17 @@ static CreditsDeinitFn_t g_origCreditsDeinit = nullptr;
 static bool              g_creditsHubHooked  = false;
 
 static void hooked_CreditsDrawModule() {
-    if (!g_modHub.open && !g_modHub.closeRequested) {
+    const double now = ModHub_MonoSec();
+    if (!g_modHub.open && !g_modHub.closeRequested && now >= g_modHub.closeUntilSec) {
         ModHub_LoadCfg();
         g_modHub.open = true;
     }
 }
 static int hooked_CreditsIsDone() {
     if (g_modHub.closeRequested) {
-        g_modHub.closeRequested = false;
-        g_modHub.open = false;
+        if (ModHub_MonoSec() >= g_modHub.closeUntilSec) {
+            g_modHub.closeRequested = false;
+        }
         return 1;
     }
     return 0;
@@ -3839,7 +3841,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             SubMenu_Draw(allowPill, kSubCallbacks, subLogo, subTm.primary, subTop);
         }
         ModMenu_Draw(allowGear);
-        ModHub_Draw(g_cfg);
+        ModHub_Draw(g_cfg, g_wipeNameFont, g_sbCondFont, g_sbWideFont);
         if (kDebugMode) DrawDebugBar();
 
         ImGui::Render();
