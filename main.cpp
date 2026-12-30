@@ -222,6 +222,7 @@ static double              g_titleBarDelayUntil = 0.0;
 // v27.8: zero .text mprotect at startup (keeps auto-load 100% healthy).
 // Sites are patched lazily on demand with immediate PROT_READ|PROT_EXEC restore.
 static uintptr_t g_gameBase            = 0;
+static void ForceCreditsDoneState();
 static uint32_t* g_commonDrawCallSite  = nullptr;
 static bool      g_commonDrawPatched   = false;
 static constexpr uint32_t kCommonDrawOrigWord = 0x97ffe792u; // bl 0xf2e4f0
