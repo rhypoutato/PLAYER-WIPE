@@ -2583,7 +2583,7 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
         }
 
         bool eat = false;
-        if (ModHub_HandleTouch(x, y, a, g_cfg)) eat = true;
+        if (ModHub_HandleTouch(x, y, a, g_cfg)) { if (g_modHub.closeRequested) ForceCreditsDoneState(); eat = true; }
         else if (ModMenu_HandleTouch(x, y, a)) eat = true;
         else if (SubMenu_HandleTouch(x, y, a, kSubCallbacks)) eat = true;
         else if (PauseMenu_HandleNbaButtonTouch(x, y, a, kPauseCallbacks)) eat = true;
@@ -2773,18 +2773,30 @@ static CreditsIsDoneFn_t g_origCreditsIsDone = nullptr;
 static CreditsDeinitFn_t g_origCreditsDeinit = nullptr;
 static bool              g_creditsHubHooked  = false;
 
+// Verified from pwipe_credits_dis.txt: Credits_IsDone checks *(uint32_t*)(g_gameBase + 0x26848a0) == 6.
+static constexpr uintptr_t kCreditsStateOff = 0x26848a0u;
+static void ForceCreditsDoneState() {
+    if (!g_gameBase) return;
+    auto* st = reinterpret_cast<uint32_t*>(g_gameBase + kCreditsStateOff);
+    if (IsMapped(st, sizeof(uint32_t))) {
+        *st = 6u; // 6 = DONE in Credits_IsDone()
+    }
+}
+
 static void hooked_CreditsDrawModule() {
+    if (g_modHub.closeRequested) {
+        ForceCreditsDoneState();
+        return;
+    }
     const double now = ModHub_MonoSec();
-    if (!g_modHub.open && !g_modHub.closeRequested && now >= g_modHub.closeUntilSec) {
+    if (!g_modHub.open && now >= g_modHub.closeUntilSec) {
         ModHub_LoadCfg();
         g_modHub.open = true;
     }
 }
 static int hooked_CreditsIsDone() {
     if (g_modHub.closeRequested) {
-        if (ModHub_MonoSec() >= g_modHub.closeUntilSec) {
-            g_modHub.closeRequested = false;
-        }
+        ForceCreditsDoneState();
         return 1;
     }
     return 0;
