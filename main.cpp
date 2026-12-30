@@ -226,15 +226,9 @@ static bool      g_commonDrawPatched   = false;
 static constexpr uint32_t kCommonDrawOrigWord = 0x97ffe792u; // bl 0xf2e4f0
 static constexpr uint32_t kArm64NopWord       = 0xd503201fu; // nop
 // Game_DrawCommon2D Test-B sites (hide EOQ/SOQ/halftime/titlecard; auto-restore during live play)
-static constexpr uintptr_t kDraw2DOffsets[2]   = { 0x157da8cu, 0x157da90u };
-static constexpr uint32_t  kDraw2DExpected[2]  = { 0x97d84c31u, 0x97d8ee1cu }; // verified from libnba2k20_clean_opt.so
-static uint32_t  g_draw2DOrigWords[2]  = { 0, 0 };
-// 0x157daac (VCUI::Draw): ON during live play for built-in touch buttons; NOPed during intros/breaks/banners
-static constexpr uintptr_t kVcuiDrawOffset     = 0x157daacu;
-static constexpr uint32_t  kVcuiDrawExpected   = 0x97d84ce1u;
-static uint32_t  g_vcuiDrawOrigWord    = 0;
-static bool      g_vcuiDrawOrigSaved   = false;
-static bool      g_vcuiDrawPatched     = false;
+static constexpr uintptr_t kDraw2DOffsets[3]   = { 0x157da8cu, 0x157da90u, 0x157daacu };
+static constexpr uint32_t  kDraw2DExpected[3]  = { 0x97d84c31u, 0x97d8ee1cu, 0x97d84ce1u }; // verified from libnba2k20_clean_opt.so
+static uint32_t  g_draw2DOrigWords[3]  = { 0, 0, 0 };
 static bool      g_draw2DOrigSaved     = false;
 static bool      g_draw2DPatched       = false;
 using AudioVoidFn_t        = void (*)();
@@ -2679,11 +2673,85 @@ static void UpdateStockPauseVisibility(bool wantHide) {
     }
 }
 
+// ---- Step 2: VCUI::DrawElement GOT logger (temporary, read-only pass-through) ----
+// Verified from pwipe_vcui_syms.txt + pwipe_vcui_off.txt:
+//   GOT slot _ZN4VCUI11DrawElementEP11VCUIELEMENTP6matrix = 0x25fdda8
+//   VCUIELEMENT +0x00 = crc0, +0x04 = crc1, +0x48 = parent*
+using VcuiDrawElementFn_t = void (*)(void* vcui, void* el, void* mtx);
+static constexpr uintptr_t kVcuiDrawElementGotOff = 0x25fdda8u;
+static VcuiDrawElementFn_t g_origVcuiDrawElement = nullptr;
+static bool                g_vcuiLogHooked       = false;
+static std::atomic<bool>   g_vcuiHideFlag{false};
+static std::atomic<int>    g_vcuiQuarter{0};
+static constexpr int       kVcuiLogMax = 256;
+struct VcuiLogEntry {
+    uint32_t crc0;
+    uint32_t crc1;
+    uint32_t parentCrc0;
+    uint8_t  phase; // 0 = live/pause, 1 = hide
+};
+static VcuiLogEntry g_vcuiLogEntries[kVcuiLogMax]{};
+static int          g_vcuiLogCount = 0;
+
+static void hooked_VcuiDrawElement(void* vcui, void* el, void* mtx) {
+    if (el && IsMapped(el, 0x50) && g_vcuiLogCount < kVcuiLogMax) {
+        const auto* base = static_cast<const uint8_t*>(el);
+        uint32_t crc0 = 0, crc1 = 0, parentCrc0 = 0;
+        std::memcpy(&crc0, base + 0x00, 4);
+        std::memcpy(&crc1, base + 0x04, 4);
+        const void* parent = nullptr;
+        std::memcpy(&parent, base + 0x48, sizeof(parent));
+        if (parent && IsMapped(parent, 8)) {
+            std::memcpy(&parentCrc0, static_cast<const uint8_t*>(parent) + 0x00, 4);
+        }
+        const uint8_t phase = g_vcuiHideFlag.load(std::memory_order_relaxed) ? 1u : 0u;
+        bool seen = false;
+        for (int i = 0; i < g_vcuiLogCount; ++i) {
+            const auto& e = g_vcuiLogEntries[i];
+            if (e.crc0 == crc0 && e.crc1 == crc1 && e.parentCrc0 == parentCrc0 && e.phase == phase) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) {
+            g_vcuiLogEntries[g_vcuiLogCount++] = { crc0, crc1, parentCrc0, phase };
+            if (FILE* fp = std::fopen("/sdcard/Download/pwipe_vcui_log.txt", "a")) {
+                std::fprintf(fp, "%s q=%d crc0=0x%08x crc1=0x%08x parent=0x%08x\n",
+                             phase ? "hide" : "live",
+                             g_vcuiQuarter.load(std::memory_order_relaxed),
+                             crc0, crc1, parentCrc0);
+                std::fclose(fp);
+            }
+        }
+    }
+    if (g_origVcuiDrawElement) g_origVcuiDrawElement(vcui, el, mtx);
+}
+
+static void InstallVcuiLogHook(uintptr_t gameBase) {
+    if (!gameBase || g_vcuiLogHooked) return;
+    auto** slot = reinterpret_cast<void**>(gameBase + kVcuiDrawElementGotOff);
+    if (!IsMapped(slot, sizeof(void*))) return;
+    void* cur = *slot;
+    if (!cur || cur == reinterpret_cast<void*>(&hooked_VcuiDrawElement)) return;
+    const long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0) return;
+    void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(static_cast<uintptr_t>(page) - 1));
+    if (mprotect(start, static_cast<size_t>(page), PROT_READ | PROT_WRITE) != 0) return;
+    g_origVcuiDrawElement = reinterpret_cast<VcuiDrawElementFn_t>(cur);
+    *slot = reinterpret_cast<void*>(&hooked_VcuiDrawElement);
+    g_vcuiLogHooked = true;
+    if (FILE* fp = std::fopen("/sdcard/Download/pwipe_vcui_log.txt", "w")) {
+        std::fprintf(fp, "# pwipe_vcui_log orig=%p got=%p\n", cur, static_cast<void*>(slot));
+        std::fclose(fp);
+    }
+}
+
 static void UpdateStockOverlay2DVisibility(bool wantHide) {
+    g_vcuiHideFlag.store(wantHide, std::memory_order_relaxed);
     if (!g_gameBase || wantHide == g_draw2DPatched) return;
     if (!g_draw2DOrigSaved) {
         if (!wantHide) return;
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < 3; ++i) {
             auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kDraw2DOffsets[i]);
             if (!IsMapped(site, 4) || *site != kDraw2DExpected[i]) {
                 static bool s_warned2D = false;
@@ -2699,24 +2767,13 @@ static void UpdateStockOverlay2DVisibility(bool wantHide) {
         }
         g_draw2DOrigSaved = true;
     }
+    // TEMP Step 2 capture: leave kDraw2DOffsets[2] (0x157daac, VCUI::Draw) active so DrawElement logs CRCs.
     for (int i = 0; i < 2; ++i) {
         auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kDraw2DOffsets[i]);
         const uint32_t word = wantHide ? kArm64NopWord : g_draw2DOrigWords[i];
         WriteTextWordSafe(site, word);
     }
     g_draw2DPatched = wantHide;
-}
-static void UpdateVcuiDrawVisibility(bool wantHide) {
-    if (!g_gameBase || wantHide == g_vcuiDrawPatched) return;
-    auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kVcuiDrawOffset);
-    if (!g_vcuiDrawOrigSaved) {
-        if (!wantHide) return;
-        if (!IsMapped(site, 4) || *site != kVcuiDrawExpected) return;
-        g_vcuiDrawOrigWord = *site;
-        g_vcuiDrawOrigSaved = true;
-    }
-    WriteTextWordSafe(site, wantHide ? kArm64NopWord : g_vcuiDrawOrigWord);
-    g_vcuiDrawPatched = wantHide;
 }
 static void hooked_PauseMainInit(void* proc) {
     g_pauseProc = proc;
@@ -3132,7 +3189,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     pthread_mutex_lock(&g_wipeMutex);
     const double   monoNow        = MonotonicNowSec();
     const bool     gameWipeActive = (monoNow - g_lastWipeCallSec) < 0.22;
-    const bool     sbWipeHold     = (monoNow - g_lastWipeCallSec) < 0.90;
+    const bool     inWipeReplay   = (g_lastIntroStartSec > 0.0 && (monoNow - g_lastIntroStartSec) < 12.0);
+    const bool     sbWipeHold     = inWipeReplay || (monoNow - g_lastWipeCallSec) < 0.90;
     bool           doTrigger      = g_pendingTrigger;
     int            mode           = g_pendingMode;
     LiveScorerData snap           = g_pendingData;
@@ -3316,9 +3374,12 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 if (sbTIsFoul) Scorebug_TriggerFoulToast(sbTLabel, sbTBadge, sbTPlayer, sbTPF, sbTTF, sbTInBonus, sbTCol, sbTDur);
                 else           Scorebug_TriggerViolToast(sbTLabel, sbTDur);
             }
-            // Let EVT_ShotClockTick/Reset win for 0.60s so polling never clobbers a fresh reset
-            if (g_getShotClock && (monoNow - g_sbLastShotClkAt) >= 0.12 &&
-                (monoNow - g_sbLastShotEvtAt) >= 0.60) {
+            // Tighten polling in the final 5 seconds so shot clock stays responsive with zero lag
+            const bool scUrgent = g_sb.hasShotClock && g_sb.shotClock <= 5;
+            const double scPollGap = scUrgent ? 0.05 : 0.12;
+            const double scEvtHold = scUrgent ? 0.25 : 0.60;
+            if (g_getShotClock && (monoNow - g_sbLastShotClkAt) >= scPollGap &&
+                (monoNow - g_sbLastShotEvtAt) >= scEvtHold) {
                 g_sbLastShotClkAt = monoNow;
                 const float scf = g_getShotClock();
                 if (scf >= 0.0f && scf <= 35.0f) {
@@ -3667,10 +3728,9 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             const bool inMatchState = g_sb.inGame || g_sb.inQuarterBreak || g_sb.quarter >= 2 ||
                                       g_ht.active || g_eq.active || g_title.active || g_lineup.active || g_tipoff.active;
             const bool hideStockOvl2D = inMatchState && !g_sb.isPaused && !g_pauseSubScreenActive;
-            const bool hideVcuiBanners = hideStockOvl2D && (g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_sb.inQuarterBreak || g_wipe.active || gameWipeActive);
             UpdateStockPauseVisibility(hideStockPause);
+            g_vcuiQuarter.store(g_sb.quarter, std::memory_order_relaxed);
             UpdateStockOverlay2DVisibility(hideStockOvl2D);
-            UpdateVcuiDrawVisibility(hideVcuiBanners);
             if (g_cfg.pauseMenu && g_sb.isPaused && g_pauseMenu.showStats && g_pauseMenu.statsTab == 0) {
                 static double s_lastPauseBoxAt = -10.0;
                 if (monoNow - s_lastPauseBoxAt >= 0.50) {
@@ -4140,6 +4200,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                     g_gameBase = reinterpret_cast<uintptr_t>(pdi.dli_fbase);
                     LOGI("recorded game base @ %p for lazy pause/overlay toggle", reinterpret_cast<void*>(g_gameBase));
                     InstallPregameStateObservers(g_gameBase);
+                    InstallVcuiLogHook(g_gameBase);
                 }
             }
 
