@@ -2865,6 +2865,6 @@ inline void Scorebug_Draw() {
                 IM_COL32(255, 255, 255, 36), rad, 0, 1.0f);
 
     // Phase 3: Top-right Foul / Violation toast
-    Scorebug_DrawNbcDrawer(dl, sw, now, coreY, coreW, awayLogo, homeLogo, scale * 0.90f, scale, condFont);
+    // Scorebug_DrawNbcDrawer(dl, sw, now, coreY, coreW, awayLogo, homeLogo, scale * 0.90f, scale, condFont);
     Scorebug_DrawToast(dl, sw, sh, now);
 }

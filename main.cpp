@@ -12,7 +12,6 @@
 #include <dlfcn.h>
 #include <link.h>
 #include <pthread.h>
-#include <strings.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
@@ -183,6 +182,18 @@ using PauseEvtVoidFn_t     = void (*)();
 using PauseMenuItemFn_t    = void (*)(void* proc, void* item);
 static PauseEvtVoidFn_t    g_evtPauseEnd       = nullptr;
 static PauseBoolFn_t       g_cameraMenuActive  = nullptr;
+static PauseBoolFn_t       g_replayNike        = nullptr;
+static PauseBoolFn_t       g_replayInstPlay    = nullptr;
+static PauseBoolFn_t       g_replayInstTape    = nullptr;
+static PauseBoolFn_t       g_replayLoaded      = nullptr;
+static PauseBoolFn_t       g_replayCommentary  = nullptr;
+static bool IsAnyReplayActive() {
+    for (PauseBoolFn_t fn : { g_replayNike, g_replayInstPlay, g_replayInstTape, g_replayLoaded,
+                              g_replayCommentary, g_cameraMenuActive }) {
+        if (fn && fn()) return true;
+    }
+    return false;
+}
 static PauseVoidFn_t       g_instantReplayInit = nullptr;
 // Note: SlideOnNav_OptionsMenu_ActivateItem_* only mutate [x1+off] flags (crash on nullptr); removed.
 using PausePopupFn_t       = void (*)(void* proc, const void* menu);
@@ -1282,6 +1293,7 @@ static bool CaptureReportSnapshot(int quarter, QuarterReportData& out) {
 }
 
 static void TriggerHalftimeReport(const char* src) {
+    if (!g_sb.inGame || (g_sb.quarter != 2 && std::strcmp(src, "EVT_QuarterEnded_Q2") != 0)) return;
     const double t = MonotonicNowSec();
     pthread_mutex_lock(&g_wipeMutex);
     const bool recent = (t - g_lastHtAt) < 15.0;
@@ -1825,6 +1837,14 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
 
     if (tf >= 5) inBonus = true;
 
+    if (FILE* f = std::fopen("/storage/emulated/0/Download/pwipe_foul.txt", "a")) {
+        std::fprintf(f, "call=%s q=%d aBefore=%d hBefore=%d aNow=%d hNow=%d awayInc=%d homeInc=%d "
+                        "knownA=%d knownB=%d awayA=%d awayB=%d pdA=%p pdB=%p pd=%p isAway=%d knownTeam=%d tf=%d pf=%d\n",
+                     callName, q, aBefore, hBefore, aNow, hNow, awayInc, homeInc,
+                     knownA, knownB, awayA, awayB, pdA, pdB, pd, isAway, knownTeam, tf, pf);
+        std::fclose(f);
+    }
+
     pthread_mutex_lock(&g_wipeMutex);
     if (now - s_lastFoulAt < 1.5 && std::strcmp(s_lastFoulTxt, callName) == 0) {
         pthread_mutex_unlock(&g_wipeMutex);
@@ -1865,42 +1885,42 @@ static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur)
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
-    QueueSbFoulToast("SHOOTING FOUL", "PF", b, 3.6, a);  // b = fouler, a = victim
+    QueueSbFoulToast("SHOOTING FOUL", "PF", b, 3.6, a);
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
     if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
-    QueueSbFoulToast("BLOCKING FOUL", "PF", b, 3.6, a);  // b = fouler, a = victim
+    QueueSbFoulToast("BLOCKING FOUL", "PF", b, 3.6, a);
 }
 static void hooked_EvtGChargeFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);  // b = fouler, a = victim
+    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);
 }
 static void hooked_EvtGCharge(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGCharge) g_origEvtGCharge(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);  // b = fouler, a = victim
+    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);
 }
 static void hooked_EvtGReachFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
-    QueueSbFoulToast("REACHING FOUL", "PF", b, 3.4, a);  // b = fouler, a = victim
+    QueueSbFoulToast("REACHING FOUL", "PF", b, 3.4, a);
 }
 static void hooked_EvtGLooseFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
-    QueueSbFoulToast("LOOSE BALL FOUL", "PF", b, 3.4, a);  // b = fouler, a = victim
+    QueueSbFoulToast("LOOSE BALL FOUL", "PF", b, 3.4, a);
 }
 static void hooked_EvtGOverBack(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
-    QueueSbFoulToast("OVER THE BACK", "PF", b, 3.6, a);  // b = fouler, a = victim
+    QueueSbFoulToast("OVER THE BACK", "PF", b, 3.6, a);
 }
 static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
     if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
-    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", b, 3.8, a);  // b = fouler, a = victim
+    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", b, 3.8, a);
 }
 static void hooked_EvtGTechFoul(void* a) {
     g_deadBallFlag.store(true);
@@ -1910,7 +1930,7 @@ static void hooked_EvtGTechFoul(void* a) {
 static void hooked_EvtDefOffball(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
-    QueueSbFoulToast("OFF-BALL FOUL", "PF", b, 3.4, a);  // b = fouler, a = victim
+    QueueSbFoulToast("OFF-BALL FOUL", "PF", b, 3.4, a);
 }
 static void hooked_EvtGTravel(void* p) {
     g_deadBallFlag.store(true);
@@ -2278,6 +2298,24 @@ static void SetSbPaused(bool paused);
 static int   g_pauseAct = 0; // 1 = resume, 2 = timeout, 3 = quit
 static pid_t g_pauseTapTid = 0;
 static bool  g_quitQueued = false;
+// Stock Quit Yes/No popup: while up, our pause menu steps aside
+static std::atomic<bool> g_quitDialogPending{false}; // covers query -> Initialize()
+static std::atomic<int>  g_dialogDepth{0};
+static bool QuitDialogUp() { return g_quitDialogPending.load() || g_dialogDepth.load() > 0; }
+static void ResetQuitDialog() { g_quitDialogPending.store(false); g_dialogDepth.store(0); }
+using DialogFn_t = uintptr_t (*)(void* self);
+static DialogFn_t g_origDialogInit   = nullptr;
+static DialogFn_t g_origDialogDeinit = nullptr;
+static uintptr_t obs_DialogInitialize(void* self) {
+    g_dialogDepth.fetch_add(1);
+    return g_origDialogInit ? g_origDialogInit(self) : 0;
+}
+static uintptr_t obs_DialogDeinitialize(void* self) {
+    int d = g_dialogDepth.load();
+    while (d > 0 && !g_dialogDepth.compare_exchange_weak(d, d - 1)) {}
+    g_quitDialogPending.store(false);
+    return g_origDialogDeinit ? g_origDialogDeinit(self) : 0;
+}
 static void PauseMenu_Queue(int act) {
     if (act == 3) {
         __atomic_store_n(&g_quitQueued, true, __ATOMIC_RELEASE);
@@ -2290,7 +2328,10 @@ static VoidNoArg_t g_origBeginFrame = nullptr;
 static void hooked_VCScreenBeginFrame() {
     if (__atomic_exchange_n(&g_quitQueued, false, __ATOMIC_ACQ_REL)) {
         void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc;
-        if (g_queryQuitConsent && proc) g_queryQuitConsent(proc, s_dummySubItem);
+        if (g_queryQuitConsent && proc) {
+            g_quitDialogPending.store(true);
+            g_queryQuitConsent(proc, s_dummySubItem);
+        }
     }
     if (g_origBeginFrame) g_origBeginFrame();
 }
@@ -2457,7 +2498,7 @@ static const PauseMenuCallbacks kPauseCallbacks = {
     &PauseMenu_OpenSubsCb,
     &PauseMenu_OptionItemCb,
     &PauseMenu_OpenCameraCb,
-    +[](){ g_pauseMenu.dismissed = true; PauseMenu_Queue(3); }, // Direct 1-tap Quit consent dialog
+    +[](){ PauseMenu_Queue(3); }, // Direct 1-tap Quit consent dialog
     &PauseMenu_GetAudioVolCb,
     &PauseMenu_StepAudioVolCb,
     &PauseMenu_OpenPauseCb,
@@ -2473,7 +2514,7 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
     for (int tries = 0; tries < 8; ++tries) {
         const int32_t rc = g_origAInputGetEvent(queue, outEvent);
         if (rc < 0 || !outEvent || !*outEvent) return rc;
-        const bool pauseActive = g_sb.isPaused && g_cfg.pauseMenu && !g_pauseMenu.dismissed;
+        const bool pauseActive = g_sb.isPaused && g_cfg.pauseMenu && !g_pauseMenu.dismissed && !QuitDialogUp();
         const bool anyOverlay = g_ht.active || g_eq.active || pauseActive;
         if (!anyOverlay && !g_modMenu.gearShown && !g_modMenu.open && !g_subMenu.pillShown && !g_subMenu.open && !g_pauseMenu.nbaBtnShown) return rc;
         if (!g_fnInputGetType || !g_fnMotionGetAction || !g_fnMotionGetX) return rc;
@@ -2518,7 +2559,7 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
         if (ModMenu_HandleTouch(x, y, a)) eat = true;
         else if (SubMenu_HandleTouch(x, y, a, kSubCallbacks)) eat = true;
         else if (PauseMenu_HandleNbaButtonTouch(x, y, a, kPauseCallbacks)) eat = true;
-        else if (!(g_pauseSubScreenActive && g_pauseIsMain && !g_pauseIsMain()) &&
+        else if (!QuitDialogUp() && !(g_pauseSubScreenActive && g_pauseIsMain && !g_pauseIsMain()) &&
                  PauseMenu_HandleTouch(x, y, a, kPauseCallbacks)) eat = true;
         else if (a == 0 && (g_ht.active || g_eq.active)) {
             if (g_ht.active) Halftime_Dismiss();
@@ -2659,6 +2700,7 @@ static void hooked_PauseMainInit(void* proc) {
     if (g_origPauseMainInit) g_origPauseMainInit(proc);
 }
 static void hooked_PauseMainDeinit(void* proc) {
+    ResetQuitDialog();
     if (g_pauseProc == proc) g_pauseProc = nullptr;
     SetSbPaused(false);
     if (g_origPauseMainDeinit) g_origPauseMainDeinit(proc);
@@ -2672,6 +2714,7 @@ static void hooked_PauseSlideInit(void* proc) {
     if (g_origPauseSlideInit) g_origPauseSlideInit(proc);
 }
 static void hooked_PauseSlideExit(void* proc, const void* item) {
+    ResetQuitDialog();
     if (g_pauseProc == proc) g_pauseProc = nullptr;
     SetSbPaused(false);
     if (g_origPauseSlideExit) g_origPauseSlideExit(proc, item);
@@ -3178,9 +3221,10 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     g_title.finished = false;
     g_lineup.finished = false;
 
-    const bool allowGear = (g_sb.isPaused || !g_sb.inGame) && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
-    const bool allowPill = g_cfg.subMenu && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
-    const bool sbWantDraw = g_cfg.scorebug && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active;
+    const bool allowGear = !QuitDialogUp() && (g_sb.isPaused || !g_sb.inGame) && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
+    const bool replay = IsAnyReplayActive();
+    const bool allowPill = !replay && g_cfg.subMenu && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
+    const bool sbWantDraw = !replay && g_cfg.scorebug && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active;
     if (!g_commonDrawPatched && !g_draw2DPatched && !kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
         !g_tipoff.active && !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting && !sbWantDraw &&
         !allowGear && !allowPill && !g_modMenu.open && !g_subMenu.open) {
@@ -3225,7 +3269,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
 
         // Update & draw Prime-style Scorebug underneath fullscreen wipes/reports
-        g_sb.suppressHud = g_pauseSubScreenActive || g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_wipe.active;
+        g_sb.suppressHud = replay || g_pauseSubScreenActive || g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_wipe.active;
         if (g_sb.inGame) {
             for (int qi = 0; qi < localSubCnt; ++qi) Scorebug_TriggerSub(localSubs[qi].isAway, localSubs[qi].inP, localSubs[qi].outP);
             if (doSbToDismiss) Scorebug_DismissTimeoutPill();
@@ -3591,7 +3635,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
             const bool onStockSubScreen = g_pauseSubScreenActive && g_pauseIsMain && !g_pauseIsMain();
-            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed && !onStockSubScreen;
+            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed && !onStockSubScreen && !QuitDialogUp();
             const bool inMatchState = g_sb.inGame || g_sb.inQuarterBreak || g_sb.quarter >= 2 ||
                                       g_ht.active || g_eq.active || g_title.active || g_lineup.active || g_tipoff.active;
             const bool hideStockOvl2D = inMatchState && !g_sb.isPaused && !g_pauseSubScreenActive;
@@ -3614,7 +3658,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                     fillBox(g_getHomeTeam ? g_getHomeTeam() : nullptr, g_sb.home.score, g_pauseMenu.homeBox);
                 }
             }
-            if (g_cfg.pauseMenu && !onStockSubScreen) {
+            if (g_cfg.pauseMenu && !onStockSubScreen && !QuitDialogUp()) {
                 const CachedTexture pAway = g_sb.away.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
                 const CachedTexture pHome = g_sb.home.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
                 PauseMenu_Draw(pAway, pHome, &PauseMenu_GetAudioVolCb, &PauseMenu_GetCtrlValCb);
@@ -3918,6 +3962,12 @@ static void InstallPregameStateObservers(uintptr_t base) {
         reinterpret_cast<void*>(&obs_PregameJumpBallEnter),
         reinterpret_cast<void**>(&g_origPregameJumpBallEnter), "JUMP_BALL::Enter") ? 1 : 0;
     LOGI("v27.15 pregame observers installed: %d/7", installed);
+    PatchVtableSlotExact(base, 0x24eb898u, 0x00e13328u,
+        reinterpret_cast<void*>(&obs_DialogInitialize),
+        reinterpret_cast<void**>(&g_origDialogInit), "STANDARDDIALOG::Initialize");
+    PatchVtableSlotExact(base, 0x24eb898u, 0x00e13a84u,
+        reinterpret_cast<void*>(&obs_DialogDeinitialize),
+        reinterpret_cast<void**>(&g_origDialogDeinit), "STANDARDDIALOG::Deinitialize");
 }
 
 static bool PatchGotSlot(void** slot, void* newFn, void** origOut, uintptr_t page) {
@@ -4025,6 +4075,11 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pauseEndFn        = reinterpret_cast<PauseEndFn_t>(dlsym(h, "_Z22CON_HandlePauseMenuEndi"));
             g_evtPauseEnd       = reinterpret_cast<PauseEvtVoidFn_t>(dlsym(h, "_Z16EVT_PauseMenuEndv"));
             g_cameraMenuActive  = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19CameraMenu_IsActivev"));
+            g_replayNike       = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z19NikeReplay_IsActivev"));
+            g_replayInstPlay   = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z27InstantReplay_IsPlayingBackv"));
+            g_replayInstTape   = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z27InstantReplay_IsTapePlayingv"));
+            g_replayLoaded     = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z28Replay_IsPlayingLoadedReplayv"));
+            g_replayCommentary = reinterpret_cast<PauseBoolFn_t>(dlsym(h, "_Z29CommentaryReplay_IsInProgressv"));
             g_instantReplayInit = reinterpret_cast<PauseVoidFn_t>(dlsym(h, "_Z27InstantReplay_Game_InitMenuP16PROCESS_INSTANCE"));
             // Unsafe ActivateItem_* lookups removed (only mutate [x1+off] flags, segfault on nullptr).
             g_evtPauseStart     = reinterpret_cast<PauseEvtVoidFn_t>(dlsym(h, "_Z18EVT_PauseMenuStartv"));

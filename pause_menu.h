@@ -376,7 +376,6 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
                 g_pauseMenu.inOptions    = false;
                 g_pauseMenu.inAudio      = false;
                 g_pauseMenu.inController = false;
-                g_pauseMenu.dismissed    = true;
                 if (cb.onQuit) cb.onQuit();
             }
             return true;
