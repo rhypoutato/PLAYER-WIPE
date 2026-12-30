@@ -2693,8 +2693,15 @@ struct VcuiLogEntry {
 static VcuiLogEntry g_vcuiLogEntries[kVcuiLogMax]{};
 static int          g_vcuiLogCount = 0;
 
+// Step 3: selective VCUI blocklist (verified from pwipe_vcui_log.txt)
+// Keeps all VirtualController2K16 buttons (0x968719d9) & sticks (0x40f2e51f/0xef25b826) visible.
+static bool IsVcuiBlockedCrc(uint32_t crc) {
+    return crc == 0x03b15637u || crc == 0x2cdc2538u || crc == 0x22607172u;
+}
+
 static void hooked_VcuiDrawElement(void* vcui, void* el, void* mtx) {
-    if (el && IsMapped(el, 0x50) && g_vcuiLogCount < kVcuiLogMax) {
+    const bool wantHide = g_vcuiHideFlag.load(std::memory_order_relaxed);
+    if (el && IsMapped(el, 0x50)) {
         const auto* base = static_cast<const uint8_t*>(el);
         uint32_t crc0 = 0, crc1 = 0, parentCrc0 = 0;
         std::memcpy(&crc0, base + 0x00, 4);
@@ -2704,23 +2711,28 @@ static void hooked_VcuiDrawElement(void* vcui, void* el, void* mtx) {
         if (parent && IsMapped(parent, 8)) {
             std::memcpy(&parentCrc0, static_cast<const uint8_t*>(parent) + 0x00, 4);
         }
-        const uint8_t phase = g_vcuiHideFlag.load(std::memory_order_relaxed) ? 1u : 0u;
-        bool seen = false;
-        for (int i = 0; i < g_vcuiLogCount; ++i) {
-            const auto& e = g_vcuiLogEntries[i];
-            if (e.crc0 == crc0 && e.crc1 == crc1 && e.parentCrc0 == parentCrc0 && e.phase == phase) {
-                seen = true;
-                break;
-            }
+        // Skip only hide-only stock overlay trees while preserving touch buttons/sticks
+        if (wantHide && (IsVcuiBlockedCrc(crc0) || IsVcuiBlockedCrc(parentCrc0))) {
+            return;
         }
-        if (!seen) {
-            g_vcuiLogEntries[g_vcuiLogCount++] = { crc0, crc1, parentCrc0, phase };
-            if (FILE* fp = std::fopen("/sdcard/Download/pwipe_vcui_log.txt", "a")) {
-                std::fprintf(fp, "%s q=%d crc0=0x%08x crc1=0x%08x parent=0x%08x\n",
-                             phase ? "hide" : "live",
-                             g_vcuiQuarter.load(std::memory_order_relaxed),
-                             crc0, crc1, parentCrc0);
-                std::fclose(fp);
+        // Lightweight logger for Q2+ or newly seen root elements only (to catch EOQ/SOQ banner CRCs)
+        const int q = g_vcuiQuarter.load(std::memory_order_relaxed);
+        if (q >= 2 && wantHide && g_vcuiLogCount < kVcuiLogMax) {
+            bool seen = false;
+            for (int i = 0; i < g_vcuiLogCount; ++i) {
+                const auto& e = g_vcuiLogEntries[i];
+                if (e.crc0 == crc0 && e.crc1 == crc1 && e.parentCrc0 == parentCrc0 && e.phase == 2u) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) {
+                g_vcuiLogEntries[g_vcuiLogCount++] = { crc0, crc1, parentCrc0, 2u };
+                if (FILE* fp = std::fopen("/sdcard/Download/pwipe_vcui_log.txt", "a")) {
+                    std::fprintf(fp, "q%d_hide crc0=0x%08x crc1=0x%08x parent=0x%08x\n",
+                                 q, crc0, crc1, parentCrc0);
+                    std::fclose(fp);
+                }
             }
         }
     }
@@ -2767,7 +2779,7 @@ static void UpdateStockOverlay2DVisibility(bool wantHide) {
         }
         g_draw2DOrigSaved = true;
     }
-    // TEMP Step 2 capture: leave kDraw2DOffsets[2] (0x157daac, VCUI::Draw) active so DrawElement logs CRCs.
+    // Step 3 selective filter: leave kDraw2DOffsets[2] (0x157daac, VCUI::Draw) active so touch buttons stay live.
     for (int i = 0; i < 2; ++i) {
         auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kDraw2DOffsets[i]);
         const uint32_t word = wantHide ? kArm64NopWord : g_draw2DOrigWords[i];
