@@ -30,6 +30,7 @@
 #include "scorebug.h"
 #include "title_card.h"
 #include "mod_menu.h"
+#include "mod_hub.h"
 #include "sub_menu.h"
 #include "pause_menu.h"
 
@@ -2542,7 +2543,7 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
         if (rc < 0 || !outEvent || !*outEvent) return rc;
         const bool pauseActive = g_sb.isPaused && g_cfg.pauseMenu && !g_pauseMenu.dismissed && !QuitDialogUp();
         const bool anyOverlay = g_ht.active || g_eq.active || pauseActive;
-        if (!anyOverlay && !g_modMenu.gearShown && !g_modMenu.open && !g_subMenu.pillShown && !g_subMenu.open && !g_pauseMenu.nbaBtnShown) return rc;
+        if (!anyOverlay && !g_modMenu.gearShown && !g_modMenu.open && !g_modHub.open && !g_subMenu.pillShown && !g_subMenu.open && !g_pauseMenu.nbaBtnShown) return rc;
         if (!g_fnInputGetType || !g_fnMotionGetAction || !g_fnMotionGetX) return rc;
         AInputEvent* ev = *outEvent;
         if (g_fnInputGetType(ev) != AINPUT_EVENT_TYPE_MOTION) return rc;
@@ -2582,7 +2583,8 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
         }
 
         bool eat = false;
-        if (ModMenu_HandleTouch(x, y, a)) eat = true;
+        if (ModHub_HandleTouch(x, y, a, g_cfg)) eat = true;
+        else if (ModMenu_HandleTouch(x, y, a)) eat = true;
         else if (SubMenu_HandleTouch(x, y, a, kSubCallbacks)) eat = true;
         else if (PauseMenu_HandleNbaButtonTouch(x, y, a, kPauseCallbacks)) eat = true;
         else if (!QuitDialogUp() && !(g_pauseSubScreenActive && g_pauseIsMain && !g_pauseIsMain()) &&
@@ -2756,6 +2758,64 @@ static void InstallVcuiLogHook(uintptr_t gameBase) {
         std::fprintf(fp, "# pwipe_vcui_log orig=%p got=%p\n", cur, static_cast<void*>(slot));
         std::fclose(fp);
     }
+}
+
+// ---- Native CREDITS host for PLAYER-WIPE 2K27 Hub (verified from pwipe_menu_slots.txt) ----
+// Zero collision with SEB MODS (2K Beats) & keeps in-game gear toggleable via g_modHub.showGear.
+using CreditsDrawFn_t   = void (*)();
+using CreditsIsDoneFn_t = int (*)();
+using CreditsDeinitFn_t = void (*)();
+static constexpr uintptr_t kCreditsDrawAbsOff   = 0x24fcfb0u; // R_AARCH64_ABS64 -> 0x00d7a9e8
+static constexpr uintptr_t kCreditsIsDoneGotOff = 0x25ff590u; // R_AARCH64_JUMP_SLOT -> 0x00d7b144
+static constexpr uintptr_t kCreditsDeinitGotOff = 0x25feff0u; // R_AARCH64_JUMP_SLOT -> 0x00d7a7a8
+static CreditsDrawFn_t   g_origCreditsDraw   = nullptr;
+static CreditsIsDoneFn_t g_origCreditsIsDone = nullptr;
+static CreditsDeinitFn_t g_origCreditsDeinit = nullptr;
+static bool              g_creditsHubHooked  = false;
+
+static void hooked_CreditsDrawModule() {
+    if (!g_modHub.open && !g_modHub.closeRequested) {
+        ModHub_LoadCfg();
+        g_modHub.open = true;
+    }
+}
+static int hooked_CreditsIsDone() {
+    if (g_modHub.closeRequested) {
+        g_modHub.closeRequested = false;
+        g_modHub.open = false;
+        return 1;
+    }
+    return 0;
+}
+static void hooked_CreditsDeinitModule() {
+    ModHub_Reset();
+    if (g_origCreditsDeinit) g_origCreditsDeinit();
+}
+
+static bool PatchPtrSlotSafe(uintptr_t gameBase, uintptr_t relOff, void* repl, void** origOut) {
+    auto** slot = reinterpret_cast<void**>(gameBase + relOff);
+    if (!IsMapped(slot, sizeof(void*))) return false;
+    void* cur = *slot;
+    if (!cur || cur == repl) return false;
+    const long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0) return false;
+    void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(static_cast<uintptr_t>(page) - 1));
+    if (mprotect(start, static_cast<size_t>(page), PROT_READ | PROT_WRITE) != 0) return false;
+    if (origOut) *origOut = cur;
+    *slot = repl;
+    return true;
+}
+
+static void InstallCreditsModHubHook(uintptr_t gameBase) {
+    if (!gameBase || g_creditsHubHooked) return;
+    ModHub_LoadCfg();
+    const bool okDraw = PatchPtrSlotSafe(gameBase, kCreditsDrawAbsOff,
+        reinterpret_cast<void*>(&hooked_CreditsDrawModule), reinterpret_cast<void**>(&g_origCreditsDraw));
+    const bool okDone = PatchPtrSlotSafe(gameBase, kCreditsIsDoneGotOff,
+        reinterpret_cast<void*>(&hooked_CreditsIsDone), reinterpret_cast<void**>(&g_origCreditsIsDone));
+    const bool okDeinit = PatchPtrSlotSafe(gameBase, kCreditsDeinitGotOff,
+        reinterpret_cast<void*>(&hooked_CreditsDeinitModule), reinterpret_cast<void**>(&g_origCreditsDeinit));
+    g_creditsHubHooked = okDraw || okDone || okDeinit;
 }
 
 static void UpdateStockOverlay2DVisibility(bool wantHide) {
@@ -3319,13 +3379,14 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     g_title.finished = false;
     g_lineup.finished = false;
 
-    const bool allowGear = !QuitDialogUp() && (g_sb.isPaused || !g_sb.inGame) && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
+    ModHub_LoadCfg();
+    const bool allowGear = g_modHub.showGear && !g_modHub.open && !QuitDialogUp() && (g_sb.isPaused || !g_sb.inGame) && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
     const bool replay = IsAnyReplayActive();
     const bool allowPill = !replay && g_cfg.subMenu && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
     const bool sbWantDraw = !replay && g_cfg.scorebug && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active && !sbWipeHold;
     if (!g_commonDrawPatched && !g_draw2DPatched && !kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
         !g_tipoff.active && !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting && !sbWantDraw &&
-        !allowGear && !allowPill && !g_modMenu.open && !g_subMenu.open) {
+        !allowGear && !allowPill && !g_modMenu.open && !g_modHub.open && !g_subMenu.open) {
         EGLBoolean ok = CallNextSwap(dpy, surface);
         t_inSwap = false;
         return ok;
@@ -3778,6 +3839,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             SubMenu_Draw(allowPill, kSubCallbacks, subLogo, subTm.primary, subTop);
         }
         ModMenu_Draw(allowGear);
+        ModHub_Draw(g_cfg);
         if (kDebugMode) DrawDebugBar();
 
         ImGui::Render();
@@ -4213,6 +4275,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                     LOGI("recorded game base @ %p for lazy pause/overlay toggle", reinterpret_cast<void*>(g_gameBase));
                     InstallPregameStateObservers(g_gameBase);
                     InstallVcuiLogHook(g_gameBase);
+                    InstallCreditsModHubHook(g_gameBase);
                 }
             }
 
