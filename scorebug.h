@@ -645,13 +645,13 @@ inline void DrawScoreTransition(ImDrawList* dl, ImFont* wideFont,
                                 float x0, float y0, float w, float h,
                                 int score, ImU32 numCol,
                                 int burstPts, int oldScore, float frame,
-                                float scale, bool tallBoost = false) {
+                                float scale, bool tallBoost = false, float yFrac = 0.485f) {
     char sBuf[16];
     std::snprintf(sBuf, sizeof(sBuf), "%d", std::max(0, score));
     const float maxScoreFs = tallBoost ? std::min(96.0f * scale, h * 0.96f)
                                        : std::min(62.0f * scale, h * 0.80f);
     const float fs = FitFontSize(wideFont, maxScoreFs, 30.0f * scale, sBuf, w - 12.0f * scale);
-    const ImVec2 center(x0 + w * 0.5f, y0 + h * 0.56f);
+    const ImVec2 center(x0 + w * 0.5f, y0 + h * yFrac);
     const float step = h * (34.0f / 120.0f);
 
     const float sVis = (burstPts == 3 && frame >= 0.0f)
@@ -2713,7 +2713,7 @@ inline void Scorebug_Draw() {
     }
     sb_detail::DrawScoreTransition(dl, wideFont, xAScore, coreY, scoreW, topH,
                                    g_sb.away.score, aNumCol,
-                                   g_sb.burstPts, g_sb.burstOldScore, aFrame, scale);
+                                   g_sb.burstPts, g_sb.burstOldScore, aFrame, scale, false, 0.56f);
     if (g_sb.burstPts == 3)
         sb_detail::DrawThreeHand(dl, wideFont, xAScore + scoreW * 0.5f, coreY + topH, topH,
                                  g_sb.away.primary, g_sb.away.secondary, false, aFrame);
@@ -2808,7 +2808,7 @@ inline void Scorebug_Draw() {
     }
     sb_detail::DrawScoreTransition(dl, wideFont, xHScore, coreY, scoreW, topH,
                                    g_sb.home.score, hNumCol,
-                                   g_sb.burstPts, g_sb.burstOldScore, hFrame, scale);
+                                   g_sb.burstPts, g_sb.burstOldScore, hFrame, scale, false, 0.56f);
     if (g_sb.burstPts == 3)
         sb_detail::DrawThreeHand(dl, wideFont, xHScore + scoreW * 0.5f, coreY + topH, topH,
                                  g_sb.home.primary, g_sb.home.secondary, true, hFrame);
