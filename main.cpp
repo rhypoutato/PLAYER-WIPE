@@ -1841,14 +1841,6 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
 
     if (tf >= 5) inBonus = true;
 
-    if (FILE* f = std::fopen("/storage/emulated/0/Download/pwipe_foul.txt", "a")) {
-        std::fprintf(f, "call=%s q=%d aBefore=%d hBefore=%d aNow=%d hNow=%d awayInc=%d homeInc=%d "
-                        "knownA=%d knownB=%d awayA=%d awayB=%d pdA=%p pdB=%p pd=%p isAway=%d knownTeam=%d tf=%d pf=%d\n",
-                     callName, q, aBefore, hBefore, aNow, hNow, awayInc, homeInc,
-                     knownA, knownB, awayA, awayB, pdA, pdB, pd, isAway, knownTeam, tf, pf);
-        std::fclose(f);
-    }
-
     pthread_mutex_lock(&g_wipeMutex);
     if (now - s_lastFoulAt < 1.5 && std::strcmp(s_lastFoulTxt, callName) == 0) {
         pthread_mutex_unlock(&g_wipeMutex);
@@ -2367,13 +2359,6 @@ static void PauseMenu_RunQueued() {
     const int act = __atomic_exchange_n(&g_pauseAct, 0, __ATOMIC_ACQ_REL);
     if (!act) return;
     void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc;
-    if (FILE* f = std::fopen("/storage/emulated/0/Download/pwipe_pause.txt", "a")) {
-        const auto* p = static_cast<const uint8_t*>(proc);
-        const int state = (IsPlausiblePtr(p) && IsMapped(p, 0x200)) ? *reinterpret_cast<const int*>(p + 0x1fc) : -1;
-        std::fprintf(f, "act=%d proc=%p live=%p state=%d tap=%d run=%d\n", act, proc, g_pauseProc, state,
-                     static_cast<int>(g_pauseTapTid), static_cast<int>(gettid()));
-        std::fclose(f);
-    }
     // same order as the stock timeout: needs the pause proc, so call before closing it
     if (act == 2 && g_pauseCallTimeout && proc) g_pauseCallTimeout(proc);
     PauseMenu_ResumeCb();
@@ -2587,7 +2572,6 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
         if (ModHub_HandleTouch(x, y, a, g_cfg)) { if (g_modHub.closeRequested) ForceCreditsDoneState(); eat = true; }
         else if (ModMenu_HandleTouch(x, y, a)) eat = true;
         else if (SubMenu_HandleTouch(x, y, a, kSubCallbacks)) eat = true;
-        else if (PauseMenu_HandleNbaButtonTouch(x, y, a, kPauseCallbacks)) eat = true;
         else if (!QuitDialogUp() && !(g_pauseSubScreenActive && g_pauseIsMain && !g_pauseIsMain()) &&
                  PauseMenu_HandleTouch(x, y, a, kPauseCallbacks)) eat = true;
         else if (a == 0 && (g_ht.active || g_eq.active)) {
@@ -2687,56 +2671,24 @@ static bool                g_vcuiLogHooked       = false;
 static std::atomic<bool>   g_vcuiHideFlag{false};
 static std::atomic<int>    g_vcuiQuarter{0};
 static constexpr int       kVcuiLogMax = 256;
-struct VcuiLogEntry {
-    uint32_t crc0;
-    uint32_t crc1;
-    uint32_t parentCrc0;
-    uint8_t  phase; // 0 = live/pause, 1 = hide
-};
-static VcuiLogEntry g_vcuiLogEntries[kVcuiLogMax]{};
-static int          g_vcuiLogCount = 0;
-
-// Step 3: selective VCUI blocklist (verified from pwipe_vcui_log.txt)
+// Selective VCUI blocklist (fast path: zero IsMapped / zero file I/O per frame)
 // Keeps all VirtualController2K16 buttons (0x968719d9) & sticks (0x40f2e51f/0xef25b826) visible.
-static bool IsVcuiBlockedCrc(uint32_t crc) {
+static inline bool IsVcuiBlockedCrc(uint32_t crc) {
     return crc == 0x03b15637u || crc == 0x2cdc2538u || crc == 0x22607172u || crc == 0xda306d72u;
 }
 
 static void hooked_VcuiDrawElement(void* vcui, void* el, void* mtx) {
-    const bool wantHide = g_vcuiHideFlag.load(std::memory_order_relaxed);
-    if (el && IsMapped(el, 0x50)) {
+    if (el && g_vcuiHideFlag.load(std::memory_order_relaxed) && IsPlausiblePtr(el)) {
         const auto* base = static_cast<const uint8_t*>(el);
-        uint32_t crc0 = 0, crc1 = 0, parentCrc0 = 0;
+        uint32_t crc0 = 0;
         std::memcpy(&crc0, base + 0x00, 4);
-        std::memcpy(&crc1, base + 0x04, 4);
+        if (IsVcuiBlockedCrc(crc0)) return;
         const void* parent = nullptr;
         std::memcpy(&parent, base + 0x48, sizeof(parent));
-        if (parent && IsMapped(parent, 8)) {
+        if (parent && IsPlausiblePtr(parent)) {
+            uint32_t parentCrc0 = 0;
             std::memcpy(&parentCrc0, static_cast<const uint8_t*>(parent) + 0x00, 4);
-        }
-        // Skip only hide-only stock overlay trees while preserving touch buttons/sticks
-        if (wantHide && (IsVcuiBlockedCrc(crc0) || IsVcuiBlockedCrc(parentCrc0))) {
-            return;
-        }
-        // Lightweight logger for Q2+ or newly seen root elements only (to catch EOQ/SOQ banner CRCs)
-        const int q = g_vcuiQuarter.load(std::memory_order_relaxed);
-        if (q >= 2 && wantHide && g_vcuiLogCount < kVcuiLogMax) {
-            bool seen = false;
-            for (int i = 0; i < g_vcuiLogCount; ++i) {
-                const auto& e = g_vcuiLogEntries[i];
-                if (e.crc0 == crc0 && e.crc1 == crc1 && e.parentCrc0 == parentCrc0 && e.phase == 2u) {
-                    seen = true;
-                    break;
-                }
-            }
-            if (!seen) {
-                g_vcuiLogEntries[g_vcuiLogCount++] = { crc0, crc1, parentCrc0, 2u };
-                if (FILE* fp = std::fopen("/sdcard/Download/pwipe_vcui_log.txt", "a")) {
-                    std::fprintf(fp, "q%d_hide crc0=0x%08x crc1=0x%08x parent=0x%08x\n",
-                                 q, crc0, crc1, parentCrc0);
-                    std::fclose(fp);
-                }
-            }
+            if (IsVcuiBlockedCrc(parentCrc0)) return;
         }
     }
     if (g_origVcuiDrawElement) g_origVcuiDrawElement(vcui, el, mtx);
@@ -2755,10 +2707,48 @@ static void InstallVcuiLogHook(uintptr_t gameBase) {
     g_origVcuiDrawElement = reinterpret_cast<VcuiDrawElementFn_t>(cur);
     *slot = reinterpret_cast<void*>(&hooked_VcuiDrawElement);
     g_vcuiLogHooked = true;
-    if (FILE* fp = std::fopen("/sdcard/Download/pwipe_vcui_log.txt", "w")) {
-        std::fprintf(fp, "# pwipe_vcui_log orig=%p got=%p\n", cur, static_cast<void*>(slot));
-        std::fclose(fp);
+}
+
+// ---- VCLOCALIZE::GetString GOT hook: rename "CREDITS" -> "PATATAS MODS" ----
+// Verified matching on both /sdcard/Download and /sdcard/Download/libusing (GOT slot 0x262d978).
+using VcLocalizeGetStringFn_t = const wchar_t* (*)(uint32_t crc);
+static constexpr uintptr_t kVcLocalizeGetStrGotOff = 0x262d978u;
+static VcLocalizeGetStringFn_t g_origVcLocalizeGetString = nullptr;
+static bool                    g_vcLocalizeHooked        = false;
+
+static bool IsCreditsWideStr(const wchar_t* s) {
+    if (!s) return false;
+    static const char* kTarget = "CREDITS";
+    for (int i = 0; i < 7; ++i) {
+        const wchar_t ch = s[i];
+        if (ch == 0) return false;
+        const wchar_t up = (ch >= L'a' && ch <= L'z') ? (ch - (L'a' - L'A')) : ch;
+        if (up != static_cast<wchar_t>(kTarget[i])) return false;
     }
+    return s[7] == 0;
+}
+
+static const wchar_t* hooked_VcLocalizeGetString(uint32_t crc) {
+    const wchar_t* res = g_origVcLocalizeGetString ? g_origVcLocalizeGetString(crc) : nullptr;
+    if (res && IsCreditsWideStr(res)) {
+        return L"PATATAS MODS";
+    }
+    return res;
+}
+
+static void InstallCreditsRenameHook(uintptr_t gameBase) {
+    if (!gameBase || g_vcLocalizeHooked) return;
+    auto** slot = reinterpret_cast<void**>(gameBase + kVcLocalizeGetStrGotOff);
+    if (!IsMapped(slot, sizeof(void*))) return;
+    void* cur = *slot;
+    if (!cur || cur == reinterpret_cast<void*>(&hooked_VcLocalizeGetString)) return;
+    const long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0) return;
+    void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(static_cast<uintptr_t>(page) - 1));
+    if (mprotect(start, static_cast<size_t>(page), PROT_READ | PROT_WRITE) != 0) return;
+    g_origVcLocalizeGetString = reinterpret_cast<VcLocalizeGetStringFn_t>(cur);
+    *slot = reinterpret_cast<void*>(&hooked_VcLocalizeGetString);
+    g_vcLocalizeHooked = true;
 }
 
 // ---- Native CREDITS host for PLAYER-WIPE 2K27 Hub (verified from pwipe_menu_slots.txt) ----
@@ -3841,9 +3831,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 const CachedTexture pAway = (drawPauseLogos && g_sb.away.logoKey[0]) ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
                 const CachedTexture pHome = (drawPauseLogos && g_sb.home.logoKey[0]) ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
                 PauseMenu_Draw(pAway, pHome, &PauseMenu_GetAudioVolCb, &PauseMenu_GetCtrlValCb);
-                const bool showNbaBtn = hideStockOvl2D && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
-                const CachedTexture nbaTex = showNbaBtn ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "nba_pause_btn") : CachedTexture{};
-                PauseMenu_DrawNbaButton(showNbaBtn, nbaTex);
+                g_pauseMenu.nbaBtnShown = false;
             }
             float subTop = 0.0f; // > 0: pause menu showing, drawer goes under its tiles
             if (hideStockPause) {
@@ -4291,6 +4279,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                     InstallPregameStateObservers(g_gameBase);
                     InstallVcuiLogHook(g_gameBase);
                     InstallCreditsModHubHook(g_gameBase);
+                    InstallCreditsRenameHook(g_gameBase);
                 }
             }
 
