@@ -511,6 +511,8 @@ using RefTimeout_t      = void (*)(void* aiTeam, int type, int reason, bool b);
 static GetShotClock_t    g_getShotClock        = nullptr;
 static InBonus_t         g_inBonus             = nullptr;
 using GetPlayerDataFromAi_t = const void* (*)(const void*);
+using IsOnCourt_t = bool (*)(const void*);
+static IsOnCourt_t g_isPlayerOnCourt = nullptr;
 static GetStatInt_t          g_getPlayerFouls      = nullptr;
 static GetPlayerDataFromAi_t g_defGetPlayerData    = nullptr;
 static TeamStatInt_t         g_getTeamFouls        = nullptr;
@@ -1431,7 +1433,7 @@ static void RefreshSbTeamInfo(const void* team, SbTeamInfo& out, bool isHome) {
     report_detail::MakeAbbrev(out.teamName, out.logoKey, out.abbrev, sizeof(out.abbrev));
 
     if (g_getTeamFouls) {
-        const int f = g_getTeamFouls(isHome ? 1 : 0, std::clamp(g_sb.quarter, 1, 4));
+        const int f = g_getTeamFouls(isHome ? 0 : 1, std::clamp(g_sb.quarter, 1, 4));
         if (f >= 0 && f <= 99) out.fouls = f;
     }
     if (g_getTeamTO) {
@@ -1772,8 +1774,8 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
     int aNow = aBefore, hNow = hBefore;
     bool awayInc = false, homeInc = false;
     if (g_getTeamFouls) {
-        aNow = std::max(0, g_getTeamFouls(0, q));
-        hNow = std::max(0, g_getTeamFouls(1, q));
+        aNow = std::max(0, g_getTeamFouls(1, q));
+        hNow = std::max(0, g_getTeamFouls(0, q));
         awayInc = (aNow > aBefore);
         homeInc = (hNow > hBefore);
     }
@@ -1872,8 +1874,8 @@ static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur)
     const int hBefore = g_sb.home.fouls;
     int tf = -1;
     if (g_getTeamFouls) {
-        const int aNow = std::max(0, g_getTeamFouls(0, q));
-        const int hNow = std::max(0, g_getTeamFouls(1, q));
+        const int aNow = std::max(0, g_getTeamFouls(1, q));
+        const int hNow = std::max(0, g_getTeamFouls(0, q));
         if (aNow > aBefore) tf = aNow;
         else if (hNow > hBefore) tf = hNow;
     }
@@ -2067,20 +2069,28 @@ static void SubMenu_RefreshCb(SubMenuState& st) {
     st.bench.clear();
     st.benchCount = 0;
 
-    // Primary: use verified team roster pointer (tb[0xe1] count, roster[0..count-1]) + g_getStarter for on-court 5
+    // Primary: use verified team roster pointer (tb[0xe1] count, roster[0..count-1]) split by live on-court group
     const void* team = (st.teamIdx == 0) ? (g_getHomeTeam ? g_getHomeTeam() : nullptr)
                                          : (g_getAwayTeam ? g_getAwayTeam() : nullptr);
     if (IsPlausiblePtr(team) && IsMapped(team, 0xe2)) {
+        const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
+        const int total = std::clamp(static_cast<int>(tb[0xe1]), 0, 20);
+        const void* const* roster = reinterpret_cast<const void* const*>(tb);
         int cIdx = 0;
-        if (g_getStarter) {
+        if (g_isPlayerOnCourt) {
+            for (int i = 0; i < total && cIdx < kSubMaxCourt; ++i) {
+                const void* rp = roster[i];
+                if (!IsPlausiblePtr(rp) || !IsMapped(rp, 0x194)) continue;
+                if (g_isPlayerOnCourt(rp)) SubFillRow(st.court[cIdx++], rp);
+            }
+        }
+        // Fallback only if live on-court query returned 0 players
+        if (cIdx == 0 && g_getStarter) {
             for (int i = 0; i < kSubMaxCourt; ++i) {
                 const void* pd = g_getStarter(team, i);
                 if (IsPlausiblePtr(pd) && IsMapped(pd, 0x194)) SubFillRow(st.court[cIdx++], pd);
             }
         }
-        const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
-        const int total = std::clamp(static_cast<int>(tb[0xe1]), 0, 20);
-        const void* const* roster = reinterpret_cast<const void* const*>(tb);
         for (int i = 0; i < total; ++i) {
             const void* rp = roster[i];
             if (!IsPlausiblePtr(rp) || !IsMapped(rp, 0x194)) continue;
@@ -2150,13 +2160,29 @@ static void SubMenu_FlushPendingWhistleSub() {
     for (int apiTeam = 0; apiTeam <= 1; ++apiTeam) {
         const void* team = (apiTeam == 1) ? (g_getHomeTeam ? g_getHomeTeam() : nullptr)
                                           : (g_getAwayTeam ? g_getAwayTeam() : nullptr);
-        if (!IsPlausiblePtr(team) || !g_getStarter) continue;
-        bool ok5 = true;
-        for (int i = 0; i < 5; ++i) {
-            line5Team[apiTeam][i] = g_getStarter(team, i);
-            if (!IsPlausiblePtr(line5Team[apiTeam][i])) { ok5 = false; break; }
+        if (!IsPlausiblePtr(team)) continue;
+        int liveCnt = 0;
+        if (g_isPlayerOnCourt && IsMapped(team, 0xe2)) {
+            const uint8_t* tb = reinterpret_cast<const uint8_t*>(team);
+            const int total = std::clamp(static_cast<int>(tb[0xe1]), 0, 20);
+            const void* const* roster = reinterpret_cast<const void* const*>(tb);
+            for (int i = 0; i < total && liveCnt < 5; ++i) {
+                const void* rp = roster[i];
+                if (IsPlausiblePtr(rp) && IsMapped(rp, 0x194) && g_isPlayerOnCourt(rp)) {
+                    line5Team[apiTeam][liveCnt++] = rp;
+                }
+            }
         }
-        okTeam[apiTeam] = ok5;
+        if (liveCnt == 5) {
+            okTeam[apiTeam] = true;
+        } else if (g_getStarter) {
+            bool ok5 = true;
+            for (int i = 0; i < 5; ++i) {
+                line5Team[apiTeam][i] = g_getStarter(team, i);
+                if (!IsPlausiblePtr(line5Team[apiTeam][i])) { ok5 = false; break; }
+            }
+            okTeam[apiTeam] = ok5;
+        }
     }
 
     const void* desired[2][5]{};
@@ -2577,27 +2603,8 @@ static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** out
 static void vtable_QtrRetEnter(void* self) {
     if (g_ht.active) Halftime_Dismiss();
     if (g_eq.active) EndQuarter_Dismiss();
-    // Only trigger Start-of-Quarter banner for real Q2+ transitions (never force q=2 on Q1/uninitialized load)
-    const int q = g_sb.quarter;
-    if (q < 2 || q >= 12) {
-        if (g_origQtrRetEnter) g_origQtrRetEnter(self);
-        return;
-    }
-    QuarterReportData data{};
-    const double now = MonotonicNowSec();
-    bool needStart = false;
-    pthread_mutex_lock(&g_wipeMutex);
-    if ((now - g_lastEqAt) > 2.5 && g_sb.inGame) needStart = true;
-    pthread_mutex_unlock(&g_wipeMutex);
-    if (needStart && CaptureReportSnapshot(q, data)) {
-        data.isStart = true;
-        pthread_mutex_lock(&g_wipeMutex);
-        g_eqPendingData = data;
-        g_eqPending     = true;
-        g_eqDismiss     = false;
-        g_lastEqAt      = now;
-        pthread_mutex_unlock(&g_wipeMutex);
-    }
+    // Start-of-Quarter banner is driven solely by HandleQuarterStartCommon(quarter)
+    // so stale g_sb.quarter right after Q3 0:00 cannot emit START OF 3RD.
     if (g_origQtrRetEnter) g_origQtrRetEnter(self);
 }
 static void vtable_QtrRetExit(void* self, int ev) {
@@ -2613,6 +2620,8 @@ static bool vtable_SbIsValidFalse(void* /*self*/) {
     return false;
 }
 static void vtable_SbNoOp(void* /*self*/) {
+}
+static void vtable_SbHandleRequestNoOp(void* /*self*/, void* /*req*/) {
 }
 static void vtable_SbUpdateInternal(void* self, float /*dt*/) {
     if (g_origSbHideInternal) g_origSbHideInternal(self);
@@ -3635,7 +3644,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
             const bool onStockSubScreen = g_pauseSubScreenActive && g_pauseIsMain && !g_pauseIsMain();
-            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed && !onStockSubScreen && !QuitDialogUp();
+            const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed && !onStockSubScreen && g_dialogDepth.load() <= 0;
             const bool inMatchState = g_sb.inGame || g_sb.inQuarterBreak || g_sb.quarter >= 2 ||
                                       g_ht.active || g_eq.active || g_title.active || g_lineup.active || g_tipoff.active;
             const bool hideStockOvl2D = inMatchState && !g_sb.isPaused && !g_pauseSubScreenActive;
@@ -4171,6 +4180,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_subGetEnergy    = reinterpret_cast<GetPlayerEnergy_t>(dlsym(h, "_Z30SubstituteMenu_GetPlayerEnergyPK10PLAYERDATA"));
             g_subGetCount     = reinterpret_cast<GetNumByLineup_t>(dlsym(h, "_Z41SubstituteMenu_GetNumberOfPlayersByLineupi"));
             g_subGetByIdx     = reinterpret_cast<GetPlayerByLineup_t>(dlsym(h, "_Z40SubstituteMenu_GetPlayerByIndexAndLineupii"));
+            g_isPlayerOnCourt = reinterpret_cast<IsOnCourt_t>(dlsym(h, "_Z35PTGroup_Game_IsPlayerInOnCourtGroupPK10PLAYERDATA"));
             g_subAreAllowed   = reinterpret_cast<AreSubsAllowed_t>(dlsym(h, "_Z27REF_AreSubstitutionsAllowedv"));
             g_subSetPending   = reinterpret_cast<SetPendingPlayers_t>(dlsym(h, "_Z47CoachsClipboard_Substitutions_SetPendingPlayers15PLAYERDATA_TEAMPP10PLAYERDATA"));
             g_subApplyPending = reinterpret_cast<SubPendingPlayers_t>(dlsym(h, "_Z54CoachsClipboard_Substitutions_SubstitutePendingPlayersi"));
@@ -4210,6 +4220,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             void* fnShowInt    = dlsym(h, "_ZN18SCOREBUG_MAIN_GAME12ShowInternalEv");
             void* fnUpdateInt  = dlsym(h, "_ZN18SCOREBUG_MAIN_GAME14UpdateInternalEf");
             void* fnHideInt    = dlsym(h, "_ZN18SCOREBUG_MAIN_GAME12HideInternalEv");
+            void* fnHandleReq  = dlsym(h, "_ZN18SCOREBUG_MAIN_GAME13HandleRequestEPN8SCOREBUG7REQUESTE");
             if (fnHideInt && !g_origSbHideInternal) {
                 g_origSbHideInternal = reinterpret_cast<SbVoidFn_t>(fnHideInt);
             }
@@ -4224,6 +4235,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                     else if (fnAutoShow  && entry == fnAutoShow)  repl = reinterpret_cast<void*>(&vtable_SbNoOp);
                     else if (fnShowInt   && entry == fnShowInt)   repl = reinterpret_cast<void*>(&vtable_SbNoOp);
                     else if (fnUpdateInt && entry == fnUpdateInt) repl = reinterpret_cast<void*>(&vtable_SbUpdateInternal);
+                    else if (fnHandleReq && entry == fnHandleReq) repl = reinterpret_cast<void*>(&vtable_SbHandleRequestNoOp);
                     if (repl) {
                         void* start = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(&vt[i]) & ~(page - 1));
                         if (mprotect(start, page, PROT_READ | PROT_WRITE) == 0) {
