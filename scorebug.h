@@ -651,7 +651,7 @@ inline void DrawScoreTransition(ImDrawList* dl, ImFont* wideFont,
     const float maxScoreFs = tallBoost ? std::min(96.0f * scale, h * 0.96f)
                                        : std::min(62.0f * scale, h * 0.80f);
     const float fs = FitFontSize(wideFont, maxScoreFs, 30.0f * scale, sBuf, w - 12.0f * scale);
-    const ImVec2 center(x0 + w * 0.5f, y0 + h * 0.485f);
+    const ImVec2 center(x0 + w * 0.5f, y0 + h * 0.56f);
     const float step = h * (34.0f / 120.0f);
 
     const float sVis = (burstPts == 3 && frame >= 0.0f)
@@ -2793,17 +2793,9 @@ inline void Scorebug_Draw() {
     const ImU32 hNumCol = (sb_detail::Luminance(homePri) > 0.62f)
         ? IM_COL32(18, 22, 30, 255)
         : ((isNbc && sb_detail::Luminance(homeSec) > 0.55f) ? homeSec : IM_COL32(255, 255, 255, 255));
-    // -- Home Logo Panel (darker primary feathered smoothly from score panel + glass sheen) --
-    const ImU32 homeLogoEdge = sb_detail::MixRgb(homePri, homeDark, 0.55f);
-    const ImU32 homeLogoDeep = sb_detail::ScaleRgb(homePri, 0.42f);
+    // -- Home Logo Panel (symmetric with Away panel so logo contrast matches cleanly) --
     dl->AddRectFilledMultiColor(ImVec2(xHLogo, coreY), ImVec2(xHLogo + logoW, coreY + topH),
-                                homeLogoEdge, homeLogoDeep, homeLogoDeep, homeLogoEdge);
-    dl->AddRectFilledMultiColor(ImVec2(xHLogo, coreY), ImVec2(xHLogo + logoW, coreY + topH * 0.45f),
-                                IM_COL32(255, 255, 255, 22), IM_COL32(255, 255, 255, 10),
-                                IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 0));
-    dl->AddRectFilledMultiColor(ImVec2(xHLogo - 12.0f * scale, coreY), ImVec2(xHLogo + 1.0f, coreY + topH),
-                                sb_detail::WithAlpha(homeLogoEdge, 0.0f), sb_detail::WithAlpha(homeLogoEdge, 0.32f),
-                                sb_detail::WithAlpha(homeLogoEdge, 0.32f), sb_detail::WithAlpha(homeLogoEdge, 0.0f));
+                                homePri, homePri, homeDark, homeDark);
     if (hFrame >= 0.0f)
         sb_detail::DrawScoreSweep(dl, xHScore, xHLogo + logoW, coreY, coreY + topH, xHLogo + logoW, halfW,
                                   g_sb.home.primary, hFrame, bEnd);
@@ -2859,6 +2851,11 @@ inline void Scorebug_Draw() {
     sb_detail::DrawTimeoutAndFouls(dl, xHScore, subY, scoreW, subH,
                                    g_sb.home.timeoutsLeft, g_sb.home.fouls, g_sb.home.inBonus, scale);
     drawThickAbbrev(xHLogo + logoW * 0.5f, subY + subH * 0.50f, hAb);
+
+    // Subtle glossy top highlight (flat 2D gradient, zero blur)
+    dl->AddRectFilledMultiColor(ImVec2(coreX, coreY), ImVec2(coreX + coreW, coreY + topH * 0.36f),
+                                IM_COL32(255, 255, 255, 38), IM_COL32(255, 255, 255, 38),
+                                IM_COL32(255, 255, 255, 0),  IM_COL32(255, 255, 255, 0));
 
     // Subtle outer hairline border
     dl->AddRect(ImVec2(coreX, coreY), ImVec2(coreX + coreW, coreY + coreH),

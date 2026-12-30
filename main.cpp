@@ -226,9 +226,10 @@ static bool      g_commonDrawPatched   = false;
 static constexpr uint32_t kCommonDrawOrigWord = 0x97ffe792u; // bl 0xf2e4f0
 static constexpr uint32_t kArm64NopWord       = 0xd503201fu; // nop
 // Game_DrawCommon2D Test-B sites (hide EOQ/SOQ/halftime/titlecard; auto-restore during live play)
-static constexpr uintptr_t kDraw2DOffsets[3]   = { 0x157da8cu, 0x157da90u, 0x157daacu };
-static constexpr uint32_t  kDraw2DExpected[3]  = { 0x97d84c31u, 0x97d8ee1cu, 0x97d84ce1u }; // verified from libnba2k20_clean_opt.so
-static uint32_t  g_draw2DOrigWords[3]  = { 0, 0, 0 };
+// 0x157daac (VCUI::Draw) intentionally left unpatched so built-in APK touch controls (Shoot/Pass/Set Pick/Post Up) stay visible
+static constexpr uintptr_t kDraw2DOffsets[2]   = { 0x157da8cu, 0x157da90u };
+static constexpr uint32_t  kDraw2DExpected[2]  = { 0x97d84c31u, 0x97d8ee1cu }; // verified from libnba2k20_clean_opt.so
+static uint32_t  g_draw2DOrigWords[2]  = { 0, 0 };
 static bool      g_draw2DOrigSaved     = false;
 static bool      g_draw2DPatched       = false;
 using AudioVoidFn_t        = void (*)();
@@ -2677,7 +2678,7 @@ static void UpdateStockOverlay2DVisibility(bool wantHide) {
     if (!g_gameBase || wantHide == g_draw2DPatched) return;
     if (!g_draw2DOrigSaved) {
         if (!wantHide) return;
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 2; ++i) {
             auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kDraw2DOffsets[i]);
             if (!IsMapped(site, 4) || *site != kDraw2DExpected[i]) {
                 static bool s_warned2D = false;
@@ -2693,7 +2694,7 @@ static void UpdateStockOverlay2DVisibility(bool wantHide) {
         }
         g_draw2DOrigSaved = true;
     }
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 2; ++i) {
         auto* site = reinterpret_cast<uint32_t*>(g_gameBase + kDraw2DOffsets[i]);
         const uint32_t word = wantHide ? kArm64NopWord : g_draw2DOrigWords[i];
         WriteTextWordSafe(site, word);
@@ -3233,7 +3234,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     const bool allowGear = !QuitDialogUp() && (g_sb.isPaused || !g_sb.inGame) && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
     const bool replay = IsAnyReplayActive();
     const bool allowPill = !replay && g_cfg.subMenu && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
-    const bool sbWantDraw = !replay && g_cfg.scorebug && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active;
+    const bool sbWantDraw = !replay && g_cfg.scorebug && g_sb.inGame && !g_sb.isPaused && !g_pauseSubScreenActive && !g_sb.inQuarterBreak && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active && !g_wipe.active && !gameWipeActive;
     if (!g_commonDrawPatched && !g_draw2DPatched && !kDebugMode && !doTrigger && !g_wipe.active && !g_title.active && !titleWaiting && !g_lineup.active && !lineupWaiting &&
         !g_tipoff.active && !g_eq.active && !eqWaiting && !g_ht.active && !htWaiting && !sbWantDraw &&
         !allowGear && !allowPill && !g_modMenu.open && !g_subMenu.open) {
@@ -3278,7 +3279,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
 
         // Update & draw Prime-style Scorebug underneath fullscreen wipes/reports
-        g_sb.suppressHud = replay || g_pauseSubScreenActive || g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_wipe.active;
+        g_sb.suppressHud = replay || g_pauseSubScreenActive || g_sb.isPaused || g_sb.inQuarterBreak || g_title.active || g_lineup.active || g_tipoff.active || g_ht.active || g_eq.active || g_wipe.active || gameWipeActive;
         if (g_sb.inGame) {
             for (int qi = 0; qi < localSubCnt; ++qi) Scorebug_TriggerSub(localSubs[qi].isAway, localSubs[qi].inP, localSubs[qi].outP);
             if (doSbToDismiss) Scorebug_DismissTimeoutPill();
@@ -3640,7 +3641,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (g_cfg.playerWipe) Wipe_Draw(gameWipeActive);
         {
             const SbTeamInfo& subTm = (g_subMenu.teamIdx == 1) ? g_sb.away : g_sb.home;
-            const CachedTexture subLogo = subTm.logoKey[0]
+            const CachedTexture subLogo = (g_subMenu.open && subTm.logoKey[0])
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
             const bool onStockSubScreen = g_pauseSubScreenActive && g_pauseIsMain && !g_pauseIsMain();
@@ -3668,11 +3669,13 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 }
             }
             if (g_cfg.pauseMenu && !onStockSubScreen && !QuitDialogUp()) {
-                const CachedTexture pAway = g_sb.away.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
-                const CachedTexture pHome = g_sb.home.logoKey[0] ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
+                const bool drawPauseLogos = g_sb.isPaused && !g_pauseMenu.dismissed;
+                const CachedTexture pAway = (drawPauseLogos && g_sb.away.logoKey[0]) ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
+                const CachedTexture pHome = (drawPauseLogos && g_sb.home.logoKey[0]) ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
                 PauseMenu_Draw(pAway, pHome, &PauseMenu_GetAudioVolCb, &PauseMenu_GetCtrlValCb);
-                const CachedTexture nbaTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "nba_pause_btn");
-                PauseMenu_DrawNbaButton(hideStockOvl2D && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active, nbaTex);
+                const bool showNbaBtn = hideStockOvl2D && !g_title.active && !g_lineup.active && !g_tipoff.active && !g_ht.active && !g_eq.active;
+                const CachedTexture nbaTex = showNbaBtn ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "nba_pause_btn") : CachedTexture{};
+                PauseMenu_DrawNbaButton(showNbaBtn, nbaTex);
             }
             float subTop = 0.0f; // > 0: pause menu showing, drawer goes under its tiles
             if (hideStockPause) {
