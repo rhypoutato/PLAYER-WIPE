@@ -2754,23 +2754,32 @@ static void InstallCreditsRenameHook(uintptr_t gameBase) {
 // ---- Native CREDITS host for PLAYER-WIPE 2K27 Hub (verified from pwipe_menu_slots.txt) ----
 // Zero collision with SEB MODS (2K Beats) & keeps in-game gear toggleable via g_modHub.showGear.
 using CreditsDrawFn_t   = void (*)();
+using CreditsUpdateFn_t = void (*)(float);
 using CreditsIsDoneFn_t = int (*)();
 using CreditsDeinitFn_t = void (*)();
 static constexpr uintptr_t kCreditsDrawAbsOff   = 0x24fcfb0u; // R_AARCH64_ABS64 -> 0x00d7a9e8
+static constexpr uintptr_t kCreditsUpdateGotOff = 0x2614748u; // R_AARCH64_JUMP_SLOT -> 0x00d7a7bc
 static constexpr uintptr_t kCreditsIsDoneGotOff = 0x25ff590u; // R_AARCH64_JUMP_SLOT -> 0x00d7b144
 static constexpr uintptr_t kCreditsDeinitGotOff = 0x25feff0u; // R_AARCH64_JUMP_SLOT -> 0x00d7a7a8
 static CreditsDrawFn_t   g_origCreditsDraw   = nullptr;
+static CreditsUpdateFn_t g_origCreditsUpdate = nullptr;
 static CreditsIsDoneFn_t g_origCreditsIsDone = nullptr;
 static CreditsDeinitFn_t g_origCreditsDeinit = nullptr;
 static bool              g_creditsHubHooked  = false;
 
-// Verified from pwipe_credits_dis.txt: Credits_IsDone checks *(uint32_t*)(g_gameBase + 0x26848a0) == 6.
+// Verified from pwipe_credits_dis.txt & pwipe_cred_exit.txt:
+// Credits_IsDone checks *(uint32_t*)(g_gameBase + 0x26848a0) == 6; timer is at +0x24 (0x26848c4).
 static constexpr uintptr_t kCreditsStateOff = 0x26848a0u;
+static constexpr uintptr_t kCreditsTimerOff = 0x26848c4u;
 static void ForceCreditsDoneState() {
     if (!g_gameBase) return;
     auto* st = reinterpret_cast<uint32_t*>(g_gameBase + kCreditsStateOff);
     if (IsMapped(st, sizeof(uint32_t))) {
         *st = 6u; // 6 = DONE in Credits_IsDone()
+    }
+    auto* tm = reinterpret_cast<uint32_t*>(g_gameBase + kCreditsTimerOff);
+    if (IsMapped(tm, sizeof(uint32_t))) {
+        *tm = 0u; // match d7a99c: zero fade/scroll timer
     }
 }
 
@@ -2784,6 +2793,15 @@ static void hooked_CreditsDrawModule() {
         ModHub_LoadCfg();
         g_modHub.open = true;
     }
+}
+static void hooked_CreditsUpdateModule(float /*dt*/) {
+    if (g_modHub.closeRequested) {
+        ForceCreditsDoneState();
+        return;
+    }
+    if (g_modHub.open) return;
+    // Skip stock 1s/4s scroll/fade timers while hub hosts CREDITS.
+    return;
 }
 static int hooked_CreditsIsDone() {
     if (g_modHub.closeRequested) {
@@ -2816,11 +2834,13 @@ static void InstallCreditsModHubHook(uintptr_t gameBase) {
     ModHub_LoadCfg();
     const bool okDraw = PatchPtrSlotSafe(gameBase, kCreditsDrawAbsOff,
         reinterpret_cast<void*>(&hooked_CreditsDrawModule), reinterpret_cast<void**>(&g_origCreditsDraw));
+    const bool okUpdate = PatchPtrSlotSafe(gameBase, kCreditsUpdateGotOff,
+        reinterpret_cast<void*>(&hooked_CreditsUpdateModule), reinterpret_cast<void**>(&g_origCreditsUpdate));
     const bool okDone = PatchPtrSlotSafe(gameBase, kCreditsIsDoneGotOff,
         reinterpret_cast<void*>(&hooked_CreditsIsDone), reinterpret_cast<void**>(&g_origCreditsIsDone));
     const bool okDeinit = PatchPtrSlotSafe(gameBase, kCreditsDeinitGotOff,
         reinterpret_cast<void*>(&hooked_CreditsDeinitModule), reinterpret_cast<void**>(&g_origCreditsDeinit));
-    g_creditsHubHooked = okDraw || okDone || okDeinit;
+    g_creditsHubHooked = okDraw || okUpdate || okDone || okDeinit;
 }
 
 static void UpdateStockOverlay2DVisibility(bool wantHide) {
