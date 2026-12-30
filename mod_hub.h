@@ -55,7 +55,7 @@ static inline void ModHub_RequestClose() {
     ModHub_SaveCfg();
     g_modHub.open = false;
     g_modHub.closeRequested = true;
-    g_modHub.closeUntilSec = ModHub_MonoSec() + 0.50;
+    g_modHub.closeUntilSec = ModHub_MonoSec() + 2.50;
     g_modHub.touchDown = false;
 }
 

@@ -2711,7 +2711,7 @@ static void InstallVcuiLogHook(uintptr_t gameBase) {
 
 // ---- VCLOCALIZE::GetString GOT hook: rename "CREDITS" -> "PATATAS MODS" ----
 // Verified matching on both /sdcard/Download and /sdcard/Download/libusing (GOT slot 0x262d978).
-using VcLocalizeGetStringFn_t = const wchar_t* (*)(uint32_t crc);
+using VcLocalizeGetStringFn_t = const wchar_t* (*)(void* self, uint32_t crc);
 static constexpr uintptr_t kVcLocalizeGetStrGotOff = 0x262d978u;
 static VcLocalizeGetStringFn_t g_origVcLocalizeGetString = nullptr;
 static bool                    g_vcLocalizeHooked        = false;
@@ -2728,8 +2728,8 @@ static bool IsCreditsWideStr(const wchar_t* s) {
     return s[7] == 0;
 }
 
-static const wchar_t* hooked_VcLocalizeGetString(uint32_t crc) {
-    const wchar_t* res = g_origVcLocalizeGetString ? g_origVcLocalizeGetString(crc) : nullptr;
+static const wchar_t* hooked_VcLocalizeGetString(void* self, uint32_t crc) {
+    const wchar_t* res = g_origVcLocalizeGetString ? g_origVcLocalizeGetString(self, crc) : nullptr;
     if (res && IsCreditsWideStr(res)) {
         return L"PATATAS MODS";
     }
