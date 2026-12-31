@@ -158,6 +158,8 @@ struct ScorebugState {
     char         insLine2[64]  = "";
     ImU32        insAccent     = IM_COL32(245, 197, 24, 255);
     bool         insHasPort    = false;
+    bool         insIsGrid      = false;
+    char         insGridVal[3][20]{};
     SbPlayerSlot insPlayer     = {};
 
     // Top pill (Timeout / Bonus)
@@ -831,9 +833,34 @@ inline void Scorebug_TriggerInsight(
     std::snprintf(g_sb.insLine1,  sizeof(g_sb.insLine1),  "%s", (line1 && line1[0])   ? line1  : "");
     std::snprintf(g_sb.insLine2,  sizeof(g_sb.insLine2),  "%s", (line2 && line2[0])   ? line2  : "");
     g_sb.insAccent  = accentCol ? accentCol : IM_COL32(245, 197, 24, 255);
+    g_sb.insIsGrid  = false;
     g_sb.insHasPort = (optPlayer && optPlayer->valid);
     if (g_sb.insHasPort) g_sb.insPlayer = *optPlayer;
     else                 g_sb.insPlayer = {};
+}
+
+inline void Scorebug_TriggerTeamTotals(bool isAway, const char* abbrev, int pts,
+                                       int fgm, int fga, int tpm, int tpa, double dur = 4.2) {
+    g_sb.drawerMode   = SB_DRAWER_INSIGHT;
+    g_sb.drawerAway   = isAway;
+    g_sb.drawerStart  = ImGui::GetTime();
+    g_sb.drawerDur    = std::max(1.8, dur);
+    g_sb.insIsGrid    = true;
+    g_sb.insHasPort   = false;
+    g_sb.insPlayer    = {};
+    g_sb.insAccent    = IM_COL32(245, 197, 24, 255);
+    const char* ab    = (abbrev && abbrev[0]) ? abbrev : "TEAM";
+    std::snprintf(g_sb.insHeader, sizeof(g_sb.insHeader), "%s / TEAM TOTALS", ab);
+    for (int i = 0; g_sb.insHeader[i]; ++i)
+        g_sb.insHeader[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(g_sb.insHeader[i])));
+    std::snprintf(g_sb.insTag, sizeof(g_sb.insTag), "%s", ab);
+    std::snprintf(g_sb.insGridVal[0], sizeof(g_sb.insGridVal[0]), "%d", std::max(0, pts));
+    if (fga > 0 || fgm == 0) std::snprintf(g_sb.insGridVal[1], sizeof(g_sb.insGridVal[1]), "%d/%d", std::max(0, fgm), std::max(fgm, fga));
+    else                     std::snprintf(g_sb.insGridVal[1], sizeof(g_sb.insGridVal[1]), "%d", std::max(0, fgm));
+    if (tpa > 0 || tpm == 0) std::snprintf(g_sb.insGridVal[2], sizeof(g_sb.insGridVal[2]), "%d/%d", std::max(0, tpm), std::max(tpm, tpa));
+    else                     std::snprintf(g_sb.insGridVal[2], sizeof(g_sb.insGridVal[2]), "%d", std::max(0, tpm));
+    std::snprintf(g_sb.insLine1, sizeof(g_sb.insLine1), "PTS %s  |  FG %s  |  3PT %s", g_sb.insGridVal[0], g_sb.insGridVal[1], g_sb.insGridVal[2]);
+    g_sb.insLine2[0] = '\0';
 }
 
 inline void Scorebug_DismissToast() {
@@ -2722,8 +2749,15 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
                 std::snprintf(sub, sizeof(sub), "%d TEAM", g_sb.toastTF);
             }
         }
+        const char* tLine1 = g_sb.toastLabel;
+        const char* tLine2 = sub;
+        if (!g_sb.toastIsFoul && std::strcmp(g_sb.toastLabel, "SHOT CLOCK VIOLATION") == 0) {
+            tLine1 = "SHOT CLOCK"; tLine2 = "VIOLATION";
+        } else if (!g_sb.toastIsFoul && std::strcmp(g_sb.toastLabel, "BASKET INTERFERENCE") == 0) {
+            tLine1 = "BASKET"; tLine2 = "INTERFERENCE";
+        }
         NbcV2_DrawSideFlyout(dl, x0, x1, yTeam, yClk, onLeft, g_sb.toastTeamCol, scale, condFont, wideFont,
-                             g_sb.toastLabel, sub, false, nullptr, nullptr,
+                             tLine1, tLine2, false, nullptr, nullptr,
                              nbcFlyAlpha(now - g_sb.toastStart, g_sb.toastDur));
     } else if (g_sb.drawerMode == SB_DRAWER_SUB &&
                (now - g_sb.drawerStart) >= 0.0 && (now - g_sb.drawerStart) < g_sb.drawerDur) {
@@ -2763,9 +2797,17 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
                (now - g_sb.drawerStart) >= 0.0 && (now - g_sb.drawerStart) < g_sb.drawerDur) {
         const bool onLeft = nbcPickFlySide(g_sb.drawerAway);
         const ImU32 tCol = g_sb.drawerAway ? awayPri : homePri;
-        NbcV2_DrawSideFlyout(dl, x0, x1, yTeam, yClk, onLeft, tCol, scale, condFont, wideFont,
-                             g_sb.insHeader, g_sb.insLine1, false, nullptr, nullptr,
-                             nbcFlyAlpha(now - g_sb.drawerStart, g_sb.drawerDur));
+        if (g_sb.insIsGrid) {
+            const char* hdrs[3] = { "PTS", "FG", "3-PT" };
+            const char* vals[3] = { g_sb.insGridVal[0], g_sb.insGridVal[1], g_sb.insGridVal[2] };
+            NbcV2_DrawSideFlyout(dl, x0, x1, yTeam, yClk, onLeft, tCol, scale, condFont, wideFont,
+                                 g_sb.insHeader, nullptr, true, hdrs, vals,
+                                 nbcFlyAlpha(now - g_sb.drawerStart, g_sb.drawerDur));
+        } else {
+            NbcV2_DrawSideFlyout(dl, x0, x1, yTeam, yClk, onLeft, tCol, scale, condFont, wideFont,
+                                 g_sb.insHeader, g_sb.insLine1, false, nullptr, nullptr,
+                                 nbcFlyAlpha(now - g_sb.drawerStart, g_sb.drawerDur));
+        }
     }
 }
 

@@ -1282,6 +1282,32 @@ static bool ReadTeamBoxScore(const void* team, int score, ReportTeamStats& out) 
     return out.teamName[0] != '\0' || out.leader.valid;
 }
 
+static void ReadTeamShootingAttempts(const void* team, int& outFga, int& outTpa) {
+    outFga = 0; outTpa = 0;
+    if (!g_statGetPlayerStat || !IsPlausiblePtr(team) || !IsMapped(team, 0xe2)) return;
+    const void* seen[16] = {};
+    int seenN = 0;
+    auto addPd = [&](const void* pd) {
+        if (!IsPlausiblePtr(pd) || !IsMapped(pd, 0x194)) return;
+        for (int s = 0; s < seenN; ++s) if (seen[s] == pd) return;
+        if (seenN < 16) seen[seenN++] = pd;
+        const float fgaRaw = g_statGetPlayerStat(pd, 0x4, 0, 0);
+        const float tpaRaw = g_statGetPlayerStat(pd, 0x8, 0, 0);
+        if (fgaRaw > 0.0f && fgaRaw < 200.0f) outFga += static_cast<int>(fgaRaw + 0.5f);
+        if (tpaRaw > 0.0f && tpaRaw < 200.0f) outTpa += static_cast<int>(tpaRaw + 0.5f);
+    };
+    if (g_getTeamPlayer) {
+        for (int i = 0; i < 15; ++i) {
+            const void* pd = g_getTeamPlayer(team, i);
+            if (!pd) break;
+            addPd(pd);
+        }
+    }
+    if (seenN == 0 && g_getStarter) {
+        for (int i = 0; i < 5; ++i) addPd(g_getStarter(team, i));
+    }
+}
+
 static bool CaptureReportSnapshot(int quarter, QuarterReportData& out) {
     out = {};
     out.quarter = quarter;
@@ -3564,9 +3590,11 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         g_insLastAt      = monoNow;
                         g_insBasketsSince = 0;
                         char l1[64], l2[64];
-                        std::snprintf(l1, sizeof(l1), "%d-0 RUN", g_insRunPts);
-                        std::snprintf(l2, sizeof(l2), "%s UNANSWERED", tm.abbrev[0] ? tm.abbrev : "TEAM");
-                        Scorebug_TriggerInsight(isAway, "SCORING RUN", tm.abbrev, l1, l2, gold, nullptr, 4.0);
+                        char rHdr[48];
+                        std::snprintf(rHdr, sizeof(rHdr), "%s ON A RUN", tm.abbrev[0] ? tm.abbrev : "TEAM");
+                        std::snprintf(l1, sizeof(l1), "%d-0", g_insRunPts);
+                        std::snprintf(l2, sizeof(l2), "UNANSWERED");
+                        Scorebug_TriggerInsight(isAway, rHdr, tm.abbrev, l1, l2, gold, nullptr, 4.2);
                         return;
                     }
 
@@ -3646,10 +3674,9 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                                                : (g_getHomeTeam ? g_getHomeTeam() : nullptr);
                     ReportTeamStats ts{};
                     if (tmPtr && ReadTeamBoxScore(tmPtr, tm.score, ts)) {
-                        char l1[64], l2[64];
-                        std::snprintf(l1, sizeof(l1), "FGM %d  |  3PM %d  |  FTM %d", ts.fgm, ts.tpm, ts.ftm);
-                        std::snprintf(l2, sizeof(l2), "AST %d  |  REB %d  |  STL %d  |  TO %d", ts.ast, ts.reb, ts.stl, ts.tov);
-                        Scorebug_TriggerInsight(isAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 4.0);
+                        int tmFga = 0, tmTpa = 0;
+                        ReadTeamShootingAttempts(tmPtr, tmFga, tmTpa);
+                        Scorebug_TriggerTeamTotals(isAway, tm.abbrev, tm.score, ts.fgm, tmFga, ts.tpm, tmTpa, 4.2);
                         return;
                     }
                     if (g_getLastScorer) {
@@ -3781,23 +3808,33 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                                                      : (g_getHomeTeam ? g_getHomeTeam() : nullptr);
                         ReportTeamStats ts{};
                         if (tmPtr && ReadTeamBoxScore(tmPtr, tm.score, ts)) {
-                            char l1[64], l2[64];
-                            std::snprintf(l1, sizeof(l1), "FGM %d  |  3PM %d  |  FTM %d", ts.fgm, ts.tpm, ts.ftm);
-                            std::snprintf(l2, sizeof(l2), "AST %d  |  REB %d  |  STL %d  |  TO %d", ts.ast, ts.reb, ts.stl, ts.tov);
-                            Scorebug_TriggerInsight(pickAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 4.0);
+                            int tmFga = 0, tmTpa = 0;
+                            ReadTeamShootingAttempts(tmPtr, tmFga, tmTpa);
+                            Scorebug_TriggerTeamTotals(pickAway, tm.abbrev, tm.score, ts.fgm, tmFga, ts.tpm, tmTpa, 4.2);
                             fired = true;
                         }
                     }
                     // 2: Game Flow / Lead Tracker
                     if (!fired && kind == 2) {
                         char l1[64], l2[64];
-                        if (g_insLeadSide == 0) std::snprintf(l1, sizeof(l1), "TIE GAME");
-                        else if (g_insLeadChanges > 0) std::snprintf(l1, sizeof(l1), "LEAD CHANGES: %d", g_insLeadChanges);
-                        else std::snprintf(l1, sizeof(l1), "CURRENT LEAD: %s +%d", (g_sb.away.score >= g_sb.home.score) ? g_sb.away.abbrev : g_sb.home.abbrev, std::abs(g_sb.away.score - g_sb.home.score));
-                        const int bigLead = std::max(g_insMaxAwayLead, g_insMaxHomeLead);
-                        const char* bigTm = (g_insMaxAwayLead >= g_insMaxHomeLead) ? g_sb.away.abbrev : g_sb.home.abbrev;
-                        std::snprintf(l2, sizeof(l2), "LARGEST LEAD: %s +%d", bigTm, bigLead);
-                        Scorebug_TriggerInsight(pickAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 4.0);
+                        const int sDiff = g_sb.away.score - g_sb.home.score;
+                        if (std::abs(sDiff) >= 8) {
+                            const bool trailAway = (sDiff < 0);
+                            const SbTeamInfo& tr = trailAway ? g_sb.away : g_sb.home;
+                            char trHdr[48];
+                            std::snprintf(trHdr, sizeof(trHdr), "%s TRAILING", tr.abbrev[0] ? tr.abbrev : "TEAM");
+                            std::snprintf(l1, sizeof(l1), "BY %d", std::abs(sDiff));
+                            std::snprintf(l2, sizeof(l2), "DEFICIT");
+                            Scorebug_TriggerInsight(trailAway, trHdr, tr.abbrev, l1, l2, gold, nullptr, 4.2);
+                        } else {
+                            if (g_insLeadSide == 0) std::snprintf(l1, sizeof(l1), "TIE GAME");
+                            else if (g_insLeadChanges > 0) std::snprintf(l1, sizeof(l1), "LEAD CHANGES: %d", g_insLeadChanges);
+                            else std::snprintf(l1, sizeof(l1), "CURRENT LEAD: %s +%d", (sDiff >= 0) ? g_sb.away.abbrev : g_sb.home.abbrev, std::abs(sDiff));
+                            const int bigLead = std::max(g_insMaxAwayLead, g_insMaxHomeLead);
+                            const char* bigTm = (g_insMaxAwayLead >= g_insMaxHomeLead) ? g_sb.away.abbrev : g_sb.home.abbrev;
+                            std::snprintf(l2, sizeof(l2), "LARGEST LEAD: %s +%d", bigTm, bigLead);
+                            Scorebug_TriggerInsight(pickAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 4.0);
+                        }
                         fired = true;
                     }
                     // 2.5: Association / Playoff Team Info & Last Game Result
