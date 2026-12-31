@@ -25,6 +25,8 @@
 #include "name_font_data.h"
 #include "eurostile_font_data.h"
 #include "barlow_cond_font_data.h"
+#include "montserrat_bold_font_data.h"
+#include "montserrat_italic_font_data.h"
 #include "player_wipe.h"
 #include "halftime_report.h"
 #include "scorebug.h"
@@ -3204,6 +3206,10 @@ static void InitImGui(int width, int height) {
         const_cast<unsigned char*>(g_eurostileFontData), static_cast<int>(g_eurostileFontDataSize), 96.0f, &displayCfg);
     g_sbCondFont = io.Fonts->AddFontFromMemoryTTF(
         const_cast<unsigned char*>(g_barlowCondFontData), static_cast<int>(g_barlowCondFontDataSize), 64.0f, &fontCfg);
+    g_sbMontFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_montserratBoldFontData), static_cast<int>(g_montserratBoldFontDataSize), 72.0f, &displayCfg);
+    g_sbMontItalicFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_montserratItalicFontData), static_cast<int>(g_montserratItalicFontDataSize), 56.0f, &fontCfg);
 
     ImGui::StyleColorsDark();
     ImGui_ImplOpenGL3_Init("#version 300 es");

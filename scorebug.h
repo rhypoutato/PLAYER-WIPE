@@ -13,6 +13,8 @@
 // Dedicated Prime-style scorebug fonts (initialized in main.cpp InitImGui)
 inline ImFont* g_sbWideFont = nullptr; // EurostileExtendedBlack.ttf
 inline ImFont* g_sbCondFont = nullptr; // BarlowCondensed-Bold.ttf
+inline ImFont* g_sbMontFont = nullptr;       // Montserrat ExtraBold (static wght=800) for NBC V2
+inline ImFont* g_sbMontItalicFont = nullptr; // Montserrat BoldItalic (static wght=700) for NBC V2
 
 enum SbDrawerMode {
     SB_DRAWER_NONE    = 0,
@@ -2673,7 +2675,9 @@ inline void Scorebug_Draw() {
             return;
         }
         if (g_sb.style == SB_STYLE_NBC_V2) {
-            Scorebug_DrawNBCV2(dl, sw, sh, now, aTex, hTex, wideFont, condFont);
+            ImFont* mWide = g_sbMontFont ? g_sbMontFont : wideFont;
+            ImFont* mCond = g_sbMontItalicFont ? g_sbMontItalicFont : (g_sbMontFont ? g_sbMontFont : condFont);
+            Scorebug_DrawNBCV2(dl, sw, sh, now, aTex, hTex, mWide, mCond);
             return;
         }
         Scorebug_Draw2K25(dl, sw, sh, now, aTex, hTex, wideFont, condFont);
