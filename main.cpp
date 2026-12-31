@@ -1598,42 +1598,42 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
 static void hooked_ViolShotClock() {
     g_deadBallFlag.store(true);
     if (g_origViolShotClock) g_origViolShotClock();
-    QueueSbViolToast("SHOT CLOCK", 3.0);
+    QueueSbViolToast("SHOT CLOCK", 2.0);
 }
 static void hooked_ViolBackcourt() {
     g_deadBallFlag.store(true);
     if (g_origViolBackcourt) g_origViolBackcourt();
-    QueueSbViolToast("BACKCOURT", 3.0);
+    QueueSbViolToast("BACKCOURT", 2.0);
 }
 static void hooked_ViolThreeSec(void* p) {
     g_deadBallFlag.store(true);
     if (g_origViolThreeSec) g_origViolThreeSec(p);
-    QueueSbViolToast("3-SECOND", 3.0);
+    QueueSbViolToast("3-SECOND", 2.0);
 }
 static void hooked_ViolFiveSec(void* p) {
     g_deadBallFlag.store(true);
     if (g_origViolFiveSec) g_origViolFiveSec(p);
-    QueueSbViolToast("5-SECOND", 3.0);
+    QueueSbViolToast("5-SECOND", 2.0);
 }
 static void hooked_ViolEightSec() {
     g_deadBallFlag.store(true);
     if (g_origViolEightSec) g_origViolEightSec();
-    QueueSbViolToast("8-SECOND", 3.0);
+    QueueSbViolToast("8-SECOND", 2.0);
 }
 static void hooked_ViolDefInKey(void* p) {
     g_deadBallFlag.store(true);
     if (g_origViolDefInKey) g_origViolDefInKey(p);
-    QueueSbViolToast("DEF 3 SECONDS", 3.0);
+    QueueSbViolToast("DEF 3 SECONDS", 2.0);
 }
 static void hooked_ViolCloselyGuarded(void* p) {
     g_deadBallFlag.store(true);
     if (g_origViolCloselyG) g_origViolCloselyG(p);
-    QueueSbViolToast("5-SECOND", 3.0);
+    QueueSbViolToast("5-SECOND", 2.0);
 }
 static void hooked_Viol5sBackToBasket(void* p) {
     g_deadBallFlag.store(true);
     if (g_origViol5sBack) g_origViol5sBack(p);
-    QueueSbViolToast("5-SEC BACK", 3.0);
+    QueueSbViolToast("5-SEC BACK", 2.0);
 }
 static void hooked_HistSingleSub(const void* pOut, const void* pIn) {
     if (g_origHistSingleSub) g_origHistSingleSub(pOut, pIn);
@@ -1648,32 +1648,32 @@ static void hooked_HistSingleSub(const void* pOut, const void* pIn) {
 static void hooked_EvtGShotClock(void* t) {
     g_deadBallFlag.store(true);
     if (g_origEvtGShotClock) g_origEvtGShotClock(t);
-    QueueSbViolToast("SHOT CLOCK", 3.0);
+    QueueSbViolToast("SHOT CLOCK", 2.0);
 }
 static void hooked_EvtGBackcourt() {
     g_deadBallFlag.store(true);
     if (g_origEvtGBackcourt) g_origEvtGBackcourt();
-    QueueSbViolToast("BACKCOURT", 3.0);
+    QueueSbViolToast("BACKCOURT", 2.0);
 }
 static void hooked_EvtGThreeSec(void* p) {
     g_deadBallFlag.store(true);
     if (g_origEvtGThreeSec) g_origEvtGThreeSec(p);
-    QueueSbViolToast("3-SECOND", 3.0);
+    QueueSbViolToast("3-SECOND", 2.0);
 }
 static void hooked_EvtGFiveSec(void* p) {
     g_deadBallFlag.store(true);
     if (g_origEvtGFiveSec) g_origEvtGFiveSec(p);
-    QueueSbViolToast("5-SECOND", 3.0);
+    QueueSbViolToast("5-SECOND", 2.0);
 }
 static void hooked_EvtGEightSec() {
     g_deadBallFlag.store(true);
     if (g_origEvtGEightSec) g_origEvtGEightSec();
-    QueueSbViolToast("8-SECOND", 3.0);
+    QueueSbViolToast("8-SECOND", 2.0);
 }
 static void hooked_EvtGDefInKey(void* p) {
     g_deadBallFlag.store(true);
     if (g_origEvtGDefInKey) g_origEvtGDefInKey(p);
-    QueueSbViolToast("DEF 3 SECONDS", 3.0);
+    QueueSbViolToast("DEF 3 SECONDS", 2.0);
 }
 static void hooked_EvtGTimeout(void* t) {
     g_deadBallFlag.store(true);
@@ -1894,66 +1894,66 @@ static void QueueSbFoulPill(SbPillMode mode, const char* shortLabel, double dur)
 static void hooked_EvtGShootFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
     if (g_origEvtGShootFoul) g_origEvtGShootFoul(a, b, c);
-    QueueSbFoulToast("SHOOTING FOUL", "PF", a, 3.6, b);
+    QueueSbFoulToast("SHOOTING FOUL", "PF", a, 2.4, b);
 }
 static void hooked_EvtGBlockFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
     if (g_origEvtGBlockFoul) g_origEvtGBlockFoul(a, b, c);
-    QueueSbFoulToast("BLOCKING FOUL", "PF", b, 3.6, a);
+    QueueSbFoulToast("BLOCKING FOUL", "PF", b, 2.4, a);
 }
 static void hooked_EvtGChargeFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGChargeFoul) g_origEvtGChargeFoul(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);
+    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 2.4, a);
 }
 static void hooked_EvtGCharge(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGCharge) g_origEvtGCharge(a, b);
-    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 3.6, a);
+    QueueSbFoulToast("CHARGING FOUL", "OFF", b, 2.4, a);
 }
 static void hooked_EvtGReachFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGReachFoul) g_origEvtGReachFoul(a, b);
-    QueueSbFoulToast("REACHING FOUL", "PF", b, 3.4, a);
+    QueueSbFoulToast("REACHING FOUL", "PF", b, 2.4, a);
 }
 static void hooked_EvtGLooseFoul(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGLooseFoul) g_origEvtGLooseFoul(a, b);
-    QueueSbFoulToast("LOOSE BALL FOUL", "PF", b, 3.4, a);
+    QueueSbFoulToast("LOOSE BALL FOUL", "PF", b, 2.4, a);
 }
 static void hooked_EvtGOverBack(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtGOverBack) g_origEvtGOverBack(a, b);
-    QueueSbFoulToast("OVER THE BACK", "PF", b, 3.6, a);
+    QueueSbFoulToast("OVER THE BACK", "PF", b, 2.4, a);
 }
 static void hooked_EvtGIntentFoul(void* a, void* b, int c) {
     g_deadBallFlag.store(true);
     if (g_origEvtGIntentFoul) g_origEvtGIntentFoul(a, b, c);
-    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", b, 3.8, a);
+    QueueSbFoulToast("INTENTIONAL FOUL", "TECH", b, 2.6, a);
 }
 static void hooked_EvtGTechFoul(void* a) {
     g_deadBallFlag.store(true);
     if (g_origEvtGTechFoul) g_origEvtGTechFoul(a);
-    QueueSbFoulToast("TECHNICAL FOUL", "TECH", a, 4.0);
+    QueueSbFoulToast("TECHNICAL FOUL", "TECH", a, 2.6);
 }
 static void hooked_EvtDefOffball(void* a, void* b) {
     g_deadBallFlag.store(true);
     if (g_origEvtDefOffball) g_origEvtDefOffball(a, b);
-    QueueSbFoulToast("OFF-BALL FOUL", "PF", b, 3.4, a);
+    QueueSbFoulToast("OFF-BALL FOUL", "PF", b, 2.4, a);
 }
 static void hooked_EvtGTravel(void* p) {
     g_deadBallFlag.store(true);
-    QueueSbViolToast("TRAVELING", 2.8);
+    QueueSbViolToast("TRAVELING", 2.0);
     if (g_origEvtGTravel) g_origEvtGTravel(p);
 }
 static void hooked_EvtDblDribble(void* p) {
     g_deadBallFlag.store(true);
-    QueueSbViolToast("DOUBLE DRIBBLE", 2.8);
+    QueueSbViolToast("DOUBLE DRIBBLE", 2.0);
     if (g_origEvtDblDribble) g_origEvtDblDribble(p);
 }
 static void hooked_EvtGGoaltend(void* p) {
     g_deadBallFlag.store(true);
-    QueueSbViolToast("GOALTENDING", 2.8);
+    QueueSbViolToast("GOALTENDING", 2.0);
     if (g_origEvtGGoaltend) g_origEvtGGoaltend(p);
 }
 static void hooked_EvtGKickBall(void* p) {
@@ -1963,17 +1963,17 @@ static void hooked_EvtGKickBall(void* p) {
 }
 static void hooked_EvtGBallOob(bool a, int b) {
     g_deadBallFlag.store(true);
-    QueueSbViolToast("OUT OF BOUNDS", 3.0);
+    QueueSbViolToast("OUT OF BOUNDS", 2.0);
     if (g_origEvtGBallOob) g_origEvtGBallOob(a, b);
 }
 static void hooked_EvtBallOob(void* ball, bool a, int b) {
     g_deadBallFlag.store(true);
-    QueueSbViolToast("OUT OF BOUNDS", 3.0);
+    QueueSbViolToast("OUT OF BOUNDS", 2.0);
     if (g_origEvtBallOob) g_origEvtBallOob(ball, a, b);
 }
 static void hooked_EvtHandlerOob(void* player, uint32_t flags) {
     g_deadBallFlag.store(true);
-    QueueSbViolToast("OUT OF BOUNDS", 3.0);
+    QueueSbViolToast("OUT OF BOUNDS", 2.0);
     if (g_origEvtHandlerOob) g_origEvtHandlerOob(player, flags);
 }
 static const char* hooked_QtrReturnOverlayName(void* self) {
@@ -3545,7 +3545,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         char l1[64], l2[64];
                         std::snprintf(l1, sizeof(l1), "%d-0 RUN", g_insRunPts);
                         std::snprintf(l2, sizeof(l2), "%s UNANSWERED", tm.abbrev[0] ? tm.abbrev : "TEAM");
-                        Scorebug_TriggerInsight(isAway, "SCORING RUN", tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                        Scorebug_TriggerInsight(isAway, "SCORING RUN", tm.abbrev, l1, l2, gold, nullptr, 3.0);
                         return;
                     }
 
@@ -3584,7 +3584,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                             formatClk(oppLastClk, cLast, sizeof(cLast));
                             std::snprintf(l1, sizeof(l1), "NO PTS: %s", cNow);
                             std::snprintf(l2, sizeof(l2), "%s LAST PTS AT %s", opp.abbrev, cLast);
-                            Scorebug_TriggerInsight(oppAway, "SCORING DROUGHT", opp.abbrev, l1, l2, IM_COL32(251, 146, 60, 255), nullptr, 4.6);
+                            Scorebug_TriggerInsight(oppAway, "SCORING DROUGHT", opp.abbrev, l1, l2, IM_COL32(251, 146, 60, 255), nullptr, 3.0);
                             return;
                         }
                     }
@@ -3597,7 +3597,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         const int bigLead = std::max(g_insMaxAwayLead, g_insMaxHomeLead);
                         const char* bigTm = (g_insMaxAwayLead >= g_insMaxHomeLead) ? g_sb.away.abbrev : g_sb.home.abbrev;
                         std::snprintf(l2, sizeof(l2), "LARGEST LEAD: %s +%d", bigTm, bigLead);
-                        Scorebug_TriggerInsight(isAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                        Scorebug_TriggerInsight(isAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 3.0);
                         return;
                     }
                     if (pick == 4) {
@@ -3617,7 +3617,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         std::snprintf(l1, sizeof(l1), "%s %d - %d %s", g_sb.away.abbrev, qA, qH, g_sb.home.abbrev);
                         std::snprintf(l2, sizeof(l2), "TEAM FOULS: %s %d  |  %s %d",
                                       g_sb.away.abbrev, g_sb.away.fouls, g_sb.home.abbrev, g_sb.home.fouls);
-                        Scorebug_TriggerInsight(isAway, hdr, tm.abbrev, l1, l2, IM_COL32(125, 211, 252, 255), nullptr, 4.6);
+                        Scorebug_TriggerInsight(isAway, hdr, tm.abbrev, l1, l2, IM_COL32(125, 211, 252, 255), nullptr, 3.0);
                         return;
                     }
                     // Fallback / pick == 5: Live team shooting & box stats via Halftime box getters
@@ -3628,7 +3628,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         char l1[64], l2[64];
                         std::snprintf(l1, sizeof(l1), "FGM %d  |  3PM %d  |  FTM %d", ts.fgm, ts.tpm, ts.ftm);
                         std::snprintf(l2, sizeof(l2), "AST %d  |  REB %d  |  STL %d  |  TO %d", ts.ast, ts.reb, ts.stl, ts.tov);
-                        Scorebug_TriggerInsight(isAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                        Scorebug_TriggerInsight(isAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 3.0);
                         return;
                     }
                     if (g_getLastScorer) {
@@ -3749,7 +3749,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                                 fmtClk(lastClk, cLast, sizeof(cLast));
                                 std::snprintf(l1, sizeof(l1), "NO PTS: %s", cDry);
                                 std::snprintf(l2, sizeof(l2), "%s LAST PTS AT %s", opp.abbrev, cLast);
-                                Scorebug_TriggerInsight(sideA, "SCORING DROUGHT", opp.abbrev, l1, l2, IM_COL32(251, 146, 60, 255), nullptr, 4.6);
+                                Scorebug_TriggerInsight(sideA, "SCORING DROUGHT", opp.abbrev, l1, l2, IM_COL32(251, 146, 60, 255), nullptr, 3.0);
                                 fired = true;
                             }
                         }
@@ -3763,7 +3763,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                             char l1[64], l2[64];
                             std::snprintf(l1, sizeof(l1), "FGM %d  |  3PM %d  |  FTM %d", ts.fgm, ts.tpm, ts.ftm);
                             std::snprintf(l2, sizeof(l2), "AST %d  |  REB %d  |  STL %d  |  TO %d", ts.ast, ts.reb, ts.stl, ts.tov);
-                            Scorebug_TriggerInsight(pickAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                            Scorebug_TriggerInsight(pickAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 3.0);
                             fired = true;
                         }
                     }
@@ -3776,7 +3776,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         const int bigLead = std::max(g_insMaxAwayLead, g_insMaxHomeLead);
                         const char* bigTm = (g_insMaxAwayLead >= g_insMaxHomeLead) ? g_sb.away.abbrev : g_sb.home.abbrev;
                         std::snprintf(l2, sizeof(l2), "LARGEST LEAD: %s +%d", bigTm, bigLead);
-                        Scorebug_TriggerInsight(pickAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 4.6);
+                        Scorebug_TriggerInsight(pickAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 3.0);
                         fired = true;
                     }
                     // 2.5: Association / Playoff Team Info & Last Game Result
@@ -3818,7 +3818,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         std::snprintf(l1, sizeof(l1), "%s %d - %d %s", g_sb.away.abbrev, qA, qH, g_sb.home.abbrev);
                         std::snprintf(l2, sizeof(l2), "TEAM FOULS: %s %d  |  %s %d",
                                       g_sb.away.abbrev, g_sb.away.fouls, g_sb.home.abbrev, g_sb.home.fouls);
-                        Scorebug_TriggerInsight(pickAway, hdr, tm.abbrev, l1, l2, IM_COL32(125, 211, 252, 255), nullptr, 4.6);
+                        Scorebug_TriggerInsight(pickAway, hdr, tm.abbrev, l1, l2, IM_COL32(125, 211, 252, 255), nullptr, 3.0);
                     }
                 }
             }

@@ -803,12 +803,12 @@ inline void Scorebug_TriggerSub(bool isAway, const SbPlayerSlot& inP, const SbPl
 inline void Scorebug_TriggerInsight(
     bool isAway, const char* header, const char* tag,
     const char* line1, const char* line2,
-    ImU32 accentCol, const SbPlayerSlot* optPlayer = nullptr, double dur = 4.6
+    ImU32 accentCol, const SbPlayerSlot* optPlayer = nullptr, double dur = 3.0
 ) {
     g_sb.drawerMode   = SB_DRAWER_INSIGHT;
     g_sb.drawerAway   = isAway;
     g_sb.drawerStart  = ImGui::GetTime();
-    g_sb.drawerDur    = std::max(2.4, dur);
+    g_sb.drawerDur    = std::max(1.8, dur);
     std::snprintf(g_sb.insHeader, sizeof(g_sb.insHeader), "%s", (header && header[0]) ? header : "INSIGHT");
     std::snprintf(g_sb.insTag,    sizeof(g_sb.insTag),    "%s", (tag && tag[0])       ? tag    : "");
     std::snprintf(g_sb.insLine1,  sizeof(g_sb.insLine1),  "%s", (line1 && line1[0])   ? line1  : "");
@@ -836,7 +836,7 @@ inline void Scorebug_DismissTimeoutPill() {
     }
 }
 
-inline void Scorebug_TriggerBio(bool isAway, const SbPlayerSlot& p, double dur = 4.5) {
+inline void Scorebug_TriggerBio(bool isAway, const SbPlayerSlot& p, double dur = 2.9) {
     g_sb.drawerMode  = SB_DRAWER_BIO;
     g_sb.drawerAway  = isAway;
     g_sb.bioPlayer   = p;
@@ -844,7 +844,7 @@ inline void Scorebug_TriggerBio(bool isAway, const SbPlayerSlot& p, double dur =
     g_sb.drawerDur   = dur;
 }
 
-inline void Scorebug_TriggerViolToast(const char* callName, double dur = 3.0, int side = 0) {
+inline void Scorebug_TriggerViolToast(const char* callName, double dur = 2.0, int side = 0) {
     if (!callName || !callName[0]) return;
     g_sb.toastActive  = true;
     g_sb.toastIsFoul  = false;
@@ -861,7 +861,7 @@ inline void Scorebug_TriggerViolToast(const char* callName, double dur = 3.0, in
 
 inline void Scorebug_TriggerFoulToast(const char* callName, const char* badge,
                                       const SbPlayerSlot& player, int pf, int tf,
-                                      bool inBonus, ImU32 teamPrimaryCol, double dur = 3.6, int side = 0) {
+                                      bool inBonus, ImU32 teamPrimaryCol, double dur = 2.4, int side = 0) {
     if (!callName || !callName[0]) return;
     g_sb.toastActive  = true;
     g_sb.toastIsFoul  = true;
@@ -2360,7 +2360,8 @@ inline void NbcV2_DrawFit(ImDrawList* dl, ImFont* f, float cx, float cy, float s
 
 inline void NbcV2_DrawTeamPanel(ImDrawList* dl, float x0, float y0, float w, float teamH, float foulH,
                                 const SbTeamInfo& tm, ImU32 pri, ImU32 accent, float scale,
-                                ImFont* wideF, ImFont* condF, bool isLeft) {
+                                ImFont* wideF, ImFont* condF, bool isLeft,
+                                int burstPts = 0, int burstOldScore = 0, float burstFrame = -1.0f) {
     const float x1 = x0 + w;
     const float yTeamBot = y0 + teamH;
     const float yFoulBot = yTeamBot + foulH;
@@ -2385,10 +2386,70 @@ inline void NbcV2_DrawTeamPanel(ImDrawList* dl, float x0, float y0, float w, flo
     const ImU32 shade = IM_COL32(0, 0, 0, 90);
     NbcV2_DrawFit(dl, wideF ? wideF : condF, cx, y0 + 18.0f * scale, 31.0f * scale, maxW, accent, ab);
 
+    // Scoring flash sheen + clipped vertical score roll (0..22f at 30 fps)
+    if (burstFrame >= 0.0f && burstFrame < 20.0f) {
+        const float ft = 1.0f - (burstFrame / 20.0f);
+        const int fa = static_cast<int>((burstPts == 3 ? 110.0f : 82.0f) * ft * ft);
+        const ImU32 flashCol = (burstPts == 3)
+            ? IM_COL32(255, 222, 105, fa)
+            : IM_COL32(255, 255, 255, fa);
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, yFoulBot), flashCol);
+    }
+
     char sc[16];
-    std::snprintf(sc, sizeof(sc), "%d", std::max(0, tm.score));
-    NbcV2_DrawFit(dl, wideF ? wideF : condF, cx + 1.5f * scale, y0 + 60.0f * scale, 66.0f * scale, maxW, shade, sc);
-    NbcV2_DrawFit(dl, wideF ? wideF : condF, cx, y0 + 58.0f * scale, 66.0f * scale, maxW, accent, sc);
+    const float scBaseY = y0 + 58.0f * scale;
+    const float scClipTop = y0 + 30.0f * scale;
+    const float scClipBot = y0 + 83.0f * scale;
+    ImFont* scFont = wideF ? wideF : condF;
+    if (burstFrame >= 0.0f && burstFrame < 22.0f) {
+        dl->PushClipRect(ImVec2(x0, scClipTop), ImVec2(x1, scClipBot), true);
+        if (burstFrame < 10.0f) {
+            const float u = sb_detail::EaseInCubic(burstFrame / 10.0f);
+            const float dy = -u * 54.0f * scale;
+            const int a = static_cast<int>(255.0f * (1.0f - u));
+            std::snprintf(sc, sizeof(sc), "%d", std::max(0, burstOldScore));
+            NbcV2_DrawFit(dl, scFont, cx + 1.5f * scale, scBaseY + 2.0f * scale + dy, 66.0f * scale, maxW,
+                          sb_detail::WithAlpha(shade, 1.0f - u), sc);
+            NbcV2_DrawFit(dl, scFont, cx, scBaseY + dy, 66.0f * scale, maxW,
+                          (accent & 0x00FFFFFFu) | (static_cast<ImU32>(a) << 24), sc);
+        } else {
+            const float u = sb_detail::EaseOutCubic((burstFrame - 10.0f) / 12.0f);
+            const float dy = (1.0f - u) * 54.0f * scale;
+            const int a = static_cast<int>(255.0f * u);
+            std::snprintf(sc, sizeof(sc), "%d", std::max(0, tm.score));
+            NbcV2_DrawFit(dl, scFont, cx + 1.5f * scale, scBaseY + 2.0f * scale + dy, 66.0f * scale, maxW,
+                          sb_detail::WithAlpha(shade, u), sc);
+            NbcV2_DrawFit(dl, scFont, cx, scBaseY + dy, 66.0f * scale, maxW,
+                          (accent & 0x00FFFFFFu) | (static_cast<ImU32>(a) << 24), sc);
+        }
+        dl->PopClipRect();
+    } else {
+        std::snprintf(sc, sizeof(sc), "%d", std::max(0, tm.score));
+        NbcV2_DrawFit(dl, scFont, cx + 1.5f * scale, scBaseY + 2.0f * scale, 66.0f * scale, maxW, shade, sc);
+        NbcV2_DrawFit(dl, scFont, cx, scBaseY, 66.0f * scale, maxW, accent, sc);
+    }
+
+    // Small +1 / +2 / +3 pop badge on outer corner of scoring team panel
+    if (burstPts >= 1 && burstPts <= 3 && burstFrame >= 0.0f && burstFrame < 36.0f) {
+        const float fade = (burstFrame < 6.0f)
+            ? (burstFrame / 6.0f)
+            : (burstFrame > 24.0f ? (1.0f - (burstFrame - 24.0f) / 12.0f) : 1.0f);
+        const float lift = (burstFrame < 8.0f) ? (1.0f - sb_detail::EaseOutCubic(burstFrame / 8.0f)) * 6.0f * scale : 0.0f;
+        const float bw = 34.0f * scale, bh = 20.0f * scale;
+        const float bx0 = isLeft ? (x0 + 5.0f * scale) : (x1 - 5.0f * scale - bw);
+        const float by0 = y0 + 5.0f * scale + lift;
+        const ImU32 bg = (burstPts == 3)
+            ? IM_COL32(234, 179, 8, static_cast<int>(240.0f * fade))
+            : IM_COL32(15, 23, 42, static_cast<int>(225.0f * fade));
+        const ImU32 fg = (burstPts == 3)
+            ? IM_COL32(15, 20, 28, static_cast<int>(255.0f * fade))
+            : IM_COL32(248, 250, 252, static_cast<int>(255.0f * fade));
+        char pb[8];
+        std::snprintf(pb, sizeof(pb), "+%d", burstPts);
+        dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw, by0 + bh), bg, 3.0f * scale);
+        NbcV2_DrawCenteredText(dl, condF ? condF : scFont, bx0 + bw * 0.5f, by0 + bh * 0.5f,
+                               16.0f * scale, fg, pb);
+    }
 
     // 7-segment timeout dashes right under the score
     const int toLeft = std::clamp(tm.timeoutsLeft, 0, 7);
@@ -2412,8 +2473,9 @@ inline void NbcV2_DrawTeamPanel(ImDrawList* dl, float x0, float y0, float w, flo
 inline void NbcV2_DrawSideFlyout(ImDrawList* dl, float boxX0, float boxX1, float bandY0, float bandY1,
                                  bool onLeft, ImU32 teamCol, float scale, ImFont* condF, ImFont* wideF,
                                  const char* line1, const char* line2, bool isStatGrid,
-                                 const char* colHdr[3], const char* colVal[3]) {
-    if (!line1 || !line1[0]) return;
+                                 const char* colHdr[3], const char* colVal[3], float alpha = 1.0f) {
+    if (!line1 || !line1[0] || alpha <= 0.01f) return;
+    const float a = std::clamp(alpha, 0.0f, 1.0f);
     ImFont* fC = condF ? condF : ImGui::GetFont();
     ImFont* fW = wideF ? wideF : fC;
     const float bandMidY = (bandY0 + bandY1) * 0.5f;
@@ -2428,18 +2490,18 @@ inline void NbcV2_DrawSideFlyout(ImDrawList* dl, float boxX0, float boxX1, float
         const float fy0 = bandMidY - fh * 0.5f;
         const float fy1 = fy0 + fh;
 
-        dl->AddRectFilled(ImVec2(fx0, fy0), ImVec2(fx1, fy0 + hdrH), NbcV2_ScaleColor(teamCol, 0.85f));
-        dl->AddRectFilled(ImVec2(fx0, fy0 + hdrH), ImVec2(fx1, fy1), IM_COL32(14, 18, 26, 242));
-        dl->AddRect(ImVec2(fx0, fy0), ImVec2(fx1, fy1), NbcV2_ScaleColor(teamCol, 1.18f), 0.0f, 0, 1.2f * scale);
+        dl->AddRectFilled(ImVec2(fx0, fy0), ImVec2(fx1, fy0 + hdrH), sb_detail::WithAlpha(NbcV2_ScaleColor(teamCol, 0.85f), a));
+        dl->AddRectFilled(ImVec2(fx0, fy0 + hdrH), ImVec2(fx1, fy1), sb_detail::WithAlpha(IM_COL32(14, 18, 26, 242), a));
+        dl->AddRect(ImVec2(fx0, fy0), ImVec2(fx1, fy1), sb_detail::WithAlpha(NbcV2_ScaleColor(teamCol, 1.18f), a), 0.0f, 0, 1.2f * scale);
         NbcV2_DrawFit(dl, fC, fx0 + fw * 0.5f, fy0 + hdrH * 0.5f, 16.0f * scale, fw - 10.0f * scale,
-                      IM_COL32(248, 250, 252, 255), line1);
+                      sb_detail::WithAlpha(IM_COL32(248, 250, 252, 255), a), line1);
         const float cw = fw / 3.0f;
         for (int i = 0; i < 3; ++i) {
             const float cx = fx0 + cw * (i + 0.5f);
             NbcV2_DrawCenteredText(dl, fC, cx, fy0 + hdrH + 13.0f * scale, 13.0f * scale,
-                                   IM_COL32(180, 194, 214, 255), colHdr[i]);
+                                   sb_detail::WithAlpha(IM_COL32(180, 194, 214, 255), a), colHdr[i]);
             NbcV2_DrawCenteredText(dl, fW, cx, fy0 + hdrH + 32.0f * scale, 21.0f * scale,
-                                   IM_COL32(252, 252, 255, 255), colVal[i]);
+                                   sb_detail::WithAlpha(IM_COL32(252, 252, 255, 255), a), colVal[i]);
         }
         return;
     }
@@ -2456,18 +2518,21 @@ inline void NbcV2_DrawSideFlyout(ImDrawList* dl, float boxX0, float boxX1, float
     const float fy0 = bandMidY - fh * 0.5f;
     const float fy1 = fy0 + fh;
     const float maxW = fw - 12.0f * scale;
-    const ImU32 white = IM_COL32(252, 252, 255, 255);
+    const ImU32 white = sb_detail::WithAlpha(IM_COL32(252, 252, 255, 255), a);
 
     dl->AddRectFilledMultiColor(ImVec2(fx0, fy0), ImVec2(fx1, fy1),
-                                NbcV2_ScaleColor(teamCol, 0.90f), NbcV2_ScaleColor(teamCol, 0.90f),
-                                NbcV2_ScaleColor(teamCol, 0.45f), NbcV2_ScaleColor(teamCol, 0.45f));
+                                sb_detail::WithAlpha(NbcV2_ScaleColor(teamCol, 0.90f), a),
+                                sb_detail::WithAlpha(NbcV2_ScaleColor(teamCol, 0.90f), a),
+                                sb_detail::WithAlpha(NbcV2_ScaleColor(teamCol, 0.45f), a),
+                                sb_detail::WithAlpha(NbcV2_ScaleColor(teamCol, 0.45f), a));
     if (hasSub) {
         NbcV2_DrawFit(dl, fC, fx0 + fw * 0.5f, fy0 + 14.0f * scale, t1Sz, maxW, white, line1);
-        NbcV2_DrawFit(dl, fW, fx0 + fw * 0.5f, fy0 + 39.0f * scale, t2Sz, maxW, IM_COL32(252, 211, 77, 255), line2);
+        NbcV2_DrawFit(dl, fW, fx0 + fw * 0.5f, fy0 + 39.0f * scale, t2Sz, maxW,
+                      sb_detail::WithAlpha(IM_COL32(252, 211, 77, 255), a), line2);
     } else {
         NbcV2_DrawFit(dl, fC, fx0 + fw * 0.5f, fy0 + fh * 0.5f, t1Sz, maxW, white, line1);
     }
-    dl->AddRect(ImVec2(fx0, fy0), ImVec2(fx1, fy1), NbcV2_ScaleColor(teamCol, 1.25f), 0.0f, 0, 1.2f * scale);
+    dl->AddRect(ImVec2(fx0, fy0), ImVec2(fx1, fy1), sb_detail::WithAlpha(NbcV2_ScaleColor(teamCol, 1.25f), a), 0.0f, 0, 1.2f * scale);
 }
 
 inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
@@ -2552,9 +2617,15 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
                       boxW - 60.0f * scale, IM_COL32(248, 250, 252, 255), "REGULAR GAME");
     }
 
-    // Rows 2 & 3: Away | Home panels + Fouls strip
-    NbcV2_DrawTeamPanel(dl, x0, yTeam, teamW, teamH, foulH, g_sb.away, awayPri, awayAcc, scale, wideFont, condFont, true);
-    NbcV2_DrawTeamPanel(dl, x0 + teamW, yTeam, teamW, teamH, foulH, g_sb.home, homePri, homeAcc, scale, wideFont, condFont, false);
+    // Rows 2 & 3: Away | Home panels + Fouls strip (with scoring burst/roll)
+    const double bElapsed = now - g_sb.burstStart;
+    const bool   bLive    = (bElapsed >= 0.0 && bElapsed < g_sb.burstDur);
+    const float  aFrame   = (bLive && g_sb.burstSide == 1) ? static_cast<float>(bElapsed * 30.0) : -1.0f;
+    const float  hFrame   = (bLive && g_sb.burstSide == 2) ? static_cast<float>(bElapsed * 30.0) : -1.0f;
+    NbcV2_DrawTeamPanel(dl, x0, yTeam, teamW, teamH, foulH, g_sb.away, awayPri, awayAcc, scale, wideFont, condFont, true,
+                        g_sb.burstPts, g_sb.burstOldScore, aFrame);
+    NbcV2_DrawTeamPanel(dl, x0 + teamW, yTeam, teamW, teamH, foulH, g_sb.home, homePri, homeAcc, scale, wideFont, condFont, false,
+                        g_sb.burstPts, g_sb.burstOldScore, hFrame);
     dl->AddLine(ImVec2(x0 + teamW, yTeam), ImVec2(x0 + teamW, yClk), IM_COL32(8, 10, 14, 210), 1.5f * scale);
 
     // Row 4: inset off-white clock bar (Quarter | Game Clock | Shot Clock)
@@ -2597,7 +2668,13 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
     NbcV2_DrawCenteredText(dl, wideFont ? wideFont : condFont, scX0 + (cX1 - scX0) * 0.5f, yClk + clkH * 0.5f,
                            27.0f * scale, scLow ? IM_COL32(252, 252, 255, 255) : IM_COL32(15, 20, 28, 255), scBuf);
 
-    // Side Flyouts (Away = Left, Home = Right)
+    // Side Flyouts (Away = Left, Home = Right) with 0.18s fade-in/out
+    auto nbcFlyAlpha = [](double el, double dur) -> float {
+        const double fd = 0.18;
+        if (el < fd) return sb_detail::EaseOutCubic(static_cast<float>(el / fd));
+        if (el > dur - fd) return 1.0f - sb_detail::EaseInCubic(static_cast<float>((el - (dur - fd)) / fd));
+        return 1.0f;
+    };
     if (g_sb.toastActive && (now - g_sb.toastStart) >= 0.0 && (now - g_sb.toastStart) < g_sb.toastDur) {
         bool onLeft = true;
         if (g_sb.toastSide == 1) onLeft = true;
@@ -2613,7 +2690,8 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
             }
         }
         NbcV2_DrawSideFlyout(dl, x0, x1, yTeam, yClk, onLeft, g_sb.toastTeamCol, scale, condFont, wideFont,
-                             g_sb.toastLabel, sub, false, nullptr, nullptr);
+                             g_sb.toastLabel, sub, false, nullptr, nullptr,
+                             nbcFlyAlpha(now - g_sb.toastStart, g_sb.toastDur));
     } else if (g_sb.drawerMode == SB_DRAWER_BIO && g_sb.bioPlayer.valid &&
                (now - g_sb.drawerStart) >= 0.0 && (now - g_sb.drawerStart) < g_sb.drawerDur) {
         const bool onLeft = g_sb.drawerAway;
@@ -2634,13 +2712,15 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
         const char* hdrs[3] = { "PTS", "FG", "3PT" };
         const char* vals[3] = { vPts, vFg, vTp };
         NbcV2_DrawSideFlyout(dl, x0, x1, yTeam, yClk, onLeft, tCol, scale, condFont, wideFont,
-                             hdr, nullptr, true, hdrs, vals);
+                             hdr, nullptr, true, hdrs, vals,
+                             nbcFlyAlpha(now - g_sb.drawerStart, g_sb.drawerDur));
     } else if (g_sb.drawerMode == SB_DRAWER_INSIGHT && g_sb.insHeader[0] &&
                (now - g_sb.drawerStart) >= 0.0 && (now - g_sb.drawerStart) < g_sb.drawerDur) {
         const bool onLeft = g_sb.drawerAway;
         const ImU32 tCol = onLeft ? awayPri : homePri;
         NbcV2_DrawSideFlyout(dl, x0, x1, yTeam, yClk, onLeft, tCol, scale, condFont, wideFont,
-                             g_sb.insHeader, g_sb.insLine1, false, nullptr, nullptr);
+                             g_sb.insHeader, g_sb.insLine1, false, nullptr, nullptr,
+                             nbcFlyAlpha(now - g_sb.drawerStart, g_sb.drawerDur));
     }
 }
 
