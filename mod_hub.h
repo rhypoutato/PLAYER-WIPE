@@ -13,7 +13,7 @@
 #include <ctime>
 
 #ifndef PWIPE_SB_PREVIEW_DIR
-#define PWIPE_SB_PREVIEW_DIR "/sdcard/Download/patatasportraits/scoreboards"
+#define PWIPE_SB_PREVIEW_DIR "/sdcard/PatatasPortraits/scoreboards"
 #endif
 
 struct ModHubPreviewTex {
@@ -93,11 +93,20 @@ static inline void ModHub_EnsurePreviewLoaded(int idx) {
     if (pt.tried) return;
     pt.tried = true;
 
+    static const char* kDirs[3] = {
+        "/sdcard/PatatasPortraits/scoreboards",
+        "/storage/emulated/0/PatatasPortraits/scoreboards",
+        "/sdcard/Download/patatasportraits/scoreboards"
+    };
     char path[256];
-    std::snprintf(path, sizeof(path), "%s/%s", PWIPE_SB_PREVIEW_DIR, kModHubPreviewFiles[idx]);
-    FILE* f = std::fopen(path, "rb");
-    if (!f) return;
-    std::fclose(f);
+    path[0] = '\0';
+    for (int d = 0; d < 3; ++d) {
+        std::snprintf(path, sizeof(path), "%s/%s", kDirs[d], kModHubPreviewFiles[idx]);
+        FILE* f = std::fopen(path, "rb");
+        if (f) { std::fclose(f); break; }
+        path[0] = '\0';
+    }
+    if (!path[0]) return;
 
     int w = 0, h = 0, ch = 0;
     unsigned char* px = stbi_load(path, &w, &h, &ch, 4);
@@ -423,8 +432,8 @@ static inline void ModHub_Draw(const CfgT& cfg, ImFont* boldFont = nullptr, ImFo
     if (!g_modHub.open) return;
     ModHub_LoadCfg();
 
-    // Prefer Montserrat Bold (boldFont) for crisp large readability everywhere
-    ImFont* fB = ModHub_PickFont(boldFont ? boldFont : headerFont);
+    // Prefer crisp upright condFont / wide headerFont instead of slanted wipeNameFont
+    ImFont* fB = ModHub_PickFont(condFont ? condFont : (headerFont ? headerFont : boldFont));
     ImFont* fC = ModHub_PickFont(condFont ? condFont : fB);
     ImFont* fH = ModHub_PickFont(headerFont ? headerFont : fB);
 
@@ -523,7 +532,7 @@ static inline void ModHub_Draw(const CfgT& cfg, ImFont* boldFont = nullptr, ImFo
         dl->AddRect(L.pvPanelA, L.pvPanelB, hub_col::kCrimson, 14.0f * s, 0, 1.8f * s);
 
         char pvHdr[64];
-        std::snprintf(pvHdr, sizeof(pvHdr), "PREVIEW — %s", kModHubStyleNames[curStyle]);
+        std::snprintf(pvHdr, sizeof(pvHdr), "PREVIEW - %s", kModHubStyleNames[curStyle]);
         ModHub_DrawTextCentered(dl, fB, (L.pvPanelA.x + L.pvPanelB.x) * 0.5f,
                                 L.pvPanelA.y + 36.0f * s, 21.5f * s, hub_col::kText, pvHdr);
 
@@ -548,7 +557,7 @@ static inline void ModHub_Draw(const CfgT& cfg, ImFont* boldFont = nullptr, ImFo
             const float pcy = (L.pvImgA.y + L.pvImgB.y) * 0.5f;
             ModHub_DrawTextCentered(dl, fB, pcx, pcy - 18.0f * s, 20.0f * s, hub_col::kMuted, "DROP PNG PREVIEW HERE");
             char hint[160];
-            std::snprintf(hint, sizeof(hint), "patatasportraits/scoreboards/%s", kModHubPreviewFiles[curStyle]);
+            std::snprintf(hint, sizeof(hint), "PatatasPortraits/scoreboards/%s", kModHubPreviewFiles[curStyle]);
             ModHub_DrawTextCentered(dl, fC, pcx, pcy + 14.0f * s, 16.5f * s, hub_col::kDim, hint);
         }
 
