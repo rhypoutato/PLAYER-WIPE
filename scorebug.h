@@ -1846,7 +1846,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     // Subtle 1px silver outer hairline so dark teams pop off dark seats
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + sbW, yBot), IM_COL32(226, 232, 240, 100), outerR, 0, 1.2f * scale);
 
-    const float nbcDrawerY = nbcIsTop ? (yBot + 92.0f * scale) : y0;
+    const float nbcDrawerY = nbcIsTop ? std::floor(sh - 18.0f * scale) : y0;
     Scorebug_DrawNbcDrawer(dl, sw, now, nbcDrawerY, sbW, awayLogo, homeLogo, scale * 0.90f, scale, condFont);
     Scorebug_DrawToast(dl, sw, sh, now);
 }
@@ -2010,7 +2010,7 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     else sb_detail::DrawFallbackCrest(dl, hC, 38.0f * u, g_sb.home.abbrev);
 
     // Integrate NBC made-basket shot drawer across Sportsnet for consistent broadcast polish
-    const float fdDrawerY = fdIsTop ? (yBot + 92.0f * scale) : y0;
+    const float fdDrawerY = fdIsTop ? std::floor(sh - 18.0f * scale) : y0;
     Scorebug_DrawNbcDrawer(dl, sw, now, fdDrawerY, sbW, awayLogo, homeLogo, scale * 0.92f, scale, condFont);
     Scorebug_DrawToast(dl, sw, sh, now);
 }
