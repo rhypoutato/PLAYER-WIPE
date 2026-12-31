@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -1334,14 +1335,30 @@ static bool CaptureReportSnapshot(int quarter, QuarterReportData& out) {
     return okA && okH;
 }
 
+static void HtTrace(const char* fmt, ...) {
+    static pthread_mutex_t s_mtx = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&s_mtx);
+    FILE* f = std::fopen("/sdcard/Download/ht_trace.txt", "a");
+    if (f) {
+        std::fprintf(f, "[%.2f] ", MonotonicNowSec());
+        va_list ap;
+        va_start(ap, fmt);
+        std::vfprintf(f, fmt, ap);
+        va_end(ap);
+        std::fputc('\n', f);
+        std::fclose(f);
+    }
+    pthread_mutex_unlock(&s_mtx);
+}
+
 static bool TriggerHalftimeReport(const char* src) {
     const bool fromMenuDraw = (std::strcmp(src, "HalftimeShowState_Menu_Draw") == 0);
-    if (!fromMenuDraw && (!g_sb.inGame || (g_sb.quarter != 2 && std::strcmp(src, "EVT_QuarterEnded_Q2") != 0))) return false;
+    if (!fromMenuDraw && (!g_sb.inGame || (g_sb.quarter != 2 && std::strcmp(src, "EVT_QuarterEnded_Q2") != 0))) { HtTrace("TriggerHT gate fail src=%s inGame=%d q=%d", src, (int)g_sb.inGame, g_sb.quarter); return false; }
     const double t = MonotonicNowSec();
     pthread_mutex_lock(&g_wipeMutex);
     const bool recent = (t - g_lastHtAt) < 15.0;
     pthread_mutex_unlock(&g_wipeMutex);
-    if (recent) return true;
+    if (recent) { HtTrace("TriggerHT recent skip src=%s", src); return true; }
 
     if (g_getAwayScore && g_getHomeScore) {
         const int aNow = g_getAwayScore();
@@ -1363,6 +1380,7 @@ static bool TriggerHalftimeReport(const char* src) {
         if (haveCache) data = g_htCachedData;
         pthread_mutex_unlock(&g_wipeMutex);
         if (!haveCache) {
+            HtTrace("TriggerHT FAIL no snapshot/cache src=%s", src);
             LOGI("halftime trigger skipped (%s): no snapshot/cache", src);
             return false;
         }
@@ -1380,6 +1398,7 @@ static bool TriggerHalftimeReport(const char* src) {
     g_eqDismiss     = true;
     g_lastHtAt      = t;
     pthread_mutex_unlock(&g_wipeMutex);
+    HtTrace("TriggerHT OK src=%s %d-%d", src, data.away.score, data.home.score);
     return true;
 }
 
@@ -3077,6 +3096,7 @@ static uintptr_t hooked_HalfTimeStart() {
         g_htCachedData  = snap;
         g_htCachedValid = true;
         pthread_mutex_unlock(&g_wipeMutex);
+        HtTrace("EVT_HalfTimeStart cached %d-%d", snap.away.score, snap.home.score);
         LOGI("EVT_HalfTimeStart cached Q2 snapshot (%d-%d)", snap.away.score, snap.home.score);
     }
     const uintptr_t r = g_origHalfTimeStart ? g_origHalfTimeStart() : 0;
@@ -3084,6 +3104,8 @@ static uintptr_t hooked_HalfTimeStart() {
 }
 
 static void hooked_HalftimeMenuDraw(void* proc) {
+    static int s_htDrawCnt = 0;
+    if (s_htDrawCnt < 3) { HtTrace("MenuDraw#%d cfg.ht=%d started=%d", s_htDrawCnt, (int)g_cfg.halftime, (int)g_htMenuStarted); ++s_htDrawCnt; }
     if (kHideDefaultHalftime && g_cfg.halftime) {
         if (!g_htMenuStarted) {
             if (TriggerHalftimeReport("HalftimeShowState_Menu_Draw")) {
@@ -3118,10 +3140,12 @@ static void InstallHalftimeMenuHook(uintptr_t gameBase) {
             }
             slots[i] = reinterpret_cast<void*>(&hooked_HalftimeMenuDraw);
             g_htMenuStructHooked = true;
+            HtTrace("InstallHtHook OK slot=%zu", i);
             LOGI("hooked HalftimeShowStateMenu slot[%zu] -> hooked_HalftimeMenuDraw", i);
             return;
         }
     }
+    HtTrace("InstallHtHook NOT_FOUND target=%p", target);
     LOGI("HalftimeShowStateMenu draw slot not found (target=%p)", target);
 }
 
@@ -3172,6 +3196,7 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
         }
         pthread_mutex_unlock(&g_wipeMutex);
     }
+    HtTrace("QuarterEnded q=%d doHt=%d doEq=%d", q, (int)doHt, (int)doEq);
     if (doEq) {
         LOGI("end_quarter trigger: Q%d (%d-%d)", q, eqData.away.score, eqData.home.score);
         pthread_mutex_lock(&g_wipeMutex);
@@ -3460,6 +3485,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (!g_eqPendingData.isStart && g_wipe.active) {
             g_eqWaitForWipe = true; // hold EOQ until Player Wipe finishes so it fills the bench huddle gap
         } else {
+            HtTrace("EndQuarter_Trigger q=%d isStart=%d %d-%d", g_eqPendingData.quarter, (int)g_eqPendingData.isStart, g_eqPendingData.away.score, g_eqPendingData.home.score);
             EndQuarter_Trigger(g_eqPendingData);
             g_eqPending = false;
             g_eqWaitForWipe = false;
@@ -3473,6 +3499,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (g_getAwayTeam) ReadTeamShootingAttempts(g_getAwayTeam(), aFga, aTpa);
         if (g_getHomeTeam) ReadTeamShootingAttempts(g_getHomeTeam(), hFga, hTpa);
         g_htAwayFga = aFga; g_htHomeFga = hFga;
+        HtTrace("Halftime_Trigger active=1 %d-%d fga=%d/%d", g_htPendingData.away.score, g_htPendingData.home.score, g_htAwayFga, g_htHomeFga);
         Halftime_Trigger(g_htPendingData, g_htAwayFga, g_htHomeFga);
     }
     if (g_imguiInitialized) g_htPending = false;
