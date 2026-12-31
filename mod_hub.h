@@ -92,9 +92,9 @@ struct HubLayout {
     ImVec2 doneA, doneB;
     ImVec2 tabA[2], tabB[2];
     float contentY0, contentY1;
-    // Tab 0: Scorebug master + 4 indented theme rows + 3 HUD/menu rows
+    // Tab 0: Scorebug master + 5 indented theme rows + 3 HUD/menu rows
     ImVec2 sbMasterA, sbMasterB;
-    ImVec2 sbSubA[4], sbSubB[4];
+    ImVec2 sbSubA[5], sbSubB[5];
     ImVec2 hudRowA[3], hudRowB[3];
     // Tab 1: 6 Presentation rows
     ImVec2 pRowA[6], pRowB[6];
@@ -135,18 +135,18 @@ static inline HubLayout ModHub_ComputeLayout(float W, float H, const CfgT& cfg) 
 
         const bool expanded = cfg.scorebug;
         const float mH = expanded ? 60.0f * s : 72.0f * s;
-        const float subH = 44.0f * s;
-        const float subGap = 6.0f * s;
-        const float rowGap = expanded ? 10.0f * s : 14.0f * s;
+        const float subH = 40.0f * s;
+        const float subGap = 5.0f * s;
+        const float rowGap = expanded ? 9.0f * s : 14.0f * s;
         const float hH = expanded
-            ? std::clamp((avail - mH - 4.0f * (subH + subGap) - 3.0f * rowGap - 10.0f * s) / 3.0f, 52.0f * s, 68.0f * s)
+            ? std::clamp((avail - mH - 5.0f * (subH + subGap) - 3.0f * rowGap - 8.0f * s) / 3.0f, 48.0f * s, 64.0f * s)
             : 72.0f * s;
 
         L.sbMasterA = ImVec2(rx0, y);
         L.sbMasterB = ImVec2(rx1, y + mH);
         y += mH + (expanded ? 8.0f * s : rowGap);
 
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 5; ++i) {
             if (expanded) {
                 L.sbSubA[i] = ImVec2(subX0, y);
                 L.sbSubB[i] = ImVec2(rx1, y + subH);
@@ -290,7 +290,7 @@ static inline bool ModHub_HandleTouch(float x, float y, int action, CfgT& cfg) {
             return true;
         }
         if (cfg.scorebug) {
-            for (int i = 0; i < 4; ++i) {
+            for (int i = 0; i < 5; ++i) {
                 if (ModHub_Hit(x, y, L.sbSubA[i], L.sbSubB[i])) {
                     cfg.scorebugStyle = i;
                     return true;
@@ -372,18 +372,19 @@ static inline void ModHub_Draw(const CfgT& cfg, ImFont* boldFont = nullptr, ImFo
         if (cfg.scorebug) {
             // Vertical crimson spine connecting sub-menu rows to SCOREBUG OVERLAY
             const float spineX = L.sbSubA[0].x - 22.0f * s;
-            dl->AddLine(ImVec2(spineX, L.sbMasterB.y), ImVec2(spineX, (L.sbSubA[3].y + L.sbSubB[3].y) * 0.5f),
+            dl->AddLine(ImVec2(spineX, L.sbMasterB.y), ImVec2(spineX, (L.sbSubA[4].y + L.sbSubB[4].y) * 0.5f),
                         hub_col::kCrimsonDm, 1.8f * s);
 
-            static const char* kNames[4] = { "PRIME 2K27", "NBC", "FANDUEL", "2K25" };
-            static const char* kDescs[4] = {
+            static const char* kNames[5] = { "PRIME 2K27", "NBC", "FANDUEL", "2K25", "NBC V2" };
+            static const char* kDescs[5] = {
                 "Dark glossy bar, symmetric team panels, lower score font & shot clock",
                 "Clean white broadcast bar with navy/red team boxes & compact clock",
                 "Vibrant blue live broadcast strip with team blocks & status row",
-                "Minimal dark slate bar with sleek crimson bottom accent trim"
+                "Minimal dark slate bar with sleek crimson bottom accent trim",
+                "Stacked 2-column NBC V2 card with context bar, fouls, red clock & side flyouts"
             };
-            const int cur = std::clamp(cfg.scorebugStyle, 0, 3);
-            for (int i = 0; i < 4; ++i) {
+            const int cur = std::clamp(cfg.scorebugStyle, 0, 4);
+            for (int i = 0; i < 5; ++i) {
                 ModHub_DrawSubStyleRow(dl, L.sbSubA[i], L.sbSubB[i], s, kNames[i], kDescs[i], i == cur, fB, fC);
             }
         }
