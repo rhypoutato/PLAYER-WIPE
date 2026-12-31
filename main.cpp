@@ -3074,6 +3074,36 @@ static void hooked_HalftimeMenuDraw(void* proc) {
     if (g_origHalftimeDraw) g_origHalftimeDraw(proc);
 }
 
+static bool g_htMenuStructHooked = false;
+static void InstallHalftimeMenuHook(uintptr_t gameBase) {
+    if (!gameBase || g_htMenuStructHooked) return;
+    static constexpr uintptr_t kHtMenuStructOff = 0x02b450b0; // HalftimeShowStateMenu (224 bytes, .data)
+    static constexpr uintptr_t kHtMenuDrawOff   = 0x01b30130; // _Z27HalftimeShowState_Menu_DrawP16PROCESS_INSTANCE
+    static constexpr size_t    kHtMenuSlots     = 224 / sizeof(void*);
+    void** slots = reinterpret_cast<void**>(gameBase + kHtMenuStructOff);
+    void* target = reinterpret_cast<void*>(gameBase + kHtMenuDrawOff);
+    const long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0) return;
+    for (size_t i = 0; i < kHtMenuSlots; ++i) {
+        if (slots[i] == target) {
+            const uintptr_t pStart = reinterpret_cast<uintptr_t>(&slots[i]) & ~static_cast<uintptr_t>(page - 1);
+            if (mprotect(reinterpret_cast<void*>(pStart), static_cast<size_t>(page), PROT_READ | PROT_WRITE) != 0) {
+                LOGI("HalftimeShowStateMenu mprotect failed");
+                return;
+            }
+            if (!g_origHalftimeDraw) {
+                g_origHalftimeDraw = reinterpret_cast<HalftimeDraw_t>(slots[i]);
+            }
+            slots[i] = reinterpret_cast<void*>(&hooked_HalftimeMenuDraw);
+            g_htMenuStructHooked = true;
+            LOGI("hooked HalftimeShowStateMenu slot[%zu] -> hooked_HalftimeMenuDraw", i);
+            return;
+        }
+    }
+    LOGI("HalftimeShowStateMenu draw slot not found (target=%p)", target);
+}
+
+
 static uintptr_t hooked_QuarterEnded(int quarter) {
     const int q = (quarter == 0) ? 1 : quarter; // guard if 0-based
     // Snapshot live scores & box score BEFORE g_origQuarterEnded() tears down quarter/team pointers
@@ -3116,7 +3146,8 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
         g_htMenuStarted  = false;
         pthread_mutex_unlock(&g_wipeMutex);
         // Wait for EVT_HalfTimeStart so players walk off smoothly first (matches default 2K20 timing)
-    } else if (doEq) {
+    }
+    if (doEq) {
         LOGI("end_quarter trigger: Q%d (%d-%d)", q, eqData.away.score, eqData.home.score);
         pthread_mutex_lock(&g_wipeMutex);
         g_eqPendingData = eqData;
@@ -4409,6 +4440,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
                     InstallVcuiLogHook(g_gameBase);
                     InstallCreditsModHubHook(g_gameBase);
                     InstallCreditsRenameHook(g_gameBase);
+                    InstallHalftimeMenuHook(g_gameBase);
                 }
             }
 

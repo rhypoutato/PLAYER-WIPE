@@ -2,6 +2,7 @@
 // Halftime Intro (1000030030.jpg 2K27 crimson net wipe) & Report (1000030016.png dual-team split card)
 // Include after end_quarter.h (reuses ReportTeamStats, QuarterReportData, report_detail, and textures).
 #include "end_quarter.h"
+#include <atomic>
 #include <cmath>
 
 extern ImFont* g_sbMontFont;
@@ -26,8 +27,9 @@ struct HalftimeTexCache {
     CachedTexture homeLeaderPic{};
 };
 
-inline HalftimeState    g_ht    = {};
-inline HalftimeTexCache g_htTex = {};
+inline HalftimeState     g_ht           = {};
+inline HalftimeTexCache  g_htTex        = {};
+inline std::atomic<bool> g_htMenuPinged{false};
 
 inline void Halftime_Trigger(const QuarterReportData& data, int awayFga = 0, int homeFga = 0) {
     EndQuarter_Dismiss();
@@ -44,7 +46,7 @@ inline void Halftime_Trigger(const QuarterReportData& data, int awayFga = 0, int
 }
 
 inline void Halftime_PingMenuDraw() {
-    if (g_ht.active) g_ht.lastDrawSeen = ImGui::GetTime();
+    g_htMenuPinged.store(true, std::memory_order_relaxed);
 }
 
 inline void Halftime_Dismiss() { g_ht.active = false; }
@@ -150,6 +152,7 @@ inline void FormatFullName(const ReportPlayerLeader& lead, const char* fallback,
 inline void Halftime_Draw() {
     if (!g_ht.active) return;
     const double now = ImGui::GetTime();
+    if (g_htMenuPinged.exchange(false, std::memory_order_relaxed)) g_ht.lastDrawSeen = now;
     const double elapsed = now - g_ht.start;
     if (elapsed < 0.0 || elapsed >= kHtMaxSec) { g_ht.active = false; return; }
 
