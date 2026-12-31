@@ -644,6 +644,8 @@ static bool              g_htDoneForGame  = false;
 static bool              g_htMenuStarted  = false;
 static int               g_htAwayFga      = 0;
 static int               g_htHomeFga      = 0;
+static bool              g_htCachedValid  = false;
+static QuarterReportData g_htCachedData   = {};
 static bool              g_eqWaitForWipe  = false;
 static bool              g_htDismiss      = false;
 static QuarterReportData g_htPendingData  = {};
@@ -1332,13 +1334,14 @@ static bool CaptureReportSnapshot(int quarter, QuarterReportData& out) {
     return okA && okH;
 }
 
-static void TriggerHalftimeReport(const char* src) {
-    if (!g_sb.inGame || (g_sb.quarter != 2 && std::strcmp(src, "EVT_QuarterEnded_Q2") != 0)) return;
+static bool TriggerHalftimeReport(const char* src) {
+    const bool fromMenuDraw = (std::strcmp(src, "HalftimeShowState_Menu_Draw") == 0);
+    if (!fromMenuDraw && (!g_sb.inGame || (g_sb.quarter != 2 && std::strcmp(src, "EVT_QuarterEnded_Q2") != 0))) return false;
     const double t = MonotonicNowSec();
     pthread_mutex_lock(&g_wipeMutex);
     const bool recent = (t - g_lastHtAt) < 15.0;
     pthread_mutex_unlock(&g_wipeMutex);
-    if (recent) return;
+    if (recent) return true;
 
     if (g_getAwayScore && g_getHomeScore) {
         const int aNow = g_getAwayScore();
@@ -1354,7 +1357,16 @@ static void TriggerHalftimeReport(const char* src) {
         pthread_mutex_unlock(&g_wipeMutex);
     }
     QuarterReportData data{};
-    if (!CaptureReportSnapshot(2, data)) return;
+    if (!CaptureReportSnapshot(2, data)) {
+        pthread_mutex_lock(&g_wipeMutex);
+        const bool haveCache = g_htCachedValid;
+        if (haveCache) data = g_htCachedData;
+        pthread_mutex_unlock(&g_wipeMutex);
+        if (!haveCache) {
+            LOGI("halftime trigger skipped (%s): no snapshot/cache", src);
+            return false;
+        }
+    }
     LOGI("halftime trigger: %s (%d-%d) A[reb=%d ast=%d stl=%d blk=%d to=%d fgm=%d 3pm=%d ftm=%d] H[reb=%d ast=%d stl=%d blk=%d to=%d fgm=%d 3pm=%d ftm=%d]",
          src, data.away.score, data.home.score,
          data.away.reb, data.away.ast, data.away.stl, data.away.blk, data.away.tov, data.away.fgm, data.away.tpm, data.away.ftm,
@@ -1368,6 +1380,7 @@ static void TriggerHalftimeReport(const char* src) {
     g_eqDismiss     = true;
     g_lastHtAt      = t;
     pthread_mutex_unlock(&g_wipeMutex);
+    return true;
 }
 
 static void TriggerFinalBanner(const char* src) {
@@ -3056,17 +3069,26 @@ static uintptr_t hooked_GameEndedVoid() {
 }
 
 static uintptr_t hooked_HalfTimeStart() {
+    QuarterReportData snap{};
+    if (CaptureReportSnapshot(2, snap)) {
+        snap.quarter = 2;
+        snap.isStart = false;
+        pthread_mutex_lock(&g_wipeMutex);
+        g_htCachedData  = snap;
+        g_htCachedValid = true;
+        pthread_mutex_unlock(&g_wipeMutex);
+        LOGI("EVT_HalfTimeStart cached Q2 snapshot (%d-%d)", snap.away.score, snap.home.score);
+    }
     const uintptr_t r = g_origHalfTimeStart ? g_origHalfTimeStart() : 0;
-    // Snapshot only -- actual 2K27 Intro + Report launches on first HalftimeShowState_Menu_Draw
-    (void)0;
     return r;
 }
 
 static void hooked_HalftimeMenuDraw(void* proc) {
     if (kHideDefaultHalftime && g_cfg.halftime) {
         if (!g_htMenuStarted) {
-            g_htMenuStarted = true;
-            TriggerHalftimeReport("HalftimeShowState_Menu_Draw");
+            if (TriggerHalftimeReport("HalftimeShowState_Menu_Draw")) {
+                g_htMenuStarted = true;
+            }
         }
         Halftime_PingMenuDraw();
         return;
@@ -3144,8 +3166,11 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
         g_sbToastDismiss = true;
         g_htDoneForGame  = false;
         g_htMenuStarted  = false;
+        if (doEq) {
+            g_htCachedData  = eqData;
+            g_htCachedValid = true;
+        }
         pthread_mutex_unlock(&g_wipeMutex);
-        // Wait for EVT_HalfTimeStart so players walk off smoothly first (matches default 2K20 timing)
     }
     if (doEq) {
         LOGI("end_quarter trigger: Q%d (%d-%d)", q, eqData.away.score, eqData.home.score);
@@ -3179,7 +3204,7 @@ static void HandleQuarterStartCommon(int quarter) {
     g_eqDismiss     = true;
     g_htPending      = false;
     g_htDismiss      = true;
-    if (quarter == 1 || quarter >= 3) { g_htDoneForGame = false; g_htMenuStarted = false; }
+    if (quarter == 1 || quarter >= 3) { g_htDoneForGame = false; g_htMenuStarted = false; g_htCachedValid = false; }
     g_sbToastPending = false;
     g_sbToastDismiss = true;
     g_tipOffDismiss = (quarter >= 2);
