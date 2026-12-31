@@ -541,7 +541,7 @@ static inline void ModHub_Draw(const CfgT& cfg, ImFont* boldFont = nullptr, ImFo
             if (dh > fh) { dh = fh; dw = fh * aspect; }
             const float ix = (L.pvImgA.x + L.pvImgB.x - dw) * 0.5f;
             const float iy = (L.pvImgA.y + L.pvImgB.y - dh) * 0.5f;
-            dl->AddImage(reinterpret_cast<ImTextureID>(static_cast<uintptr_t>(pt.id)),
+            dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(pt.id)),
                          ImVec2(ix, iy), ImVec2(ix + dw, iy + dh));
         } else {
             const float pcx = (L.pvImgA.x + L.pvImgB.x) * 0.5f;
