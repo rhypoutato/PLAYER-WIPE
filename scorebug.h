@@ -2348,6 +2348,12 @@ inline void NbcV2_DrawCenteredText(ImDrawList* dl, ImFont* f, float cx, float cy
     dl->AddText(font, size, ImVec2(cx - ts.x * 0.5f, cy - ts.y * 0.5f), col, txt);
 }
 
+inline void NbcV2_DrawFit(ImDrawList* dl, ImFont* f, float cx, float cy, float size,
+                          float maxW, ImU32 col, const char* txt) {
+    ImFont* font = f ? f : ImGui::GetFont();
+    NbcV2_DrawCenteredText(dl, font, cx, cy, sb_detail::FitFontSize(font, size, size * 0.5f, txt, maxW), col, txt);
+}
+
 inline void NbcV2_DrawTeamPanel(ImDrawList* dl, float x0, float y0, float w, float teamH, float foulH,
                                 const SbTeamInfo& tm, ImU32 pri, ImU32 accent, float scale,
                                 ImFont* wideF, ImFont* condF, bool isLeft) {
@@ -2355,44 +2361,48 @@ inline void NbcV2_DrawTeamPanel(ImDrawList* dl, float x0, float y0, float w, flo
     const float yTeamBot = y0 + teamH;
     const float yFoulBot = yTeamBot + foulH;
 
-    // Flat 2-tone vertical fill (zero blur, zero FBOs)
-    dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, yTeamBot),
-                                NbcV2_ScaleColor(pri, 1.12f), NbcV2_ScaleColor(pri, 1.12f),
-                                NbcV2_ScaleColor(pri, 0.86f), NbcV2_ScaleColor(pri, 0.86f));
-    dl->AddLine(ImVec2(x0, y0 + 1.0f * scale), ImVec2(x1, y0 + 1.0f * scale), IM_COL32(255, 255, 255, 58), 1.0f * scale);
+    // One continuous team block: gloss on top, darkens into the fouls area (no hard band)
+    const float yMid = y0 + teamH * 0.72f;
+    dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, yMid),
+                                NbcV2_ScaleColor(pri, 1.20f), NbcV2_ScaleColor(pri, 1.20f),
+                                NbcV2_ScaleColor(pri, 0.95f), NbcV2_ScaleColor(pri, 0.95f));
+    dl->AddRectFilledMultiColor(ImVec2(x0, yMid), ImVec2(x1, yFoulBot),
+                                NbcV2_ScaleColor(pri, 0.95f), NbcV2_ScaleColor(pri, 0.95f),
+                                NbcV2_ScaleColor(pri, 0.48f), NbcV2_ScaleColor(pri, 0.48f));
+    dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, y0 + 24.0f * scale),
+                                IM_COL32(255, 255, 255, 40), IM_COL32(255, 255, 255, 40),
+                                IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 0));
 
     char ab[12]{};
     std::snprintf(ab, sizeof(ab), "%s", tm.abbrev[0] ? tm.abbrev : (isLeft ? "AWY" : "HME"));
     for (int i = 0; ab[i]; ++i) ab[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(ab[i])));
-    NbcV2_DrawCenteredText(dl, wideF ? wideF : condF, x0 + w * 0.5f, y0 + 17.0f * scale,
-                           16.5f * scale, accent, ab);
+    const float cx = x0 + w * 0.5f;
+    const float maxW = w - 12.0f * scale;
+    const ImU32 shade = IM_COL32(0, 0, 0, 90);
+    NbcV2_DrawFit(dl, wideF ? wideF : condF, cx, y0 + 18.0f * scale, 31.0f * scale, maxW, accent, ab);
 
     char sc[16];
     std::snprintf(sc, sizeof(sc), "%d", std::max(0, tm.score));
-    NbcV2_DrawCenteredText(dl, wideF ? wideF : condF, x0 + w * 0.5f, y0 + 50.0f * scale,
-                           44.0f * scale, accent, sc);
+    NbcV2_DrawFit(dl, wideF ? wideF : condF, cx + 1.5f * scale, y0 + 60.0f * scale, 66.0f * scale, maxW, shade, sc);
+    NbcV2_DrawFit(dl, wideF ? wideF : condF, cx, y0 + 58.0f * scale, 66.0f * scale, maxW, accent, sc);
 
-    // 7-segment timeout dash strip inside bottom of team panel
+    // 7-segment timeout dashes right under the score
     const int toLeft = std::clamp(tm.timeoutsLeft, 0, 7);
-    const float padX = 11.0f * scale;
+    const float padX = 8.0f * scale;
     const float gap = 3.0f * scale;
     const float dashW = (w - padX * 2.0f - gap * 6.0f) / 7.0f;
-    const float dashH = 3.2f * scale;
-    const float dashY = yTeamBot - 9.0f * scale;
+    const float dashH = 3.4f * scale;
+    const float dashY = y0 + 86.0f * scale;
     for (int i = 0; i < 7; ++i) {
         const float dx = x0 + padX + i * (dashW + gap);
-        const bool active = (i < toLeft);
-        const ImU32 dc = active ? IM_COL32(248, 250, 252, 238) : IM_COL32(15, 20, 28, 128);
+        const ImU32 dc = (i < toLeft) ? accent : IM_COL32(0, 0, 0, 95);
         dl->AddRectFilled(ImVec2(dx, dashY), ImVec2(dx + dashW, dashY + dashH), dc, 1.0f * scale);
     }
 
-    // Row 3: Darkened Fouls sub-bar
-    dl->AddRectFilled(ImVec2(x0, yTeamBot), ImVec2(x1, yFoulBot), NbcV2_ScaleColor(pri, 0.54f));
-    dl->AddLine(ImVec2(x0, yTeamBot), ImVec2(x1, yTeamBot), IM_COL32(8, 10, 14, 180), 1.0f * scale);
     char fb[24];
     std::snprintf(fb, sizeof(fb), "FOULS: %d", std::max(0, tm.fouls));
-    NbcV2_DrawCenteredText(dl, condF, x0 + w * 0.5f, yTeamBot + foulH * 0.5f,
-                           12.5f * scale, IM_COL32(242, 246, 252, 255), fb);
+    NbcV2_DrawFit(dl, wideF ? wideF : condF, cx, yTeamBot + foulH * 0.5f - 1.0f * scale,
+                  19.0f * scale, maxW, IM_COL32(248, 250, 252, 255), fb);
 }
 
 inline void NbcV2_DrawSideFlyout(ImDrawList* dl, float boxX0, float boxX1, float bandY0, float bandY1,
@@ -2406,9 +2416,9 @@ inline void NbcV2_DrawSideFlyout(ImDrawList* dl, float boxX0, float boxX1, float
     const float gap = 4.0f * scale;
 
     if (isStatGrid && colHdr && colVal) {
-        const float fw = 178.0f * scale;
-        const float fh = 66.0f * scale;
-        const float hdrH = 22.0f * scale;
+        const float fw = 186.0f * scale;
+        const float fh = 72.0f * scale;
+        const float hdrH = 25.0f * scale;
         const float fx0 = onLeft ? (boxX0 - gap - fw) : (boxX1 + gap);
         const float fx1 = fx0 + fw;
         const float fy0 = bandMidY - fh * 0.5f;
@@ -2417,40 +2427,41 @@ inline void NbcV2_DrawSideFlyout(ImDrawList* dl, float boxX0, float boxX1, float
         dl->AddRectFilled(ImVec2(fx0, fy0), ImVec2(fx1, fy0 + hdrH), NbcV2_ScaleColor(teamCol, 0.85f));
         dl->AddRectFilled(ImVec2(fx0, fy0 + hdrH), ImVec2(fx1, fy1), IM_COL32(14, 18, 26, 242));
         dl->AddRect(ImVec2(fx0, fy0), ImVec2(fx1, fy1), NbcV2_ScaleColor(teamCol, 1.18f), 0.0f, 0, 1.2f * scale);
-        NbcV2_DrawCenteredText(dl, fC, fx0 + fw * 0.5f, fy0 + hdrH * 0.5f, 11.5f * scale,
-                               IM_COL32(248, 250, 252, 255), line1);
+        NbcV2_DrawFit(dl, fC, fx0 + fw * 0.5f, fy0 + hdrH * 0.5f, 16.0f * scale, fw - 10.0f * scale,
+                      IM_COL32(248, 250, 252, 255), line1);
         const float cw = fw / 3.0f;
         for (int i = 0; i < 3; ++i) {
             const float cx = fx0 + cw * (i + 0.5f);
-            NbcV2_DrawCenteredText(dl, fC, cx, fy0 + hdrH + 13.0f * scale, 9.8f * scale,
+            NbcV2_DrawCenteredText(dl, fC, cx, fy0 + hdrH + 13.0f * scale, 13.0f * scale,
                                    IM_COL32(180, 194, 214, 255), colHdr[i]);
-            NbcV2_DrawCenteredText(dl, fW, cx, fy0 + hdrH + 31.0f * scale, 14.5f * scale,
+            NbcV2_DrawCenteredText(dl, fW, cx, fy0 + hdrH + 32.0f * scale, 21.0f * scale,
                                    IM_COL32(252, 252, 255, 255), colVal[i]);
         }
         return;
     }
 
     const bool hasSub = (line2 && line2[0]);
-    const float t1Sz = 12.0f * scale;
-    const float t2Sz = 10.5f * scale;
+    const float t1Sz = (hasSub ? 15.0f : 18.0f) * scale;
+    const float t2Sz = 25.0f * scale;
     const float w1 = fC->CalcTextSizeA(t1Sz, 10000.0f, 0.0f, line1).x;
-    const float w2 = hasSub ? fC->CalcTextSizeA(t2Sz, 10000.0f, 0.0f, line2).x : 0.0f;
-    const float fw = std::clamp(std::max(w1, w2) + 22.0f * scale, 92.0f * scale, 172.0f * scale);
-    const float fh = hasSub ? 44.0f * scale : 28.0f * scale;
+    const float w2 = hasSub ? fW->CalcTextSizeA(t2Sz, 10000.0f, 0.0f, line2).x : 0.0f;
+    const float fw = std::clamp(std::max(w1, w2) + 22.0f * scale, 108.0f * scale, 210.0f * scale);
+    const float fh = hasSub ? 56.0f * scale : 36.0f * scale;
     const float fx0 = onLeft ? (boxX0 - gap - fw) : (boxX1 + gap);
     const float fx1 = fx0 + fw;
     const float fy0 = bandMidY - fh * 0.5f;
     const float fy1 = fy0 + fh;
+    const float maxW = fw - 12.0f * scale;
+    const ImU32 white = IM_COL32(252, 252, 255, 255);
 
+    dl->AddRectFilledMultiColor(ImVec2(fx0, fy0), ImVec2(fx1, fy1),
+                                NbcV2_ScaleColor(teamCol, 0.90f), NbcV2_ScaleColor(teamCol, 0.90f),
+                                NbcV2_ScaleColor(teamCol, 0.45f), NbcV2_ScaleColor(teamCol, 0.45f));
     if (hasSub) {
-        const float topH = 24.0f * scale;
-        dl->AddRectFilled(ImVec2(fx0, fy0), ImVec2(fx1, fy0 + topH), NbcV2_ScaleColor(teamCol, 0.90f));
-        dl->AddRectFilled(ImVec2(fx0, fy0 + topH), ImVec2(fx1, fy1), IM_COL32(12, 16, 24, 236));
-        NbcV2_DrawCenteredText(dl, fC, fx0 + fw * 0.5f, fy0 + topH * 0.5f, t1Sz, IM_COL32(252, 252, 255, 255), line1);
-        NbcV2_DrawCenteredText(dl, fC, fx0 + fw * 0.5f, fy0 + topH + (fh - topH) * 0.5f, t2Sz, IM_COL32(228, 236, 246, 255), line2);
+        NbcV2_DrawFit(dl, fC, fx0 + fw * 0.5f, fy0 + 14.0f * scale, t1Sz, maxW, white, line1);
+        NbcV2_DrawFit(dl, fW, fx0 + fw * 0.5f, fy0 + 39.0f * scale, t2Sz, maxW, IM_COL32(252, 211, 77, 255), line2);
     } else {
-        dl->AddRectFilled(ImVec2(fx0, fy0), ImVec2(fx1, fy1), NbcV2_ScaleColor(teamCol, 0.88f));
-        NbcV2_DrawCenteredText(dl, fC, fx0 + fw * 0.5f, fy0 + fh * 0.5f, t1Sz, IM_COL32(252, 252, 255, 255), line1);
+        NbcV2_DrawFit(dl, fC, fx0 + fw * 0.5f, fy0 + fh * 0.5f, t1Sz, maxW, white, line1);
     }
     dl->AddRect(ImVec2(fx0, fy0), ImVec2(fx1, fy1), NbcV2_ScaleColor(teamCol, 1.25f), 0.0f, 0, 1.2f * scale);
 }
@@ -2461,10 +2472,10 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
     const float scale  = std::clamp(sh / 1080.0f, 0.58f, 1.85f);
     const float boxW   = 304.0f * scale;
     const float teamW  = boxW * 0.5f;
-    const float hdrH   = 30.0f * scale;
-    const float teamH  = 92.0f * scale;
-    const float foulH  = 25.0f * scale;
-    const float clkH   = 35.0f * scale;
+    const float hdrH   = 36.0f * scale;
+    const float teamH  = 94.0f * scale;
+    const float foulH  = 24.0f * scale;
+    const float clkH   = 42.0f * scale;
     const float totalH = hdrH + teamH + foulH + clkH;
 
     const float x0     = std::floor((sw - boxW) * 0.5f);
@@ -2483,9 +2494,13 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
     const ImU32 homeAcc = NbcV2_PickTextAccent(g_sb.home.abbrev, homePri);
 
     // Outer crisp dark frame
-    dl->AddRectFilled(ImVec2(x0 - 2.0f * scale, y0 - 2.0f * scale),
-                      ImVec2(x1 + 2.0f * scale, yBot + 2.0f * scale),
-                      IM_COL32(8, 10, 14, 220));
+    const float inset = 6.0f * scale;
+    dl->AddRectFilled(ImVec2(x0 + 2.0f * scale, y0 + 4.0f * scale), ImVec2(x1 + 2.0f * scale, yClk + 5.0f * scale),
+                      IM_COL32(0, 0, 0, 90), 4.0f * scale);
+    dl->AddRectFilled(ImVec2(x0 + inset, yClk), ImVec2(x1 - inset, yBot + 5.0f * scale),
+                      IM_COL32(0, 0, 0, 110), 4.0f * scale);
+    dl->AddRectFilled(ImVec2(x0 - 1.5f * scale, y0 - 1.5f * scale), ImVec2(x1 + 1.5f * scale, yClk),
+                      IM_COL32(8, 10, 14, 235), 3.0f * scale);
 
     // Row 1: Context Header Bar (REGULAR GAME / PLAYOFFS / NBA FINALS)
     char seriesText[64]{};
@@ -2512,9 +2527,9 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
         dl->AddLine(ImVec2(splitX + skew, y0), ImVec2(splitX - skew, yTeam),
                     IM_COL32(248, 250, 252, 230), 2.0f * scale);
         NbcV2_DrawCenteredText(dl, condFont, x0 + (splitX - x0) * 0.48f, y0 + hdrH * 0.5f,
-                               13.0f * scale, leftFg, isFinals ? "NBA FINALS" : "PLAYOFFS");
+                               18.0f * scale, leftFg, isFinals ? "NBA FINALS" : "PLAYOFFS");
         NbcV2_DrawCenteredText(dl, condFont, splitX + (x1 - splitX) * 0.52f, y0 + hdrH * 0.5f,
-                               11.5f * scale, IM_COL32(242, 246, 252, 255),
+                               15.0f * scale, IM_COL32(242, 246, 252, 255),
                                sTrim[0] ? sTrim : (isFinals ? "CHAMPIONSHIP" : "POSTSEASON"));
     } else {
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, yTeam), IM_COL32(22, 26, 36, 255));
@@ -2525,8 +2540,12 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
                                  ImVec2(x1 - 6 * scale, y0), ImVec2(x1 - 14 * scale, yTeam) };
         dl->AddConvexPolyFilled(lRed, 4, IM_COL32(220, 38, 62, 255));
         dl->AddConvexPolyFilled(rRed, 4, IM_COL32(220, 38, 62, 255));
-        NbcV2_DrawCenteredText(dl, condFont, x0 + boxW * 0.5f, y0 + hdrH * 0.5f,
-                               13.5f * scale, IM_COL32(248, 250, 252, 255), "REGULAR GAME");
+        dl->AddLine(ImVec2(lRed[3].x + 3.0f * scale, yTeam), ImVec2(lRed[2].x + 3.0f * scale, y0),
+                    IM_COL32(248, 250, 252, 190), 1.2f * scale);
+        dl->AddLine(ImVec2(rRed[3].x + 3.0f * scale, yTeam), ImVec2(rRed[2].x + 3.0f * scale, y0),
+                    IM_COL32(248, 250, 252, 190), 1.2f * scale);
+        NbcV2_DrawFit(dl, condFont, x0 + boxW * 0.5f, y0 + hdrH * 0.5f, 26.0f * scale,
+                      boxW - 60.0f * scale, IM_COL32(248, 250, 252, 255), "REGULAR GAME");
     }
 
     // Rows 2 & 3: Away | Home panels + Fouls strip
@@ -2534,19 +2553,21 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
     NbcV2_DrawTeamPanel(dl, x0 + teamW, yTeam, teamW, teamH, foulH, g_sb.home, homePri, homeAcc, scale, wideFont, condFont, false);
     dl->AddLine(ImVec2(x0 + teamW, yTeam), ImVec2(x0 + teamW, yClk), IM_COL32(8, 10, 14, 210), 1.5f * scale);
 
-    // Row 4: Bright off-white bottom clock bar (Quarter | Game Clock | Shot Clock)
-    const float qW = boxW * 0.28f;
-    const float gW = boxW * 0.46f;
-    const float scX0 = x0 + qW + gW;
-    dl->AddRectFilled(ImVec2(x0, yClk), ImVec2(x1, yBot), IM_COL32(241, 245, 249, 255));
-    dl->AddLine(ImVec2(x0, yClk), ImVec2(x1, yClk), IM_COL32(15, 20, 28, 210), 1.2f * scale);
-    dl->AddLine(ImVec2(x0 + qW, yClk + 5.0f * scale), ImVec2(x0 + qW, yBot - 5.0f * scale),
-                IM_COL32(148, 163, 184, 180), 1.0f * scale);
+    // Row 4: inset off-white clock bar (Quarter | Game Clock | Shot Clock)
+    const float cX0 = x0 + inset, cX1 = x1 - inset;
+    const float qW = (cX1 - cX0) * 0.28f;
+    const float gW = (cX1 - cX0) * 0.49f;
+    const float scX0 = cX0 + qW + gW;
+    dl->AddRectFilledMultiColor(ImVec2(cX0, yClk), ImVec2(cX1, yBot),
+                                IM_COL32(252, 253, 255, 255), IM_COL32(252, 253, 255, 255),
+                                IM_COL32(214, 221, 231, 255), IM_COL32(214, 221, 231, 255));
+    dl->AddLine(ImVec2(cX0 + qW, yClk + 3.0f * scale), ImVec2(cX0 + qW, yBot - 3.0f * scale),
+                IM_COL32(148, 163, 184, 180), 1.2f * scale);
 
     char qBuf[12], gBuf[16], scBuf[12];
     NbcV2_QuarterOrdinal(g_sb.quarter, qBuf, sizeof(qBuf));
-    NbcV2_DrawCenteredText(dl, wideFont ? wideFont : condFont, x0 + qW * 0.5f, yClk + clkH * 0.5f,
-                           15.5f * scale, IM_COL32(15, 20, 28, 255), qBuf);
+    NbcV2_DrawCenteredText(dl, wideFont ? wideFont : condFont, cX0 + qW * 0.5f, yClk + clkH * 0.5f,
+                           26.0f * scale, IM_COL32(15, 20, 28, 255), qBuf);
 
     if (g_sb.hasClock) {
         const int cs = std::max(0, g_sb.clockSec);
@@ -2554,23 +2575,23 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
     } else {
         std::snprintf(gBuf, sizeof(gBuf), "--:--");
     }
-    NbcV2_DrawCenteredText(dl, wideFont ? wideFont : condFont, x0 + qW + gW * 0.5f, yClk + clkH * 0.5f,
-                           21.0f * scale, IM_COL32(15, 20, 28, 255), gBuf);
+    NbcV2_DrawCenteredText(dl, wideFont ? wideFont : condFont, cX0 + qW + gW * 0.5f, yClk + clkH * 0.5f,
+                           38.0f * scale, IM_COL32(15, 20, 28, 255), gBuf);
 
     const bool scLow = g_sb.hasShotClock && (g_sb.shotClock <= 5);
     if (scLow) {
-        dl->AddRectFilled(ImVec2(scX0, yClk), ImVec2(x1, yBot), IM_COL32(190, 18, 44, 255));
+        dl->AddRectFilled(ImVec2(scX0, yClk), ImVec2(cX1, yBot), IM_COL32(190, 18, 44, 255));
     } else {
-        dl->AddLine(ImVec2(scX0, yClk + 5.0f * scale), ImVec2(scX0, yBot - 5.0f * scale),
-                    IM_COL32(148, 163, 184, 180), 1.0f * scale);
+        dl->AddLine(ImVec2(scX0, yClk + 3.0f * scale), ImVec2(scX0, yBot - 3.0f * scale),
+                    IM_COL32(148, 163, 184, 180), 1.2f * scale);
     }
     if (g_sb.hasShotClock) {
         std::snprintf(scBuf, sizeof(scBuf), ":%02d", std::clamp(g_sb.shotClock, 0, 24));
     } else {
         std::snprintf(scBuf, sizeof(scBuf), "--");
     }
-    NbcV2_DrawCenteredText(dl, wideFont ? wideFont : condFont, scX0 + (x1 - scX0) * 0.5f, yClk + clkH * 0.5f,
-                           17.0f * scale, scLow ? IM_COL32(252, 252, 255, 255) : IM_COL32(15, 20, 28, 255), scBuf);
+    NbcV2_DrawCenteredText(dl, wideFont ? wideFont : condFont, scX0 + (cX1 - scX0) * 0.5f, yClk + clkH * 0.5f,
+                           27.0f * scale, scLow ? IM_COL32(252, 252, 255, 255) : IM_COL32(15, 20, 28, 255), scBuf);
 
     // Side Flyouts (Away = Left, Home = Right)
     if (g_sb.toastActive && (now - g_sb.toastStart) >= 0.0 && (now - g_sb.toastStart) < g_sb.toastDur) {
