@@ -385,7 +385,8 @@ inline void EndQuarter_Draw() {
         if (q <= 4) std::snprintf(hdr, sizeof(hdr), "START OF %s QTR", kOrd[q - 1]);
         else        std::snprintf(hdr, sizeof(hdr), "START OF OT%d", q - 4);
     } else {
-        if (q < 4)       std::snprintf(hdr, sizeof(hdr), "END OF %s QTR", kOrd[q - 1]);
+        if (q == 2)      std::snprintf(hdr, sizeof(hdr), "HALFTIME");
+        else if (q < 4)  std::snprintf(hdr, sizeof(hdr), "END OF %s QTR", kOrd[q - 1]);
         else if (q == 4) std::snprintf(hdr, sizeof(hdr), "FINAL");
         else             std::snprintf(hdr, sizeof(hdr), "END OF OT%d", q - 4);
     }

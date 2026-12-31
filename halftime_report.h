@@ -1,36 +1,48 @@
 #pragma once
-// Real NBA TV Broadcast Halftime Intro & Report (ESPN/TNT style — matte graphite, 1px silver hairlines)
+// Halftime Intro (1000030030.jpg 2K27 crimson net wipe) & Report (1000030016.png dual-team split card)
 // Include after end_quarter.h (reuses ReportTeamStats, QuarterReportData, report_detail, and textures).
 #include "end_quarter.h"
+#include <cmath>
 
-static constexpr double kHtMaxSec = 7.8; // tuned to match default 2K20 halftime studio pacing
+static constexpr double kHtMaxSec = 14.0; // safety cap; dismissed automatically when HalftimeShowState_Menu_Draw stops
 
 struct HalftimeState {
-    bool              active;
-    double            start;
-    QuarterReportData data;
+    bool              active       = false;
+    double            start        = 0.0;
+    double            lastDrawSeen = 0.0;
+    int               awayFga      = 0;
+    int               homeFga      = 0;
+    QuarterReportData data         = {};
 };
 
 struct HalftimeTexCache {
-    bool          loaded = false;
+    bool          loaded      = false;
     CachedTexture awayLogo{};
     CachedTexture homeLogo{};
     CachedTexture nba{};
-    CachedTexture bgTex{};
-    CachedTexture leaderPic{};
+    CachedTexture awayLeaderPic{};
+    CachedTexture homeLeaderPic{};
 };
 
 inline HalftimeState    g_ht    = {};
 inline HalftimeTexCache g_htTex = {};
 
-inline void Halftime_Trigger(const QuarterReportData& data) {
+inline void Halftime_Trigger(const QuarterReportData& data, int awayFga = 0, int homeFga = 0) {
     EndQuarter_Dismiss();
     Wipe_Dismiss();
     Lineup_Dismiss();
-    g_htTex     = {};
-    g_ht.data   = data;
-    g_ht.start  = ImGui::GetTime();
-    g_ht.active = true;
+    g_htTex           = {};
+    g_ht.data         = data;
+    g_ht.awayFga      = awayFga;
+    g_ht.homeFga      = homeFga;
+    const double now  = ImGui::GetTime();
+    g_ht.start        = now;
+    g_ht.lastDrawSeen = now;
+    g_ht.active       = true;
+}
+
+inline void Halftime_PingMenuDraw() {
+    if (g_ht.active) g_ht.lastDrawSeen = ImGui::GetTime();
 }
 
 inline void Halftime_Dismiss() { g_ht.active = false; }
@@ -49,18 +61,29 @@ inline ImU32 ScaleRgb(ImU32 col, float k) {
     return IM_COL32(r, g, b, (col >> IM_COL32_A_SHIFT) & 0xFF);
 }
 
+inline ImU32 PrimaryColor(const ReportTeamStats& tm, bool isAway) {
+    // Prefer exact team primary (avoid PickTeamColors substituting yellow/gold secondary)
+    if (tm.primary != 0 && ((tm.primary >> IM_COL32_A_SHIFT) & 0xFF) > 0) {
+        return tm.primary | IM_COL32(0, 0, 0, 255);
+    }
+    return isAway ? IM_COL32(152, 0, 46, 255) : IM_COL32(36, 42, 52, 255);
+}
+
 inline void DrawCentered(ImDrawList* dl, ImFont* f, float cx, float cy, float fsz, ImU32 col, const char* txt) {
     const ImVec2 ts = f->CalcTextSizeA(fsz, 10000.0f, 0.0f, txt);
     dl->AddText(f, fsz, ImVec2(cx - ts.x * 0.5f, cy - ts.y * 0.5f), col, txt);
 }
 
-inline void DrawFitCentered(ImDrawList* dl, ImFont* f, float cx, float cy, float fsz, float maxW, ImU32 col, const char* txt) {
+inline void DrawFitLeft(ImDrawList* dl, ImFont* f, float x, float cy, float fsz, float maxW, ImU32 col, const char* txt) {
     ImVec2 ts = f->CalcTextSizeA(fsz, 10000.0f, 0.0f, txt);
-    if (ts.x > maxW && ts.x > 1.0f) {
-        fsz *= (maxW / ts.x);
-        ts = f->CalcTextSizeA(fsz, 10000.0f, 0.0f, txt);
-    }
-    dl->AddText(f, fsz, ImVec2(cx - ts.x * 0.5f, cy - ts.y * 0.5f), col, txt);
+    if (ts.x > maxW && ts.x > 1.0f) { fsz *= (maxW / ts.x); ts = f->CalcTextSizeA(fsz, 10000.0f, 0.0f, txt); }
+    dl->AddText(f, fsz, ImVec2(x, cy - ts.y * 0.5f), col, txt);
+}
+
+inline void DrawFitRight(ImDrawList* dl, ImFont* f, float xR, float cy, float fsz, float maxW, ImU32 col, const char* txt) {
+    ImVec2 ts = f->CalcTextSizeA(fsz, 10000.0f, 0.0f, txt);
+    if (ts.x > maxW && ts.x > 1.0f) { fsz *= (maxW / ts.x); ts = f->CalcTextSizeA(fsz, 10000.0f, 0.0f, txt); }
+    dl->AddText(f, fsz, ImVec2(xR - ts.x, cy - ts.y * 0.5f), col, txt);
 }
 
 inline void DrawImageFit(ImDrawList* dl, const CachedTexture& tex, float cx, float cy, float maxW, float maxH, float alpha) {
@@ -74,278 +97,291 @@ inline void DrawImageFit(ImDrawList* dl, const CachedTexture& tex, float cx, flo
                  ImVec2(0, 0), ImVec2(1, 1), WithA(IM_COL32(255, 255, 255, 255), alpha));
 }
 
-inline void DrawStatBarRow(ImDrawList* dl, ImFont* fLbl, ImFont* fNum, float x0, float x1, float cy,
-                           float u, const char* label, int aVal, int hVal, ImU32 aCol, ImU32 hCol, float alpha) {
-    const float midX = (x0 + x1) * 0.5f;
-    const float barY = cy + 11.0f * u;
-    const float barH = 5.5f * u;
-    const float halfW = (x1 - x0) * 0.48f;
-    const float total = std::max(1.0f, static_cast<float>(aVal + hVal));
-    const float aFrac = std::clamp(static_cast<float>(aVal) / total, 0.08f, 0.92f);
-    const float hFrac = 1.0f - aFrac;
+inline CachedTexture LoadLeaderPortrait(const ReportPlayerLeader& lead, const char* tag) {
+    if (!lead.valid) return {};
+    CachedTexture pic = Wipe_GetPortrait(kStart5Dir, kStart5DirAlt, lead.portraitKey, tag);
+    if (pic.id == 0 && lead.portraitId != 0) {
+        char idKey[16];
+        std::snprintf(idKey, sizeof(idKey), "%u", static_cast<unsigned>(lead.portraitId));
+        pic = Wipe_GetPortrait(kStart5Dir, kStart5DirAlt, idKey, tag);
+    }
+    if (pic.id == 0) pic = Wipe_GetPortrait(kPwipeDir, kPwipeDirAlt, lead.portraitKey, tag);
+    return pic;
+}
 
-    char aBuf[16], hBuf[16];
-    std::snprintf(aBuf, sizeof(aBuf), "%d", aVal);
-    std::snprintf(hBuf, sizeof(hBuf), "%d", hVal);
+// Geometric black basketball-net lattice matching 1000030030.jpg
+inline void DrawBlackNetWipe(ImDrawList* dl, float W, float H, float u, float alpha) {
+    const ImU32 kBlack = WithA(IM_COL32(8, 8, 8, 255), alpha);
+    const float thick = 16.0f * u;
+    const float cx = W * 0.5f;
+    const float cy = H * 0.5f;
+    const int N = 10;
 
-    const ImVec2 aSz = fNum->CalcTextSizeA(22.0f * u, 10000.0f, 0.0f, aBuf);
-    const ImVec2 hSz = fNum->CalcTextSizeA(22.0f * u, 10000.0f, 0.0f, hBuf);
-    dl->AddText(fNum, 22.0f * u, ImVec2(x0, cy - 18.0f * u), WithA(IM_COL32(248, 250, 252, 255), alpha), aBuf);
-    dl->AddText(fNum, 22.0f * u, ImVec2(x1 - hSz.x, cy - 18.0f * u), WithA(IM_COL32(248, 250, 252, 255), alpha), hBuf);
-    (void)aSz;
-    DrawCentered(dl, fLbl, midX, cy - 6.0f * u, 15.0f * u, WithA(IM_COL32(174, 184, 200, 255), alpha), label);
+    // Two mirrored diamond-ring chord layers framing an open circular/hex center
+    auto drawRing = [&](float rx, float ry, float rotDeg, float th) {
+        const float rad = rotDeg * 3.14159265f / 180.0f;
+        for (int i = 0; i < N; ++i) {
+            const float a0 = rad + (i * 2.0f * 3.14159265f) / N;
+            const float a1 = rad + ((i + 3) * 2.0f * 3.14159265f) / N;
+            const ImVec2 p0(cx + std::cos(a0) * rx, cy + std::sin(a0) * ry);
+            const ImVec2 p1(cx + std::cos(a1) * rx, cy + std::sin(a1) * ry);
+            dl->AddLine(p0, p1, kBlack, th);
+        }
+    };
+    drawRing(W * 0.56f, H * 0.80f, 18.0f, thick);
+    drawRing(W * 0.56f, H * 0.80f, 0.0f,  thick * 0.88f);
+    drawRing(W * 0.48f, H * 0.68f, 9.0f,  thick * 0.72f);
+}
 
-    // Flat crisp dual comparison bar (no glow, no rounded pill fluff)
-    const float fullL = x0;
-    const float fullR = x1;
-    const float splitX = fullL + (fullR - fullL) * aFrac;
-    (void)halfW; (void)hFrac;
-    dl->AddRectFilled(ImVec2(fullL, barY), ImVec2(fullR, barY + barH), WithA(IM_COL32(34, 40, 52, 255), alpha));
-    dl->AddRectFilled(ImVec2(fullL, barY), ImVec2(splitX - 1.5f * u, barY + barH), WithA(aCol, alpha));
-    dl->AddRectFilled(ImVec2(splitX + 1.5f * u, barY), ImVec2(fullR, barY + barH), WithA(hCol, alpha));
+inline void FormatFullName(const ReportPlayerLeader& lead, const char* fallback, char* out, size_t cap) {
+    if (lead.firstName[0] && lead.lastName[0]) {
+        std::snprintf(out, cap, "%s %s", lead.firstName, lead.lastName);
+    } else if (lead.lastName[0]) {
+        std::snprintf(out, cap, "%s", lead.lastName);
+    } else {
+        std::snprintf(out, cap, "%s", fallback ? fallback : "PLAYER");
+    }
 }
 
 } // namespace halftime_detail
 
 inline void Halftime_Draw() {
     if (!g_ht.active) return;
-    const double elapsed = ImGui::GetTime() - g_ht.start;
+    const double now = ImGui::GetTime();
+    const double elapsed = now - g_ht.start;
     if (elapsed < 0.0 || elapsed >= kHtMaxSec) { g_ht.active = false; return; }
 
-    static constexpr double kIntroSec = 2.00;
+    static constexpr double kIntroSec = 1.55;
     static constexpr double kFadeOut  = 0.25;
 
-    const float inA  = std::min(static_cast<float>(elapsed / 0.24), 1.0f);
+    const float inA  = std::min(static_cast<float>(elapsed / 0.16), 1.0f);
     const float outA = std::min(static_cast<float>((kHtMaxSec - elapsed) / kFadeOut), 1.0f);
     const float alpha = std::max(0.0f, std::min(inA, outA));
 
     const QuarterReportData& d = g_ht.data;
-    const bool awayLeads = (d.away.leader.pts > d.home.leader.pts) ||
-                           (d.away.leader.pts == d.home.leader.pts && d.away.score >= d.home.score);
-    const ReportTeamStats& leadTeam = awayLeads ? d.away : d.home;
-    const ReportPlayerLeader& lead  = leadTeam.leader;
 
     if (!g_htTex.loaded) {
-        g_htTex.loaded   = true;
-        g_htTex.awayLogo = Wipe_LoadTeamLogo(d.away.logoKey, d.away.teamName);
-        g_htTex.homeLogo = Wipe_LoadTeamLogo(d.home.logoKey, d.home.teamName);
-        g_htTex.nba      = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
-        g_htTex.bgTex    = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "title_bg", "logo");
-        if (lead.valid) {
-            CachedTexture pic = Wipe_GetPortrait(kStart5Dir, kStart5DirAlt, lead.portraitKey, "ht");
-            if (pic.id == 0 && lead.portraitId != 0) {
-                char idKey[16];
-                std::snprintf(idKey, sizeof(idKey), "%u", static_cast<unsigned>(lead.portraitId));
-                pic = Wipe_GetPortrait(kStart5Dir, kStart5DirAlt, idKey, "htid");
-            }
-            if (pic.id == 0) pic = Wipe_GetPortrait(kPwipeDir, kPwipeDirAlt, lead.portraitKey, "htw");
-            g_htTex.leaderPic = pic;
-        }
+        g_htTex.loaded        = true;
+        g_htTex.awayLogo      = Wipe_LoadTeamLogo(d.away.logoKey, d.away.teamName);
+        g_htTex.homeLogo      = Wipe_LoadTeamLogo(d.home.logoKey, d.home.teamName);
+        g_htTex.nba           = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
+        g_htTex.awayLeaderPic = halftime_detail::LoadLeaderPortrait(d.away.leader, "hta");
+        g_htTex.homeLeaderPic = halftime_detail::LoadLeaderPortrait(d.home.leader, "hth");
     }
 
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
     const float W = sz.x, H = sz.y;
     const float u = std::clamp(H / 720.0f, 0.55f, 2.0f);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    ImFont* fLbl = g_sbCondFont ? g_sbCondFont : (g_wipeNarrowFont ? g_wipeNarrowFont : ImGui::GetFont());
-    ImFont* fBig = g_sbWideFont ? g_sbWideFont : (g_wipeDigitFont ? g_wipeDigitFont : fLbl);
 
-    ImU32 awayCol = 0, homeCol = 0;
-    report_detail::PickTeamColors(d.away, d.home, awayCol, homeCol);
-    const ImU32 aCol = (awayCol && lineup_detail::Luma(awayCol) >= 40.0f) ? awayCol : IM_COL32(42, 82, 138, 255);
-    const ImU32 hCol = (homeCol && lineup_detail::Luma(homeCol) >= 40.0f) ? homeCol : IM_COL32(20, 118, 198, 255);
-    const ImU32 kWhite  = IM_COL32(248, 250, 253, 255);
-    const ImU32 kMuted  = IM_COL32(168, 178, 194, 255);
-    const ImU32 kRule   = IM_COL32(255, 255, 255, 62);
-
-    // Matte studio slate backdrop (no wallpaper pattern)
-    dl->AddRectFilledMultiColor(
-        ImVec2(0, 0), ImVec2(W, H),
-        halftime_detail::WithA(halftime_detail::ScaleRgb(aCol, 0.16f), alpha),
-        halftime_detail::WithA(IM_COL32(13, 16, 22, 255), alpha),
-        halftime_detail::WithA(IM_COL32(10, 12, 16, 255), alpha),
-        halftime_detail::WithA(halftime_detail::ScaleRgb(hCol, 0.14f), alpha)
-    );
-
-    char qLine[64];
-    std::snprintf(qLine, sizeof(qLine), "Q1 %d-%d   |   Q2 %d-%d",
-                  d.qAway[0], d.qHome[0], d.qAway[1], d.qHome[1]);
+    // Font matching: g_sbMontFont (clean geometric sans) for card headers/labels/stats,
+    // g_wipeNameFont (heavy bold italic display) for "2K27" intro lockup matching 1000030030.jpg
+    ImFont* fSans  = g_sbMontFont ? g_sbMontFont : (g_sbCondFont ? g_sbCondFont : ImGui::GetFont());
+    ImFont* fCond  = g_sbCondFont ? g_sbCondFont : fSans;
+    ImFont* f2K    = g_wipeNameFont ? g_wipeNameFont : fSans;
 
     // =========================================================================
-    // PHASE 1: REAL NBA TV HALFTIME INTRO (0.0s - 2.0s)
+    // PHASE 1: EXACT 1000030030.jpg HALFTIME INTRO ([nba.png] 2K27 on crimson net)
     // =========================================================================
     if (elapsed < kIntroSec) {
-        const float midY = H * 0.5f;
-        const float bandH = 196.0f * u;
-        const float yTop = midY - bandH * 0.5f;
-        const float yBot = midY + bandH * 0.5f;
-        const float barW = 18.0f * u;
+        const ImU32 kCrimson = halftime_detail::WithA(IM_COL32(238, 0, 0, 255), alpha);
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), kCrimson);
+        halftime_detail::DrawBlackNetWipe(dl, W, H, u, alpha);
 
-        // Horizontal center studio band
-        dl->AddRectFilled(ImVec2(0, yTop), ImVec2(W, yBot), halftime_detail::WithA(IM_COL32(16, 20, 28, 250), alpha));
-        dl->AddLine(ImVec2(0, yTop), ImVec2(W, yTop), halftime_detail::WithA(IM_COL32(236, 240, 246, 175), alpha), 1.5f * u);
-        dl->AddLine(ImVec2(0, yBot), ImVec2(W, yBot), halftime_detail::WithA(IM_COL32(236, 240, 246, 175), alpha), 1.5f * u);
+        // Center lockup: [nba.png]  2K (black) + 27 (white)
+        const float logoH = 128.0f * u;
+        const float logoW = (g_htTex.nba.id && g_htTex.nba.h > 0)
+            ? (logoH * (static_cast<float>(g_htTex.nba.w) / static_cast<float>(g_htTex.nba.h)))
+            : (58.0f * u);
+        const float fSz = 126.0f * u;
+        const float gap = 14.0f * u;
+        const ImVec2 sz2K = f2K->CalcTextSizeA(fSz, 10000.0f, 0.0f, "2K");
+        const ImVec2 sz27 = f2K->CalcTextSizeA(fSz, 10000.0f, 0.0f, "27");
+        const float totalW = logoW + gap + sz2K.x + sz27.x;
+        const float startX = (W - totalW) * 0.5f;
+        const float cy = H * 0.5f;
 
-        // Clean team-color vertical edge bars
-        dl->AddRectFilled(ImVec2(0, yTop), ImVec2(barW, yBot), halftime_detail::WithA(aCol, alpha));
-        dl->AddRectFilled(ImVec2(W - barW, yTop), ImVec2(W, yBot), halftime_detail::WithA(hCol, alpha));
-
-        // Top eyebrow label inside band
-        const float hdrY = yTop + 42.0f * u;
-        halftime_detail::DrawCentered(dl, fBig, W * 0.5f, hdrY, 36.0f * u,
-                                      halftime_detail::WithA(kWhite, alpha), "HALFTIME");
-        dl->AddLine(ImVec2(W * 0.14f, yTop + 72.0f * u), ImVec2(W * 0.86f, yTop + 72.0f * u),
-                    halftime_detail::WithA(kRule, alpha), 1.0f * u);
-
-        // Matchup line: [LOGO] MEM 48  —  54 OKC [LOGO]
-        const float rowY = yTop + 124.0f * u;
-        char aSc[12], hSc[12];
-        std::snprintf(aSc, sizeof(aSc), "%d", d.away.score);
-        std::snprintf(hSc, sizeof(hSc), "%d", d.home.score);
-
-        halftime_detail::DrawImageFit(dl, g_htTex.awayLogo, W * 0.25f, rowY, 82.0f * u, 74.0f * u, alpha);
-        halftime_detail::DrawCentered(dl, fLbl, W * 0.34f, rowY, 30.0f * u, halftime_detail::WithA(kMuted, alpha), d.away.abbrev);
-        halftime_detail::DrawCentered(dl, fBig, W * 0.43f, rowY, 56.0f * u, halftime_detail::WithA(kWhite, alpha), aSc);
-
-        dl->AddLine(ImVec2(W * 0.482f, rowY), ImVec2(W * 0.518f, rowY),
-                    halftime_detail::WithA(kMuted, alpha), 2.5f * u);
-
-        halftime_detail::DrawCentered(dl, fBig, W * 0.57f, rowY, 56.0f * u, halftime_detail::WithA(kWhite, alpha), hSc);
-        halftime_detail::DrawCentered(dl, fLbl, W * 0.66f, rowY, 30.0f * u, halftime_detail::WithA(kMuted, alpha), d.home.abbrev);
-        halftime_detail::DrawImageFit(dl, g_htTex.homeLogo, W * 0.75f, rowY, 82.0f * u, 74.0f * u, alpha);
-
-        // Minimal bottom line-score ticker
-        halftime_detail::DrawCentered(dl, fLbl, W * 0.5f, yBot + 26.0f * u, 19.0f * u,
-                                      halftime_detail::WithA(kMuted, alpha), qLine);
+        if (g_htTex.nba.id != 0) {
+            dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(g_htTex.nba.id)),
+                         ImVec2(startX, cy - logoH * 0.5f),
+                         ImVec2(startX + logoW, cy + logoH * 0.5f),
+                         ImVec2(0, 0), ImVec2(1, 1),
+                         halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha));
+        }
+        const float tx = startX + logoW + gap;
+        dl->AddText(f2K, fSz, ImVec2(tx, cy - sz2K.y * 0.52f),
+                    halftime_detail::WithA(IM_COL32(10, 10, 10, 255), alpha), "2K");
+        dl->AddText(f2K, fSz, ImVec2(tx + sz2K.x, cy - sz27.y * 0.52f),
+                    halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha), "27");
         return;
     }
 
     // =========================================================================
-    // PHASE 2: REAL NBA TV HALFTIME REPORT (2.0s - 7.8s)
+    // PHASE 2: EXACT 1000030016.png DUAL-TEAM HALFTIME REPORT CARD
     // =========================================================================
-    const float rIn = std::min(static_cast<float>((elapsed - kIntroSec) / 0.24), 1.0f);
+    const float rIn = std::min(static_cast<float>((elapsed - kIntroSec) / 0.22), 1.0f);
     const float ra = alpha * rIn;
 
-    const float padX = 48.0f * u;
-    const float topH = 68.0f * u;
-    const float botH = 42.0f * u;
+    const ImU32 aPri = halftime_detail::PrimaryColor(d.away, true);
+    const ImU32 hPri = halftime_detail::PrimaryColor(d.home, false);
+    const ImU32 kWhite = IM_COL32(248, 250, 253, 255);
+    const ImU32 kMuted = IM_COL32(176, 184, 198, 255);
+    const ImU32 kDark  = IM_COL32(20, 24, 30, 255);
 
-    // Top broadcast header bar
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, topH), halftime_detail::WithA(IM_COL32(16, 20, 28, 255), ra));
-    dl->AddLine(ImVec2(0, topH), ImVec2(W, topH), halftime_detail::WithA(IM_COL32(236, 240, 246, 150), ra), 1.2f * u);
+    // 50/50 split dark desaturated backdrop with oversized clipped team logos
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W * 0.5f, H), halftime_detail::WithA(IM_COL32(16, 19, 25, 255), ra));
+    dl->AddRectFilled(ImVec2(W * 0.5f, 0), ImVec2(W, H), halftime_detail::WithA(IM_COL32(12, 14, 18, 255), ra));
+    dl->PushClipRect(ImVec2(0, 0), ImVec2(W * 0.5f, H), true);
+    halftime_detail::DrawImageFit(dl, g_htTex.awayLogo, W * 0.14f, H * 0.5f, H * 0.92f, H * 0.92f, ra * 0.16f);
+    dl->PopClipRect();
+    dl->PushClipRect(ImVec2(W * 0.5f, 0), ImVec2(W, H), true);
+    halftime_detail::DrawImageFit(dl, g_htTex.homeLogo, W * 0.86f, H * 0.5f, H * 0.92f, H * 0.92f, ra * 0.16f);
+    dl->PopClipRect();
 
-    const ImVec2 hTs = fBig->CalcTextSizeA(25.0f * u, 10000.0f, 0.0f, "HALFTIME REPORT");
-    dl->AddText(fBig, 25.0f * u, ImVec2(padX, (topH - hTs.y) * 0.5f), halftime_detail::WithA(kWhite, ra), "HALFTIME REPORT");
+    // Centered floating card (~82% W x ~78% H)
+    const float cardW = W * 0.82f;
+    const float cardH = H * 0.78f;
+    const float cx0   = std::floor((W - cardW) * 0.5f);
+    const float cy0   = std::floor((H - cardH) * 0.5f);
+    const float cx1   = cx0 + cardW;
+    const float cy1   = cy0 + cardH;
+    const float midX  = cx0 + cardW * 0.5f;
 
-    // Center matchup scoreboard pill inside header
-    {
-        const float boxW = 280.0f * u;
-        const float bx0 = (W - boxW) * 0.5f;
-        const float bx1 = bx0 + boxW;
-        dl->AddRectFilled(ImVec2(bx0, 10.0f * u), ImVec2(bx0 + 62.0f * u, topH - 10.0f * u), halftime_detail::WithA(aCol, ra));
-        dl->AddRectFilled(ImVec2(bx1 - 62.0f * u, 10.0f * u), ImVec2(bx1, topH - 10.0f * u), halftime_detail::WithA(hCol, ra));
-        dl->AddRectFilled(ImVec2(bx0 + 62.0f * u, 10.0f * u), ImVec2(bx1 - 62.0f * u, topH - 10.0f * u),
-                          halftime_detail::WithA(IM_COL32(22, 26, 36, 255), ra));
-        dl->AddRect(ImVec2(bx0, 10.0f * u), ImVec2(bx1, topH - 10.0f * u), halftime_detail::WithA(kRule, ra), 0.0f, 0, 1.0f * u);
-        halftime_detail::DrawCentered(dl, fLbl, bx0 + 31.0f * u, topH * 0.5f, 18.0f * u, halftime_detail::WithA(kWhite, ra), d.away.abbrev);
-        halftime_detail::DrawCentered(dl, fLbl, bx1 - 31.0f * u, topH * 0.5f, 18.0f * u, halftime_detail::WithA(kWhite, ra), d.home.abbrev);
-        char midSc[32];
-        std::snprintf(midSc, sizeof(midSc), "%d  -  %d", d.away.score, d.home.score);
-        halftime_detail::DrawCentered(dl, fBig, W * 0.5f, topH * 0.5f, 27.0f * u, halftime_detail::WithA(kWhite, ra), midSc);
-    }
+    // Soft outer drop shadow
+    dl->AddRectFilled(ImVec2(cx0 + 6.0f * u, cy0 + 8.0f * u), ImVec2(cx1 + 6.0f * u, cy1 + 8.0f * u),
+                      halftime_detail::WithA(IM_COL32(0, 0, 0, 155), ra), 2.0f * u);
 
-    const ImVec2 qTs = fLbl->CalcTextSizeA(18.0f * u, 10000.0f, 0.0f, qLine);
-    dl->AddText(fLbl, 18.0f * u, ImVec2(W - padX - qTs.x, (topH - qTs.y) * 0.5f), halftime_detail::WithA(kMuted, ra), qLine);
+    // Row 1: Metallic silver-white header bar ("HALFTIME REPORT")
+    const float hdrH = cardH * 0.115f;
+    dl->AddRectFilledMultiColor(
+        ImVec2(cx0, cy0), ImVec2(cx1, cy0 + hdrH),
+        halftime_detail::WithA(IM_COL32(226, 230, 236, 255), ra),
+        halftime_detail::WithA(IM_COL32(226, 230, 236, 255), ra),
+        halftime_detail::WithA(IM_COL32(184, 190, 200, 255), ra),
+        halftime_detail::WithA(IM_COL32(184, 190, 200, 255), ra)
+    );
+    halftime_detail::DrawCentered(dl, fSans, midX, cy0 + hdrH * 0.5f, 28.0f * u,
+                                  halftime_detail::WithA(kDark, ra), "HALFTIME REPORT");
 
-    // Split vertical rule separating Left (Leader Highlight) and Right (Team Comparison)
-    const float splitX = W * 0.45f;
-    const float bodyY0 = topH + 22.0f * u;
-    const float bodyY1 = H - botH - 16.0f * u;
-    dl->AddLine(ImVec2(splitX, bodyY0), ImVec2(splitX, bodyY1), halftime_detail::WithA(kRule, ra), 1.0f * u);
+    // Row 2: Split team color strips with oversized bleeding logos & team nicknames
+    const float stripY0 = cy0 + hdrH;
+    const float stripH  = cardH * 0.105f;
+    const float stripY1 = stripY0 + stripH;
 
-    // --- LEFT COLUMN: HALFTIME LEADER ---
-    {
-        const float lx0 = padX;
-        const float lx1 = splitX - 28.0f * u;
-        const float lcx = (lx0 + lx1) * 0.5f;
-        const ImU32 leadCol = awayLeads ? aCol : hCol;
+    char aMascot[48], hMascot[48];
+    report_detail::MakeMascot(d.away.teamName, d.away.logoKey, aMascot, sizeof(aMascot));
+    report_detail::MakeMascot(d.home.teamName, d.home.logoKey, hMascot, sizeof(hMascot));
 
-        // Subtle team accent header strip
-        dl->AddRectFilled(ImVec2(lx0, bodyY0), ImVec2(lx0 + 5.0f * u, bodyY0 + 28.0f * u), halftime_detail::WithA(leadCol, ra));
-        dl->AddText(fLbl, 18.0f * u, ImVec2(lx0 + 14.0f * u, bodyY0 + 4.0f * u),
-                    halftime_detail::WithA(kMuted, ra), "GAME LEADER");
+    // Left (Away) strip
+    dl->AddRectFilled(ImVec2(cx0, stripY0), ImVec2(midX, stripY1), halftime_detail::WithA(aPri, ra));
+    dl->PushClipRect(ImVec2(cx0, stripY0), ImVec2(midX, stripY1), true);
+    halftime_detail::DrawImageFit(dl, g_htTex.awayLogo, cx0 + 42.0f * u, stripY0 + stripH * 0.54f,
+                                  138.0f * u, 138.0f * u, ra);
+    dl->PopClipRect();
+    halftime_detail::DrawFitRight(dl, fSans, midX - 24.0f * u, stripY0 + stripH * 0.5f, 24.0f * u,
+                                  cardW * 0.30f, halftime_detail::WithA(kWhite, ra), aMascot);
 
-        // Portrait frame
-        const float picCy = bodyY0 + (bodyY1 - bodyY0) * 0.41f;
-        const float picH  = (bodyY1 - bodyY0) * 0.58f;
-        if (g_htTex.leaderPic.id != 0) {
-            halftime_detail::DrawImageFit(dl, g_htTex.leaderPic, lcx, picCy, lx1 - lx0 - 16.0f * u, picH, ra);
-        } else {
-            halftime_detail::DrawImageFit(dl, awayLeads ? g_htTex.awayLogo : g_htTex.homeLogo, lcx, picCy, 180.0f * u, 180.0f * u, ra);
-        }
+    // Right (Home) strip
+    dl->AddRectFilled(ImVec2(midX, stripY0), ImVec2(cx1, stripY1), halftime_detail::WithA(hPri, ra));
+    dl->PushClipRect(ImVec2(midX, stripY0), ImVec2(cx1, stripY1), true);
+    halftime_detail::DrawImageFit(dl, g_htTex.homeLogo, cx1 - 42.0f * u, stripY0 + stripH * 0.54f,
+                                  138.0f * u, 138.0f * u, ra);
+    dl->PopClipRect();
+    halftime_detail::DrawFitLeft(dl, fSans, midX + 24.0f * u, stripY0 + stripH * 0.5f, 24.0f * u,
+                                 cardW * 0.30f, halftime_detail::WithA(kWhite, ra), hMascot);
 
-        // Player name + team/pos
-        char nmBuf[64], subBuf[64];
-        std::snprintf(nmBuf, sizeof(nmBuf), "%s", lead.lastName[0] ? lead.lastName : (leadTeam.abbrev[0] ? leadTeam.abbrev : "LEADER"));
-        for (int i = 0; nmBuf[i]; ++i) nmBuf[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(nmBuf[i])));
-        std::snprintf(subBuf, sizeof(subBuf), "%s  |  %s", leadTeam.abbrev, lead.posNum[0] ? lead.posNum : "STARTER");
+    // Row 3: Symmetric split dark body
+    const float bodyY0 = stripY1;
+    const float bodyH  = cy1 - bodyY0;
+    dl->AddRectFilledMultiColor(
+        ImVec2(cx0, bodyY0), ImVec2(cx1, cy1),
+        halftime_detail::WithA(IM_COL32(28, 36, 46, 255), ra),
+        halftime_detail::WithA(IM_COL32(28, 36, 46, 255), ra),
+        halftime_detail::WithA(IM_COL32(14, 18, 24, 255), ra),
+        halftime_detail::WithA(IM_COL32(14, 18, 24, 255), ra)
+    );
 
-        const float nameY = bodyY1 - 96.0f * u;
-        halftime_detail::DrawFitCentered(dl, fBig, lcx, nameY, 34.0f * u, lx1 - lx0 - 10.0f * u,
-                                         halftime_detail::WithA(kWhite, ra), nmBuf);
-        halftime_detail::DrawCentered(dl, fLbl, lcx, nameY + 26.0f * u, 16.5f * u,
-                                      halftime_detail::WithA(kMuted, ra), subBuf);
+    // Subtle hairline dividers
+    dl->AddLine(ImVec2(midX, stripY0), ImVec2(midX, cy1), halftime_detail::WithA(IM_COL32(255, 255, 255, 42), ra), 1.0f * u);
+    dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1), halftime_detail::WithA(IM_COL32(220, 226, 236, 95), ra), 0.0f, 0, 1.2f * u);
 
-        // Clean hairline-separated stat row: PTS | REB | AST | FGM
-        const float rowTop = bodyY1 - 54.0f * u;
-        dl->AddLine(ImVec2(lx0, rowTop), ImVec2(lx1, rowTop), halftime_detail::WithA(kRule, ra), 1.0f * u);
-        const float cellW = (lx1 - lx0) / 4.0f;
-        const char* sLbls[4] = { "PTS", "REB", "AST", "FGM" };
-        const int   sVals[4] = { lead.pts, lead.reb, lead.ast, lead.fgm };
+    auto drawHalf = [&](bool isAway) {
+        const ReportTeamStats& tm = isAway ? d.away : d.home;
+        const int fga = isAway ? g_ht.awayFga : g_ht.homeFga;
+        const CachedTexture& pic = isAway ? g_htTex.awayLeaderPic : g_htTex.homeLeaderPic;
+        const float hx0 = isAway ? cx0 : midX;
+        const float hx1 = isAway ? midX : cx1;
+        const float hW  = hx1 - hx0;
+
+        // Big recessed score box positioned toward center seam
+        const float sbW = 148.0f * u;
+        const float sbH = 92.0f * u;
+        const float sbY = bodyY0 + 36.0f * u;
+        const float sbX0 = isAway ? (hx1 - 44.0f * u - sbW) : (hx0 + 44.0f * u);
+        const float sbX1 = sbX0 + sbW;
+        dl->AddRectFilled(ImVec2(sbX0, sbY), ImVec2(sbX1, sbY + sbH), halftime_detail::WithA(IM_COL32(15, 19, 25, 255), ra));
+        dl->AddRect(ImVec2(sbX0, sbY), ImVec2(sbX1, sbY + sbH), halftime_detail::WithA(IM_COL32(255, 255, 255, 52), ra), 0.0f, 0, 1.2f * u);
+        char scBuf[12];
+        std::snprintf(scBuf, sizeof(scBuf), "%d", tm.score);
+        halftime_detail::DrawCentered(dl, fSans, (sbX0 + sbX1) * 0.5f, sbY + sbH * 0.5f, 62.0f * u,
+                                      halftime_detail::WithA(kWhite, ra), scBuf);
+
+        // 4 compact stat rows: FG% (or FGM if fga==0), REB, AST, STL
+        const char* rLbl[4] = { (fga > 0) ? "FG%" : "FGM", "REB", "AST", "STL" };
+        char rVal[4][16];
+        if (fga > 0) std::snprintf(rVal[0], sizeof(rVal[0]), "%d%%", std::clamp(static_cast<int>(tm.fgm * 100.0f / fga + 0.5f), 0, 100));
+        else         std::snprintf(rVal[0], sizeof(rVal[0]), "%d", tm.fgm);
+        std::snprintf(rVal[1], sizeof(rVal[1]), "%d", tm.reb);
+        std::snprintf(rVal[2], sizeof(rVal[2]), "%d", tm.ast);
+        std::snprintf(rVal[3], sizeof(rVal[3]), "%d", tm.stl);
+
+        const float statTop = bodyY0 + 34.0f * u;
+        const float statGap = 39.0f * u;
         for (int i = 0; i < 4; ++i) {
-            const float ccx = lx0 + cellW * (i + 0.5f);
-            if (i > 0) {
-                dl->AddLine(ImVec2(lx0 + cellW * i, rowTop + 10.0f * u),
-                            ImVec2(lx0 + cellW * i, bodyY1 - 4.0f * u),
-                            halftime_detail::WithA(kRule, ra), 1.0f * u);
+            const float ry = statTop + i * statGap + 14.0f * u;
+            if (isAway) {
+                halftime_detail::DrawFitRight(dl, fCond, hx0 + 132.0f * u, ry, 15.0f * u, 60.0f * u, halftime_detail::WithA(kMuted, ra), rLbl[i]);
+                halftime_detail::DrawFitLeft(dl, fSans,  hx0 + 144.0f * u, ry, 25.0f * u, 90.0f * u, halftime_detail::WithA(kWhite, ra), rVal[i]);
+            } else {
+                halftime_detail::DrawFitRight(dl, fSans, hx1 - 144.0f * u, ry, 25.0f * u, 90.0f * u, halftime_detail::WithA(kWhite, ra), rVal[i]);
+                halftime_detail::DrawFitLeft(dl, fCond,  hx1 - 132.0f * u, ry, 15.0f * u, 60.0f * u, halftime_detail::WithA(kMuted, ra), rLbl[i]);
             }
-            char vBuf[16];
-            std::snprintf(vBuf, sizeof(vBuf), "%d", sVals[i]);
-            halftime_detail::DrawCentered(dl, fBig, ccx, rowTop + 22.0f * u, 28.0f * u, halftime_detail::WithA(kWhite, ra), vBuf);
-            halftime_detail::DrawCentered(dl, fLbl, ccx, rowTop + 44.0f * u, 13.5f * u, halftime_detail::WithA(kMuted, ra), sLbls[i]);
         }
-    }
 
-    // --- RIGHT COLUMN: TEAM COMPARISON ---
-    {
-        const float rx0 = splitX + 32.0f * u;
-        const float rx1 = W - padX;
-        halftime_detail::DrawCentered(dl, fBig, (rx0 + rx1) * 0.5f, bodyY0 + 18.0f * u, 24.0f * u,
-                                      halftime_detail::WithA(kWhite, ra), "TEAM COMPARISON");
-        dl->AddLine(ImVec2(rx0, bodyY0 + 42.0f * u), ImVec2(rx1, bodyY0 + 42.0f * u),
-                    halftime_detail::WithA(kRule, ra), 1.0f * u);
+        // Player portrait cutout (inward near center seam, bottom-clipped flush with card bottom)
+        const float portW = 216.0f * u;
+        const float portH = 224.0f * u;
+        const float portCx = isAway ? (hx1 - portW * 0.56f) : (hx0 + portW * 0.56f);
+        const float portCy = cy1 - portH * 0.48f;
+        dl->PushClipRect(ImVec2(hx0, bodyY0), ImVec2(hx1, cy1), true);
+        if (pic.id != 0) {
+            halftime_detail::DrawImageFit(dl, pic, portCx, portCy, portW, portH, ra);
+        }
+        dl->PopClipRect();
 
-        // Team abbrev row above bars
-        dl->AddText(fLbl, 17.0f * u, ImVec2(rx0, bodyY0 + 50.0f * u), halftime_detail::WithA(aCol, ra), d.away.abbrev);
-        const ImVec2 hbSz = fLbl->CalcTextSizeA(17.0f * u, 10000.0f, 0.0f, d.home.abbrev);
-        dl->AddText(fLbl, 17.0f * u, ImVec2(rx1 - hbSz.x, bodyY0 + 50.0f * u), halftime_detail::WithA(hCol, ra), d.home.abbrev);
+        // Outer TOP PERFORMER text stack
+        char pName[64], pStats[64];
+        halftime_detail::FormatFullName(tm.leader, tm.abbrev, pName, sizeof(pName));
+        std::snprintf(pStats, sizeof(pStats), "PTS %d    REB %d    AST %d",
+                      tm.leader.pts, tm.leader.reb, tm.leader.ast);
 
-        const float listTop = bodyY0 + 96.0f * u;
-        const float stepY   = (bodyY1 - listTop) / 6.0f;
-        halftime_detail::DrawStatBarRow(dl, fLbl, fBig, rx0, rx1, listTop + stepY * 0, u, "FIELD GOALS MADE", d.away.fgm, d.home.fgm, aCol, hCol, ra);
-        halftime_detail::DrawStatBarRow(dl, fLbl, fBig, rx0, rx1, listTop + stepY * 1, u, "3-PT MADE",        d.away.tpm, d.home.tpm, aCol, hCol, ra);
-        halftime_detail::DrawStatBarRow(dl, fLbl, fBig, rx0, rx1, listTop + stepY * 2, u, "REBOUNDS",         d.away.reb, d.home.reb, aCol, hCol, ra);
-        halftime_detail::DrawStatBarRow(dl, fLbl, fBig, rx0, rx1, listTop + stepY * 3, u, "ASSISTS",          d.away.ast, d.home.ast, aCol, hCol, ra);
-        halftime_detail::DrawStatBarRow(dl, fLbl, fBig, rx0, rx1, listTop + stepY * 4, u, "STEALS",           d.away.stl, d.home.stl, aCol, hCol, ra);
-        halftime_detail::DrawStatBarRow(dl, fLbl, fBig, rx0, rx1, listTop + stepY * 5, u, "TURNOVERS",        d.away.tov, d.home.tov, aCol, hCol, ra);
-    }
+        const float txtEdge = isAway ? (hx0 + 28.0f * u) : (hx1 - 28.0f * u);
+        const float txtMaxW = hW * 0.62f;
+        const float yEye    = cy1 - 92.0f * u;
+        const float yNm     = cy1 - 60.0f * u;
+        const float ySt     = cy1 - 28.0f * u;
 
-    // Bottom broadcast ticker bar
-    dl->AddLine(ImVec2(0, H - botH), ImVec2(W, H - botH), halftime_detail::WithA(kRule, ra), 1.0f * u);
-    char foot[96];
-    std::snprintf(foot, sizeof(foot), "UP NEXT: %s AT %s  -  SECOND HALF COMING UP",
-                  d.away.teamName[0] ? d.away.teamName : d.away.abbrev,
-                  d.home.teamName[0] ? d.home.teamName : d.home.abbrev);
-    halftime_detail::DrawCentered(dl, fLbl, W * 0.5f, H - botH * 0.5f, 16.5f * u,
-                                  halftime_detail::WithA(kMuted, ra), foot);
+        if (isAway) {
+            halftime_detail::DrawFitLeft(dl, fCond, txtEdge, yEye, 14.5f * u, txtMaxW, halftime_detail::WithA(kMuted, ra), "TOP PERFORMER");
+            halftime_detail::DrawFitLeft(dl, fSans, txtEdge, yNm,  26.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pName);
+            halftime_detail::DrawFitLeft(dl, fCond, txtEdge, ySt,  18.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pStats);
+        } else {
+            halftime_detail::DrawFitRight(dl, fCond, txtEdge, yEye, 14.5f * u, txtMaxW, halftime_detail::WithA(kMuted, ra), "TOP PERFORMER");
+            halftime_detail::DrawFitRight(dl, fSans, txtEdge, yNm,  26.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pName);
+            halftime_detail::DrawFitRight(dl, fCond, txtEdge, ySt,  18.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pStats);
+        }
+    };
+
+    drawHalf(true);
+    drawHalf(false);
 }

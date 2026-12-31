@@ -641,6 +641,9 @@ static bool              g_eqDismiss      = false;
 static QuarterReportData g_eqPendingData  = {};
 static bool              g_htPending      = false;
 static bool              g_htDoneForGame  = false;
+static bool              g_htMenuStarted  = false;
+static int               g_htAwayFga      = 0;
+static int               g_htHomeFga      = 0;
 static bool              g_eqWaitForWipe  = false;
 static bool              g_htDismiss      = false;
 static QuarterReportData g_htPendingData  = {};
@@ -3054,12 +3057,20 @@ static uintptr_t hooked_GameEndedVoid() {
 
 static uintptr_t hooked_HalfTimeStart() {
     const uintptr_t r = g_origHalfTimeStart ? g_origHalfTimeStart() : 0;
-    TriggerHalftimeReport("EVT_HalfTimeStart");
+    // Snapshot only -- actual 2K27 Intro + Report launches on first HalftimeShowState_Menu_Draw
+    (void)0;
     return r;
 }
 
 static void hooked_HalftimeMenuDraw(void* proc) {
-    if (kHideDefaultHalftime && g_cfg.halftime && (g_ht.active || g_htPending || g_htDoneForGame)) return;
+    if (kHideDefaultHalftime && g_cfg.halftime) {
+        if (!g_htMenuStarted) {
+            g_htMenuStarted = true;
+            TriggerHalftimeReport("HalftimeShowState_Menu_Draw");
+        }
+        Halftime_PingMenuDraw();
+        return;
+    }
     if (g_origHalftimeDraw) g_origHalftimeDraw(proc);
 }
 
@@ -3085,7 +3096,7 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
     bool doEq = false;
     bool doHt = (q == 2);
     const double t = MonotonicNowSec();
-    if (!doHt && (q == 1 || q == 3 || q >= 4)) {
+    if (q >= 1 && q <= 4) {
         pthread_mutex_lock(&g_wipeMutex);
         const bool recent = (t - g_lastEqAt) < 10.0;
         pthread_mutex_unlock(&g_wipeMutex);
@@ -3102,6 +3113,7 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
         g_sbToastPending = false;
         g_sbToastDismiss = true;
         g_htDoneForGame  = false;
+        g_htMenuStarted  = false;
         pthread_mutex_unlock(&g_wipeMutex);
         // Wait for EVT_HalfTimeStart so players walk off smoothly first (matches default 2K20 timing)
     } else if (doEq) {
@@ -3136,7 +3148,7 @@ static void HandleQuarterStartCommon(int quarter) {
     g_eqDismiss     = true;
     g_htPending      = false;
     g_htDismiss      = true;
-    if (quarter == 1 || quarter >= 3) g_htDoneForGame = false;
+    if (quarter == 1 || quarter >= 3) { g_htDoneForGame = false; g_htMenuStarted = false; }
     g_sbToastPending = false;
     g_sbToastDismiss = true;
     g_tipOffDismiss = (quarter >= 2);
@@ -3399,7 +3411,14 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     }
     g_eqDismiss = false;
     if (g_htDismiss) Halftime_Dismiss();
-    if (g_htPending && g_imguiInitialized) { if (g_eq.active) EndQuarter_Dismiss(); Halftime_Trigger(g_htPendingData); }
+    if (g_htPending && g_imguiInitialized) {
+        if (g_eq.active) EndQuarter_Dismiss();
+        int aFga = 0, aTpa = 0, hFga = 0, hTpa = 0;
+        if (g_getAwayTeam) ReadTeamShootingAttempts(g_getAwayTeam(), aFga, aTpa);
+        if (g_getHomeTeam) ReadTeamShootingAttempts(g_getHomeTeam(), hFga, hTpa);
+        g_htAwayFga = aFga; g_htHomeFga = hFga;
+        Halftime_Trigger(g_htPendingData, g_htAwayFga, g_htHomeFga);
+    }
     if (g_imguiInitialized) g_htPending = false;
     g_htDismiss = false;
     const bool titleWaiting  = g_titlePending;
