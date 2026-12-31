@@ -118,6 +118,8 @@ struct ScorebugState {
     int        quarter        = 1;
     int        clockSec       = 0;
     int        shotClock      = 24;
+    float      shotClockF     = 24.0f;
+    int        pos            = 0;   // 0=BotC, 1=TopC, 2=TopL, 3=TopR, 4=BotL, 5=BotR
     bool       hasClock       = false;
     bool          hasShotClock   = false;
     ScorebugStyle style          = SB_STYLE_2K27;
@@ -779,6 +781,21 @@ inline void Scorebug_TriggerPill(SbPillMode mode, const char* text, double dur =
     g_sb.pillDur   = dur;
 }
 
+inline void Scorebug_ComputeAnchor(float sw, float sh, float boxW, float boxH,
+                                   float marginX, float marginY,
+                                   float& outX, float& outY,
+                                   bool& outIsTop, bool& outIsLeft, bool& outIsRight) {
+    const int p = std::clamp(g_sb.pos, 0, 5);
+    outIsTop   = (p == 1 || p == 2 || p == 3);
+    outIsLeft  = (p == 2 || p == 4);
+    outIsRight = (p == 3 || p == 5);
+    if (outIsLeft)       outX = std::floor(marginX);
+    else if (outIsRight) outX = std::floor(sw - marginX - boxW);
+    else                 outX = std::floor((sw - boxW) * 0.5f);
+    if (outIsTop)        outY = std::floor(marginY);
+    else                 outY = std::floor(sh - marginY - boxH);
+}
+
 inline void Scorebug_TriggerSub(bool isAway, const SbPlayerSlot& inP, const SbPlayerSlot& outP, double dur = 4.2) {
     const double now = ImGui::GetTime();
     // If a sub drawer is currently active for the other team (or mid-animation), queue it so neither team is dropped
@@ -803,7 +820,7 @@ inline void Scorebug_TriggerSub(bool isAway, const SbPlayerSlot& inP, const SbPl
 inline void Scorebug_TriggerInsight(
     bool isAway, const char* header, const char* tag,
     const char* line1, const char* line2,
-    ImU32 accentCol, const SbPlayerSlot* optPlayer = nullptr, double dur = 3.0
+    ImU32 accentCol, const SbPlayerSlot* optPlayer = nullptr, double dur = 4.0
 ) {
     g_sb.drawerMode   = SB_DRAWER_INSIGHT;
     g_sb.drawerAway   = isAway;
@@ -836,7 +853,7 @@ inline void Scorebug_DismissTimeoutPill() {
     }
 }
 
-inline void Scorebug_TriggerBio(bool isAway, const SbPlayerSlot& p, double dur = 2.9) {
+inline void Scorebug_TriggerBio(bool isAway, const SbPlayerSlot& p, double dur = 4.0) {
     g_sb.drawerMode  = SB_DRAWER_BIO;
     g_sb.drawerAway  = isAway;
     g_sb.bioPlayer   = p;
@@ -844,7 +861,7 @@ inline void Scorebug_TriggerBio(bool isAway, const SbPlayerSlot& p, double dur =
     g_sb.drawerDur   = dur;
 }
 
-inline void Scorebug_TriggerViolToast(const char* callName, double dur = 2.0, int side = 0) {
+inline void Scorebug_TriggerViolToast(const char* callName, double dur = 3.0, int side = 0) {
     if (!callName || !callName[0]) return;
     g_sb.toastActive  = true;
     g_sb.toastIsFoul  = false;
@@ -861,7 +878,7 @@ inline void Scorebug_TriggerViolToast(const char* callName, double dur = 2.0, in
 
 inline void Scorebug_TriggerFoulToast(const char* callName, const char* badge,
                                       const SbPlayerSlot& player, int pf, int tf,
-                                      bool inBonus, ImU32 teamPrimaryCol, double dur = 2.4, int side = 0) {
+                                      bool inBonus, ImU32 teamPrimaryCol, double dur = 3.4, int side = 0) {
     if (!callName || !callName[0]) return;
     g_sb.toastActive  = true;
     g_sb.toastIsFoul  = true;
@@ -1565,8 +1582,9 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     const float topH   = 96.0f * scale;
     const float botH   = 48.0f * scale;  // taller footer for crisp +20% nba.png height
     const float sbH    = topH + botH;
-    const float x0     = std::floor((sw - sbW) * 0.5f);
-    const float y0     = std::floor(sh - 18.0f * scale - sbH);
+    float x0 = 0.0f, y0 = 0.0f;
+    bool nbcIsTop = false, nbcIsLeft = false, nbcIsRight = false;
+    Scorebug_ComputeAnchor(sw, sh, sbW, sbH, 24.0f * scale, 18.0f * scale, x0, y0, nbcIsTop, nbcIsLeft, nbcIsRight);
     const float yMid   = y0 + topH;
     const float yBot   = yMid + botH;
     const float cx     = x0 + sbW * 0.5f;
@@ -1828,7 +1846,8 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     // Subtle 1px silver outer hairline so dark teams pop off dark seats
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + sbW, yBot), IM_COL32(226, 232, 240, 100), outerR, 0, 1.2f * scale);
 
-    Scorebug_DrawNbcDrawer(dl, sw, now, y0, sbW, awayLogo, homeLogo, scale * 0.90f, scale, condFont);
+    const float nbcDrawerY = nbcIsTop ? (yBot + 92.0f * scale) : y0;
+    Scorebug_DrawNbcDrawer(dl, sw, now, nbcDrawerY, sbW, awayLogo, homeLogo, scale * 0.90f, scale, condFont);
     Scorebug_DrawToast(dl, sw, sh, now);
 }
 
@@ -1842,8 +1861,9 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     const float barH = 92.0f * u;
     const float stripH = 38.0f * u; // taller readable strip for 720p + assoc banner
     const float totalH = barH + stripH;
-    const float x0 = std::floor((sw - sbW) * 0.5f);
-    const float y0 = std::floor(sh - 24.0f * scale - totalH);
+    float x0 = 0.0f, y0 = 0.0f;
+    bool fdIsTop = false, fdIsLeft = false, fdIsRight = false;
+    Scorebug_ComputeAnchor(sw, sh, sbW, totalH, 24.0f * scale, 24.0f * scale, x0, y0, fdIsTop, fdIsLeft, fdIsRight);
     const float yMid = y0 + barH;
     const float yBot = yMid + stripH;
     const float centerX = x0 + sbW * 0.5f;
@@ -1990,7 +2010,8 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     else sb_detail::DrawFallbackCrest(dl, hC, 38.0f * u, g_sb.home.abbrev);
 
     // Integrate NBC made-basket shot drawer across Sportsnet for consistent broadcast polish
-    Scorebug_DrawNbcDrawer(dl, sw, now, y0, sbW, awayLogo, homeLogo, scale * 0.92f, scale, condFont);
+    const float fdDrawerY = fdIsTop ? (yBot + 92.0f * scale) : y0;
+    Scorebug_DrawNbcDrawer(dl, sw, now, fdDrawerY, sbW, awayLogo, homeLogo, scale * 0.92f, scale, condFont);
     Scorebug_DrawToast(dl, sw, sh, now);
 }
 
@@ -2002,8 +2023,9 @@ inline void Scorebug_Draw2K25(ImDrawList* dl, float sw, float sh, double now,
     const float barH  = 92.0f * scale; // ~61px @ 720p
     const float x0    = 14.0f * scale;
     const float x1    = sw - 14.0f * scale;
-    const float y1    = sh - 10.0f * scale;
-    const float y0    = y1 - barH;
+    const bool sb25Top = (g_sb.pos == 1 || g_sb.pos == 2 || g_sb.pos == 3);
+    const float y0    = sb25Top ? (10.0f * scale) : (sh - 10.0f * scale - barH);
+    const float y1    = y0 + barH;
     const float cy    = (y0 + y1) * 0.5f;
     const float slant = 16.0f * scale; // symmetric slant magnitude
 
@@ -2547,9 +2569,10 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
     const float clkH   = 42.0f * scale;
     const float totalH = hdrH + teamH + foulH + clkH;
 
-    const float x0     = std::floor((sw - boxW) * 0.5f);
+    float x0 = 0.0f, y0 = 0.0f;
+    bool v2IsTop = false, v2IsLeft = false, v2IsRight = false;
+    Scorebug_ComputeAnchor(sw, sh, boxW, totalH, 24.0f * scale, 20.0f * scale, x0, y0, v2IsTop, v2IsLeft, v2IsRight);
     const float x1     = x0 + boxW;
-    const float y0     = std::floor(sh - 20.0f * scale - totalH);
     const float yTeam  = y0 + hdrH;
     const float yFoul  = yTeam + teamH;
     const float yClk   = yFoul + foulH;
@@ -2661,7 +2684,11 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
                     IM_COL32(148, 163, 184, 180), 1.2f * scale);
     }
     if (g_sb.hasShotClock) {
-        std::snprintf(scBuf, sizeof(scBuf), ":%02d", std::clamp(g_sb.shotClock, 0, 24));
+        if (scLow && g_sb.shotClockF > 0.0f && g_sb.shotClockF <= 5.0f) {
+            std::snprintf(scBuf, sizeof(scBuf), "%.1f", std::clamp(g_sb.shotClockF, 0.0f, 5.0f));
+        } else {
+            std::snprintf(scBuf, sizeof(scBuf), ":%02d", std::clamp(g_sb.shotClock, 0, 24));
+        }
     } else {
         std::snprintf(scBuf, sizeof(scBuf), "--");
     }
@@ -2675,11 +2702,17 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
         if (el > dur - fd) return 1.0f - sb_detail::EaseInCubic(static_cast<float>((el - (dur - fd)) / fd));
         return 1.0f;
     };
+    auto nbcPickFlySide = [&](bool preferLeft) -> bool {
+        if (v2IsLeft)  return false; // docked left -> open inward right
+        if (v2IsRight) return true;  // docked right -> open inward left
+        return preferLeft;
+    };
     if (g_sb.toastActive && (now - g_sb.toastStart) >= 0.0 && (now - g_sb.toastStart) < g_sb.toastDur) {
-        bool onLeft = true;
-        if (g_sb.toastSide == 1) onLeft = true;
-        else if (g_sb.toastSide == 2) onLeft = false;
-        else onLeft = (NbcV2_ColorDistSq(g_sb.toastTeamCol, awayPri) <= NbcV2_ColorDistSq(g_sb.toastTeamCol, homePri));
+        bool prefLeft = true;
+        if (g_sb.toastSide == 1) prefLeft = true;
+        else if (g_sb.toastSide == 2) prefLeft = false;
+        else prefLeft = (NbcV2_ColorDistSq(g_sb.toastTeamCol, awayPri) <= NbcV2_ColorDistSq(g_sb.toastTeamCol, homePri));
+        const bool onLeft = nbcPickFlySide(prefLeft);
 
         char sub[48]{};
         if (g_sb.toastIsFoul) {
@@ -2692,9 +2725,21 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
         NbcV2_DrawSideFlyout(dl, x0, x1, yTeam, yClk, onLeft, g_sb.toastTeamCol, scale, condFont, wideFont,
                              g_sb.toastLabel, sub, false, nullptr, nullptr,
                              nbcFlyAlpha(now - g_sb.toastStart, g_sb.toastDur));
+    } else if (g_sb.drawerMode == SB_DRAWER_SUB &&
+               (now - g_sb.drawerStart) >= 0.0 && (now - g_sb.drawerStart) < g_sb.drawerDur) {
+        const bool onLeft = nbcPickFlySide(g_sb.drawerAway);
+        const ImU32 tCol = g_sb.drawerAway ? awayPri : homePri;
+        char subHdr[64], subLine[96];
+        std::snprintf(subHdr, sizeof(subHdr), "SUBSTITUTION");
+        const char* inNm = g_sb.subIn.lastName[0] ? g_sb.subIn.lastName : g_sb.subIn.firstName;
+        const char* outNm = g_sb.subOut.lastName[0] ? g_sb.subOut.lastName : g_sb.subOut.firstName;
+        std::snprintf(subLine, sizeof(subLine), "IN: %s  /  OUT: %s", inNm[0] ? inNm : "--", outNm[0] ? outNm : "--");
+        NbcV2_DrawSideFlyout(dl, x0, x1, yTeam, yClk, onLeft, tCol, scale, condFont, wideFont,
+                             subHdr, subLine, false, nullptr, nullptr,
+                             nbcFlyAlpha(now - g_sb.drawerStart, g_sb.drawerDur));
     } else if (g_sb.drawerMode == SB_DRAWER_BIO && g_sb.bioPlayer.valid &&
                (now - g_sb.drawerStart) >= 0.0 && (now - g_sb.drawerStart) < g_sb.drawerDur) {
-        const bool onLeft = g_sb.drawerAway;
+        const bool onLeft = nbcPickFlySide(g_sb.drawerAway);
         const SbTeamInfo& tm = onLeft ? g_sb.away : g_sb.home;
         const ImU32 tCol = onLeft ? awayPri : homePri;
         char hdr[64], vPts[16], vFg[16], vTp[16];
@@ -2716,8 +2761,8 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
                              nbcFlyAlpha(now - g_sb.drawerStart, g_sb.drawerDur));
     } else if (g_sb.drawerMode == SB_DRAWER_INSIGHT && g_sb.insHeader[0] &&
                (now - g_sb.drawerStart) >= 0.0 && (now - g_sb.drawerStart) < g_sb.drawerDur) {
-        const bool onLeft = g_sb.drawerAway;
-        const ImU32 tCol = onLeft ? awayPri : homePri;
+        const bool onLeft = nbcPickFlySide(g_sb.drawerAway);
+        const ImU32 tCol = g_sb.drawerAway ? awayPri : homePri;
         NbcV2_DrawSideFlyout(dl, x0, x1, yTeam, yClk, onLeft, tCol, scale, condFont, wideFont,
                              g_sb.insHeader, g_sb.insLine1, false, nullptr, nullptr,
                              nbcFlyAlpha(now - g_sb.drawerStart, g_sb.drawerDur));
@@ -2750,8 +2795,9 @@ inline void Scorebug_Draw() {
     const float rad     = 4.5f * scale;
     const float botMarg = 28.0f * scale;
 
-    const float coreX = std::floor((sw - coreW) * 0.5f);
-    const float coreY = std::floor(sh - botMarg - coreH);
+    float coreX = 0.0f, coreY = 0.0f;
+    bool p27IsTop = false, p27IsLeft = false, p27IsRight = false;
+    Scorebug_ComputeAnchor(sw, sh, coreW, coreH, 24.0f * scale, botMarg, coreX, coreY, p27IsTop, p27IsLeft, p27IsRight);
 
     // Frame-cached team logos (eliminates per-frame std::string alloc + map lookup overhead)
     static char s_aKey[64] = {}, s_hKey[64] = {};

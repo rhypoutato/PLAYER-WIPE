@@ -1459,7 +1459,7 @@ static void RefreshSbTeamInfo(const void* team, SbTeamInfo& out, bool isHome) {
         if (out.inBonus && !out.prevBonus && out.abbrev[0]) {
             char btxt[64];
             std::snprintf(btxt, sizeof(btxt), "%s IN THE BONUS", out.abbrev);
-            Scorebug_TriggerPill(SB_PILL_BONUS, btxt, 3.0);
+            Scorebug_TriggerPill(SB_PILL_BONUS, btxt, 4.0);
         }
     }
 }
@@ -3522,6 +3522,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                     const int scCeil = static_cast<int>(std::ceil(scf));
                     if (!(scCeil == 0 && g_sb.shotClock > 2)) {
                         g_sb.shotClock = scCeil;
+                        g_sb.shotClockF = scf;
                         g_sb.hasShotClock = true;
                     }
                 }
@@ -3558,21 +3559,21 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                     const ImU32 gold = IM_COL32(245, 197, 24, 255);
 
                     // Priority trigger 1: Scoring Run (8-0+, 10-0+, 12-0+, ...)
-                    if (g_insRunPts >= 8 && g_insRunPts >= g_insLastRunFire + 2) {
+                    if (g_insRunPts >= 6 && g_insRunPts >= g_insLastRunFire + 2) {
                         g_insLastRunFire = g_insRunPts;
                         g_insLastAt      = monoNow;
                         g_insBasketsSince = 0;
                         char l1[64], l2[64];
                         std::snprintf(l1, sizeof(l1), "%d-0 RUN", g_insRunPts);
                         std::snprintf(l2, sizeof(l2), "%s UNANSWERED", tm.abbrev[0] ? tm.abbrev : "TEAM");
-                        Scorebug_TriggerInsight(isAway, "SCORING RUN", tm.abbrev, l1, l2, gold, nullptr, 3.0);
+                        Scorebug_TriggerInsight(isAway, "SCORING RUN", tm.abbrev, l1, l2, gold, nullptr, 4.0);
                         return;
                     }
 
                     // Cooldown gate: rotate cleanly every ~20s or 2+ baskets (no repetitive spam)
                     g_insBasketsSince++;
                     if (g_sb.drawerMode != SB_DRAWER_NONE) return;
-                    if ((monoNow - g_insLastAt) < 18.0 && g_insBasketsSince < 2) return;
+                    if ((monoNow - g_insLastAt) < 7.0 && g_insBasketsSince < 1) return;
 
                     // Rotate through insight deck without repeating the exact same card back-to-back
                     const int pick = (g_insLastKind + 1 + (static_cast<int>(monoNow * 10.0) % 5)) % 6;
@@ -3604,7 +3605,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                             formatClk(oppLastClk, cLast, sizeof(cLast));
                             std::snprintf(l1, sizeof(l1), "NO PTS: %s", cNow);
                             std::snprintf(l2, sizeof(l2), "%s LAST PTS AT %s", opp.abbrev, cLast);
-                            Scorebug_TriggerInsight(oppAway, "SCORING DROUGHT", opp.abbrev, l1, l2, IM_COL32(251, 146, 60, 255), nullptr, 3.0);
+                            Scorebug_TriggerInsight(oppAway, "SCORING DROUGHT", opp.abbrev, l1, l2, IM_COL32(251, 146, 60, 255), nullptr, 4.0);
                             return;
                         }
                     }
@@ -3617,7 +3618,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         const int bigLead = std::max(g_insMaxAwayLead, g_insMaxHomeLead);
                         const char* bigTm = (g_insMaxAwayLead >= g_insMaxHomeLead) ? g_sb.away.abbrev : g_sb.home.abbrev;
                         std::snprintf(l2, sizeof(l2), "LARGEST LEAD: %s +%d", bigTm, bigLead);
-                        Scorebug_TriggerInsight(isAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 3.0);
+                        Scorebug_TriggerInsight(isAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 4.0);
                         return;
                     }
                     if (pick == 4) {
@@ -3637,7 +3638,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         std::snprintf(l1, sizeof(l1), "%s %d - %d %s", g_sb.away.abbrev, qA, qH, g_sb.home.abbrev);
                         std::snprintf(l2, sizeof(l2), "TEAM FOULS: %s %d  |  %s %d",
                                       g_sb.away.abbrev, g_sb.away.fouls, g_sb.home.abbrev, g_sb.home.fouls);
-                        Scorebug_TriggerInsight(isAway, hdr, tm.abbrev, l1, l2, IM_COL32(125, 211, 252, 255), nullptr, 3.0);
+                        Scorebug_TriggerInsight(isAway, hdr, tm.abbrev, l1, l2, IM_COL32(125, 211, 252, 255), nullptr, 4.0);
                         return;
                     }
                     // Fallback / pick == 5: Live team shooting & box stats via Halftime box getters
@@ -3648,7 +3649,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         char l1[64], l2[64];
                         std::snprintf(l1, sizeof(l1), "FGM %d  |  3PM %d  |  FTM %d", ts.fgm, ts.tpm, ts.ftm);
                         std::snprintf(l2, sizeof(l2), "AST %d  |  REB %d  |  STL %d  |  TO %d", ts.ast, ts.reb, ts.stl, ts.tov);
-                        Scorebug_TriggerInsight(isAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 3.0);
+                        Scorebug_TriggerInsight(isAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 4.0);
                         return;
                     }
                     if (g_getLastScorer) {
@@ -3735,11 +3736,11 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 if (g_insNextAutoAt <= 0.0) {
                     const uint32_t seed = static_cast<uint32_t>(monoNow * 1000.0) ^
                                           static_cast<uint32_t>(g_sb.clockSec * 131 + g_sb.away.score * 17 + g_sb.home.score * 31);
-                    g_insNextAutoAt = monoNow + 18.0 + static_cast<double>(seed % 15);
-                } else if (monoNow >= g_insNextAutoAt && (monoNow - g_insLastAt) >= 14.0) {
+                    g_insNextAutoAt = monoNow + 9.0 + static_cast<double>(seed % 6);
+                } else if (monoNow >= g_insNextAutoAt && (monoNow - g_insLastAt) >= 7.0) {
                     const uint32_t seed = static_cast<uint32_t>(monoNow * 997.0) ^
                                           static_cast<uint32_t>(g_sb.clockSec * 53 + g_sb.away.score * 13 + g_sb.home.score * 29);
-                    g_insNextAutoAt = monoNow + 20.0 + static_cast<double>(seed % 14);
+                    g_insNextAutoAt = monoNow + 10.0 + static_cast<double>(seed % 7);
                     const bool pickAway = ((seed >> 4) & 1u) != 0;
                     const SbTeamInfo& tm = pickAway ? g_sb.away : g_sb.home;
                     const ImU32 gold = IM_COL32(245, 197, 24, 255);
@@ -3769,7 +3770,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                                 fmtClk(lastClk, cLast, sizeof(cLast));
                                 std::snprintf(l1, sizeof(l1), "NO PTS: %s", cDry);
                                 std::snprintf(l2, sizeof(l2), "%s LAST PTS AT %s", opp.abbrev, cLast);
-                                Scorebug_TriggerInsight(sideA, "SCORING DROUGHT", opp.abbrev, l1, l2, IM_COL32(251, 146, 60, 255), nullptr, 3.0);
+                                Scorebug_TriggerInsight(sideA, "SCORING DROUGHT", opp.abbrev, l1, l2, IM_COL32(251, 146, 60, 255), nullptr, 4.0);
                                 fired = true;
                             }
                         }
@@ -3783,7 +3784,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                             char l1[64], l2[64];
                             std::snprintf(l1, sizeof(l1), "FGM %d  |  3PM %d  |  FTM %d", ts.fgm, ts.tpm, ts.ftm);
                             std::snprintf(l2, sizeof(l2), "AST %d  |  REB %d  |  STL %d  |  TO %d", ts.ast, ts.reb, ts.stl, ts.tov);
-                            Scorebug_TriggerInsight(pickAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 3.0);
+                            Scorebug_TriggerInsight(pickAway, "TEAM STATS", tm.abbrev, l1, l2, gold, nullptr, 4.0);
                             fired = true;
                         }
                     }
@@ -3796,7 +3797,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         const int bigLead = std::max(g_insMaxAwayLead, g_insMaxHomeLead);
                         const char* bigTm = (g_insMaxAwayLead >= g_insMaxHomeLead) ? g_sb.away.abbrev : g_sb.home.abbrev;
                         std::snprintf(l2, sizeof(l2), "LARGEST LEAD: %s +%d", bigTm, bigLead);
-                        Scorebug_TriggerInsight(pickAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 3.0);
+                        Scorebug_TriggerInsight(pickAway, "GAME FLOW", tm.abbrev, l1, l2, gold, nullptr, 4.0);
                         fired = true;
                     }
                     // 2.5: Association / Playoff Team Info & Last Game Result
@@ -3838,7 +3839,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                         std::snprintf(l1, sizeof(l1), "%s %d - %d %s", g_sb.away.abbrev, qA, qH, g_sb.home.abbrev);
                         std::snprintf(l2, sizeof(l2), "TEAM FOULS: %s %d  |  %s %d",
                                       g_sb.away.abbrev, g_sb.away.fouls, g_sb.home.abbrev, g_sb.home.fouls);
-                        Scorebug_TriggerInsight(pickAway, hdr, tm.abbrev, l1, l2, IM_COL32(125, 211, 252, 255), nullptr, 3.0);
+                        Scorebug_TriggerInsight(pickAway, hdr, tm.abbrev, l1, l2, IM_COL32(125, 211, 252, 255), nullptr, 4.0);
                     }
                 }
             }
@@ -3851,6 +3852,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (g_cfg.tipOffBar)  TipOff_Draw();
         SubMenu_FlushPendingWhistleSub();
         g_sb.style = static_cast<ScorebugStyle>(std::clamp(g_cfg.scorebugStyle, 0, 4));
+        g_sb.pos   = std::clamp(g_modHub.scorebugPos, 0, 5);
         if (g_cfg.halftime)   Halftime_Draw();
         if (g_cfg.qtrBanners) EndQuarter_Draw();
         if (g_cfg.playerWipe) Wipe_Draw(gameWipeActive);
