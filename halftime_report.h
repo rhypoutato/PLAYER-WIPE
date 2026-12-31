@@ -4,6 +4,8 @@
 #include "end_quarter.h"
 #include <cmath>
 
+extern ImFont* g_sbMontFont;
+
 static constexpr double kHtMaxSec = 14.0; // safety cap; dismissed automatically when HalftimeShowState_Menu_Draw stops
 
 struct HalftimeState {
