@@ -3,6 +3,8 @@
 // Include after starting_lineup.h (uses player_wipe.h textures/fonts + lineup_detail::Canvas).
 #include "starting_lineup.h"
 
+extern ImFont* g_sbMontFont;
+
 static constexpr double kEqMaxSec = 10.0; // auto-dismiss safety cap; also dismissed on EVT_QuarterStart
 
 struct ReportPlayerLeader {
@@ -332,8 +334,8 @@ inline void EndQuarter_Draw() {
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
     const float u = std::clamp(sz.y / 720.0f, 0.55f, 2.0f);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    ImFont* fLbl = g_sbCondFont ? g_sbCondFont : (g_wipeNarrowFont ? g_wipeNarrowFont : ImGui::GetFont());
-    ImFont* fNum = g_sbWideFont ? g_sbWideFont : (g_wipeDigitFont ? g_wipeDigitFont : fLbl);
+    ImFont* fLbl = g_sbMontFont ? g_sbMontFont : (g_sbCondFont ? g_sbCondFont : ImGui::GetFont());
+    ImFont* fNum = g_sbMontFont ? g_sbMontFont : (g_sbWideFont ? g_sbWideFont : fLbl);
 
     auto A = [alpha](ImU32 col) -> ImU32 {
         const int a = static_cast<int>(((col >> IM_COL32_A_SHIFT) & 0xFF) * alpha);
@@ -345,31 +347,34 @@ inline void EndQuarter_Draw() {
     };
 
     const QuarterReportData& d = g_eq.data;
-    // Compact metallic-slate corner box (1000030010.png style) — bottom-left anchor
-    const float cardW = 248.0f * u;
-    const float hdrH  = 40.0f * u;
-    const float bodyH = 134.0f * u;
-    const float cardH = hdrH + bodyH;
-    const float x0    = std::floor(30.0f * u + slideX * u);
-    const float y0    = std::floor(sz.y - 28.0f * u - cardH);
-    const float x1    = x0 + cardW;
-    const float y1    = y0 + cardH;
-    const float midX  = x0 + cardW * 0.5f;
+    // Compact metallic-slate corner box matching 1000030074.png (bottom-left anchor)
+    const float cardW  = 264.0f * u;
+    const float hdrH   = 32.0f * u;
+    const float logoH  = 86.0f * u;
+    const float stripH = 54.0f * u;
+    const float cardH  = hdrH + logoH + stripH;
+    const float x0     = std::floor(30.0f * u + slideX * u);
+    const float y0     = std::floor(sz.y - 26.0f * u - cardH);
+    const float x1     = x0 + cardW;
+    const float y1     = y0 + cardH;
+    const float midX   = x0 + cardW * 0.5f;
+    const float by0    = y0 + hdrH;
+    const float sy0    = by0 + logoH;
 
     // Grounded soft shadow
     dl->AddRectFilled(ImVec2(x0 + 3.0f * u, y0 + 5.0f * u), ImVec2(x1 + 3.0f * u, y1 + 5.0f * u),
-                      A(IM_COL32(0, 0, 0, 140)), 3.0f * u);
+                      A(IM_COL32(0, 0, 0, 150)), 2.0f * u);
 
-    // Metallic top header bar ("END OF 1ST QTR" / "START OF 2ND QTR")
+    // Brushed metallic top header bar
     dl->AddRectFilledMultiColor(
-        ImVec2(x0, y0), ImVec2(midX, y0 + hdrH),
-        A(IM_COL32(162, 168, 178, 252)), A(IM_COL32(240, 243, 248, 252)),
-        A(IM_COL32(198, 204, 214, 252)), A(IM_COL32(134, 140, 150, 252))
+        ImVec2(x0, y0), ImVec2(midX, by0),
+        A(IM_COL32(158, 164, 174, 252)), A(IM_COL32(238, 241, 246, 252)),
+        A(IM_COL32(196, 202, 212, 252)), A(IM_COL32(132, 138, 148, 252))
     );
     dl->AddRectFilledMultiColor(
-        ImVec2(midX, y0), ImVec2(x1, y0 + hdrH),
-        A(IM_COL32(240, 243, 248, 252)), A(IM_COL32(162, 168, 178, 252)),
-        A(IM_COL32(134, 140, 150, 252)), A(IM_COL32(198, 204, 214, 252))
+        ImVec2(midX, y0), ImVec2(x1, by0),
+        A(IM_COL32(238, 241, 246, 252)), A(IM_COL32(158, 164, 174, 252)),
+        A(IM_COL32(132, 138, 148, 252)), A(IM_COL32(196, 202, 212, 252))
     );
 
     char hdr[48];
@@ -384,26 +389,42 @@ inline void EndQuarter_Draw() {
         else if (q == 4) std::snprintf(hdr, sizeof(hdr), "FINAL");
         else             std::snprintf(hdr, sizeof(hdr), "END OF OT%d", q - 4);
     }
-    DrawCentered(fLbl, midX, y0 + hdrH * 0.5f, 26.0f * u, IM_COL32(14, 17, 22, 255), hdr);
+    DrawCentered(fLbl, midX, y0 + hdrH * 0.5f, 19.0f * u, IM_COL32(14, 17, 22, 255), hdr);
 
-    // Flat dark slate body
-    const float by0 = y0 + hdrH;
-    dl->AddRectFilled(ImVec2(x0, by0), ImVec2(x1, y1), A(IM_COL32(34, 38, 46, 248)));
+    // Split dark slate logo zone
+    dl->AddRectFilledMultiColor(
+        ImVec2(x0, by0), ImVec2(x1, sy0),
+        A(IM_COL32(58, 64, 74, 248)), A(IM_COL32(58, 64, 74, 248)),
+        A(IM_COL32(34, 38, 46, 248)), A(IM_COL32(34, 38, 46, 248))
+    );
+    // Full-width flush 50/50 split bottom score strip (no floating pills)
+    dl->AddRectFilledMultiColor(
+        ImVec2(x0, sy0), ImVec2(midX, y1),
+        A(IM_COL32(32, 37, 46, 252)), A(IM_COL32(28, 32, 40, 252)),
+        A(IM_COL32(18, 22, 28, 252)), A(IM_COL32(20, 24, 30, 252))
+    );
+    dl->AddRectFilledMultiColor(
+        ImVec2(midX, sy0), ImVec2(x1, y1),
+        A(IM_COL32(28, 32, 40, 252)), A(IM_COL32(32, 37, 46, 252)),
+        A(IM_COL32(20, 24, 30, 252)), A(IM_COL32(18, 22, 28, 252))
+    );
 
-    // Header drop-shadow lip + crisp hairline divider & outer frame
+    // Header shadow lip + crisp center vertical & horizontal hairlines + outer frame
     dl->AddRectFilledMultiColor(
         ImVec2(x0, by0), ImVec2(x1, by0 + 4.0f * u),
         A(IM_COL32(0, 0, 0, 95)), A(IM_COL32(0, 0, 0, 95)),
         A(IM_COL32(0, 0, 0, 0)),  A(IM_COL32(0, 0, 0, 0))
     );
     dl->AddLine(ImVec2(x0, by0), ImVec2(x1, by0), A(IM_COL32(255, 255, 255, 130)), 1.2f * u);
-    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), A(IM_COL32(230, 236, 245, 195)), 2.0f * u, 0, 1.5f * u);
+    dl->AddLine(ImVec2(x0, sy0), ImVec2(x1, sy0), A(IM_COL32(255, 255, 255, 90)), 1.0f * u);
+    dl->AddLine(ImVec2(midX, by0), ImVec2(midX, y1), A(IM_COL32(255, 255, 255, 85)), 1.0f * u);
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), A(IM_COL32(230, 236, 245, 200)), 1.5f * u, 0, 1.4f * u);
 
-    // Draw both teams: large logo + navy box with ABBREV and score
+    // Draw both teams: large logo filling slate zone + flush ABBREV above heavy score
     auto DrawSide = [&](float cx, const ReportTeamStats& tm, const CachedTexture& logo) {
-        const float logoCy = by0 + 40.0f * u;
+        const float logoCy = by0 + logoH * 0.5f;
         if (logo.id != 0 && logo.w > 0 && logo.h > 0) {
-            const float maxD = 72.0f * u;
+            const float maxD = 82.0f * u;
             const float asp = static_cast<float>(logo.w) / static_cast<float>(logo.h);
             float lw = maxD, lh = maxD / asp;
             if (lh > maxD) { lh = maxD; lw = maxD * asp; }
@@ -412,13 +433,11 @@ inline void EndQuarter_Draw() {
                          ImVec2(cx + lw * 0.5f, logoCy + lh * 0.5f),
                          ImVec2(0, 0), ImVec2(1, 1), A(IM_COL32(255, 255, 255, 255)));
         }
-        dl->AddRectFilled(ImVec2(cx - 56.0f * u, by0 + 80.0f * u), ImVec2(cx + 56.0f * u, by0 + 128.0f * u),
-                          A(IM_COL32(22, 30, 52, 255)), 2.0f * u);
         char abBuf[12], scBuf[12];
         std::snprintf(abBuf, sizeof(abBuf), "%s", tm.abbrev[0] ? tm.abbrev : "TM");
         std::snprintf(scBuf, sizeof(scBuf), "%d", tm.score);
-        DrawCentered(fLbl, cx, by0 + 91.0f * u, 18.0f * u, IM_COL32(226, 232, 242, 255), abBuf);
-        DrawCentered(fNum, cx, by0 + 113.0f * u, 32.0f * u, IM_COL32(255, 255, 255, 255), scBuf);
+        DrawCentered(fLbl, cx, sy0 + 14.0f * u, 15.0f * u, IM_COL32(226, 232, 242, 255), abBuf);
+        DrawCentered(fNum, cx, sy0 + 36.0f * u, 32.0f * u, IM_COL32(255, 255, 255, 255), scBuf);
     };
 
     DrawSide(x0 + cardW * 0.25f, d.away, g_eqTex.awayLogo);

@@ -117,7 +117,7 @@ inline CachedTexture LoadLeaderPortrait(const ReportPlayerLeader& lead, const ch
 // Geometric black basketball-net lattice matching 1000030030.jpg
 inline void DrawBlackNetWipe(ImDrawList* dl, float W, float H, float u, float alpha, float rotOffsetDeg = 0.0f, float scale = 1.0f) {
     const ImU32 kBlack = WithA(IM_COL32(8, 8, 8, 255), alpha);
-    const float thick = 16.0f * u;
+    const float thick = 12.5f * u;
     const float cx = W * 0.5f;
     const float cy = H * 0.5f;
     const int N = 10;
@@ -196,10 +196,10 @@ inline void Halftime_Draw() {
     const float u = std::clamp(H / 720.0f, 0.55f, 2.0f);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
 
-    // Font matching: default Barlow SemiBold for card headers/labels/stats,
-    // g_wipeNameFont (heavy bold italic display) for "2K27" intro lockup matching 1000030030.jpg
-    ImFont* fSans  = ImGui::GetFont(); // default = Barlow SemiBold
-    ImFont* fCond  = fSans;
+    // Font matching: g_sbMontFont (Montserrat ExtraBold) for headers/scores/names/stats,
+    // Barlow SemiBold (ImGui::GetFont()) for tiny muted labels, g_wipeNameFont for fallback 2K27 text
+    ImFont* fSans  = g_sbMontFont ? g_sbMontFont : ImGui::GetFont();
+    ImFont* fCond  = ImGui::GetFont();
     ImFont* f2K    = g_wipeNameFont ? g_wipeNameFont : fSans;
 
     // =========================================================================
@@ -233,14 +233,50 @@ inline void Halftime_Draw() {
             halftime_detail::DrawBlackNetWipe(dl, W, H, u, alpha * tIn4, rotDeg, netScale);
         }
 
-        // Oversized 2k27.png logo lockup with punchy scale-pop (fallback to [nba.png] 2K27 text)
+        // Downsized side-by-side [nba.png] + [2k27.png] lockup with subtle dark backing plate so red 2K pops
         const float tLogo = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.30) / 0.34), 0.0f, 1.0f));
         if (tLogo > 0.01f) {
-            const float pop = 0.78f + 0.22f * tLogo;
+            const float pop = 0.80f + 0.20f * tLogo;
             if (g_htTex.logo2k27.id != 0 && g_htTex.logo2k27.w > 0 && g_htTex.logo2k27.h > 0) {
-                const float maxW = W * 0.58f * pop;
-                const float maxH = H * 0.44f * pop;
-                halftime_detail::DrawImageFit(dl, g_htTex.logo2k27, ctr.x, ctr.y, maxW, maxH, alpha * tLogo);
+                const float lockH  = H * 0.24f * pop;
+                const float nbaAsp = (g_htTex.nba.id != 0 && g_htTex.nba.h > 0)
+                    ? (static_cast<float>(g_htTex.nba.w) / static_cast<float>(g_htTex.nba.h)) : 0.46f;
+                const float nbaH   = lockH * 0.94f;
+                const float nbaW   = (g_htTex.nba.id != 0) ? (nbaH * nbaAsp) : 0.0f;
+                const float kAsp   = static_cast<float>(g_htTex.logo2k27.w) / static_cast<float>(g_htTex.logo2k27.h);
+                float kH = lockH * 0.86f;
+                float kW = kH * kAsp;
+                const float maxKW = W * 0.36f * pop;
+                if (kW > maxKW) { kW = maxKW; kH = kW / kAsp; }
+                const float gap    = (g_htTex.nba.id != 0) ? (18.0f * u * pop) : 0.0f;
+                const float totalW = nbaW + gap + kW;
+                const float startX = ctr.x - totalW * 0.5f;
+
+                // Subtle dark charcoal pill behind the lockup so red 2K never vanishes on crimson
+                const float padX = 28.0f * u * pop;
+                const float padY = 18.0f * u * pop;
+                dl->AddRectFilled(
+                    ImVec2(startX - padX, ctr.y - lockH * 0.5f - padY),
+                    ImVec2(startX + totalW + padX, ctr.y + lockH * 0.5f + padY),
+                    halftime_detail::WithA(IM_COL32(12, 14, 18, 228), alpha * tLogo), 14.0f * u
+                );
+                dl->AddRect(
+                    ImVec2(startX - padX, ctr.y - lockH * 0.5f - padY),
+                    ImVec2(startX + totalW + padX, ctr.y + lockH * 0.5f + padY),
+                    halftime_detail::WithA(IM_COL32(255, 255, 255, 52), alpha * tLogo), 14.0f * u, 0, 1.5f * u
+                );
+                if (g_htTex.nba.id != 0) {
+                    dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(g_htTex.nba.id)),
+                                 ImVec2(startX, ctr.y - nbaH * 0.5f),
+                                 ImVec2(startX + nbaW, ctr.y + nbaH * 0.5f),
+                                 ImVec2(0, 0), ImVec2(1, 1),
+                                 halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha * tLogo));
+                }
+                dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(g_htTex.logo2k27.id)),
+                             ImVec2(startX + nbaW + gap, ctr.y - kH * 0.5f),
+                             ImVec2(startX + nbaW + gap + kW, ctr.y + kH * 0.5f),
+                             ImVec2(0, 0), ImVec2(1, 1),
+                             halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha * tLogo));
             } else {
                 const float logoH = 160.0f * u * pop;
                 const float logoW = (g_htTex.nba.id && g_htTex.nba.h > 0)
@@ -316,7 +352,7 @@ inline void Halftime_Draw() {
                       halftime_detail::WithA(IM_COL32(0, 0, 0, 155), ra), 2.0f * u);
 
     // Row 1: Metallic silver-white header bar ("HALFTIME REPORT")
-    const float hdrH = cardH * 0.125f;
+    const float hdrH = cardH * 0.110f;
     dl->AddRectFilledMultiColor(
         ImVec2(cx0, cy0), ImVec2(midX, cy0 + hdrH),
         halftime_detail::WithA(IM_COL32(162, 168, 178, 255), ra),
@@ -333,12 +369,12 @@ inline void Halftime_Draw() {
     );
     dl->AddLine(ImVec2(cx0, cy0 + 1.0f * u), ImVec2(cx1, cy0 + 1.0f * u),
                 halftime_detail::WithA(IM_COL32(255, 255, 255, 130), ra), 1.0f * u);
-    halftime_detail::DrawCentered(dl, fSans, midX, cy0 + hdrH * 0.5f, 40.0f * u,
+    halftime_detail::DrawCentered(dl, fSans, midX, cy0 + hdrH * 0.5f, 32.0f * u,
                                   halftime_detail::WithA(kDark, ra), "HALFTIME REPORT");
 
     // Row 2: Split team color strips with oversized bleeding logos & team nicknames
     const float stripY0 = cy0 + hdrH;
-    const float stripH  = cardH * 0.145f;
+    const float stripH  = cardH * 0.112f;
     const float stripY1 = stripY0 + stripH;
 
     char aMascot[48], hMascot[48];
@@ -351,7 +387,7 @@ inline void Halftime_Draw() {
     halftime_detail::DrawImageFit(dl, g_htTex.awayLogo, cx0 + 36.0f * u, stripY0 + stripH * 0.56f,
                                   196.0f * u, 196.0f * u, ra);
     dl->PopClipRect();
-    halftime_detail::DrawFitRight(dl, fSans, midX - 24.0f * u, stripY0 + stripH * 0.5f, 30.0f * u,
+    halftime_detail::DrawFitRight(dl, fSans, midX - 24.0f * u, stripY0 + stripH * 0.5f, 24.0f * u,
                                   cardW * 0.30f, halftime_detail::WithA(kWhite, ra), aMascot);
 
     // Right (Home) strip
@@ -360,7 +396,7 @@ inline void Halftime_Draw() {
     halftime_detail::DrawImageFit(dl, g_htTex.homeLogo, cx1 - 36.0f * u, stripY0 + stripH * 0.56f,
                                   196.0f * u, 196.0f * u, ra);
     dl->PopClipRect();
-    halftime_detail::DrawFitLeft(dl, fSans, midX + 24.0f * u, stripY0 + stripH * 0.5f, 30.0f * u,
+    halftime_detail::DrawFitLeft(dl, fSans, midX + 24.0f * u, stripY0 + stripH * 0.5f, 24.0f * u,
                                  cardW * 0.30f, halftime_detail::WithA(kWhite, ra), hMascot);
 
     // Row 3: Symmetric split dark body
@@ -402,10 +438,10 @@ inline void Halftime_Draw() {
         const float hW  = hx1 - hx0;
 
         // Big recessed score box positioned toward center seam
-        const float sbW = 190.0f * u;
-        const float sbH = 106.0f * u;
-        const float sbY = bodyY0 + 36.0f * u;
-        const float sbX0 = isAway ? (hx1 - 44.0f * u - sbW) : (hx0 + 44.0f * u);
+        const float sbW = 162.0f * u;
+        const float sbH = 100.0f * u;
+        const float sbY = bodyY0 + 32.0f * u;
+        const float sbX0 = isAway ? (hx1 - 38.0f * u - sbW) : (hx0 + 38.0f * u);
         const float sbX1 = sbX0 + sbW;
         dl->AddRectFilled(ImVec2(sbX0 + 2.0f * u, sbY + 3.0f * u), ImVec2(sbX1 + 2.0f * u, sbY + sbH + 3.0f * u),
                           halftime_detail::WithA(IM_COL32(0, 0, 0, 110), ra));
@@ -417,7 +453,7 @@ inline void Halftime_Draw() {
                     halftime_detail::WithA(IM_COL32(255, 255, 255, 60), ra), 1.0f * u);
         char scBuf[12];
         std::snprintf(scBuf, sizeof(scBuf), "%d", tm.score);
-        halftime_detail::DrawCentered(dl, fSans, (sbX0 + sbX1) * 0.5f, sbY + sbH * 0.5f, 88.0f * u,
+        halftime_detail::DrawCentered(dl, fSans, (sbX0 + sbX1) * 0.5f, sbY + sbH * 0.5f, 72.0f * u,
                                       halftime_detail::WithA(kWhite, ra), scBuf);
 
         // 4 compact stat rows: FG% (or FGM if fga==0), REB, AST, STL
@@ -429,53 +465,77 @@ inline void Halftime_Draw() {
         std::snprintf(rVal[2], sizeof(rVal[2]), "%d", tm.ast);
         std::snprintf(rVal[3], sizeof(rVal[3]), "%d", tm.stl);
 
-        const float statTop = bodyY0 + 40.0f * u;
-        const float statGap = 51.0f * u;
+        const float statTop = bodyY0 + 34.0f * u;
+        const float statGap = 41.0f * u;
         for (int i = 0; i < 4; ++i) {
-            const float ry = statTop + i * statGap + 14.0f * u;
+            const float ry = statTop + i * statGap + 12.0f * u;
             if (isAway) {
-                halftime_detail::DrawFitRight(dl, fCond, hx0 + 104.0f * u, ry, 24.0f * u, 70.0f * u, halftime_detail::WithA(kMuted, ra), rLbl[i]);
-                halftime_detail::DrawFitLeft(dl, fSans,  hx0 + 120.0f * u, ry, 42.0f * u, 120.0f * u, halftime_detail::WithA(kWhite, ra), rVal[i]);
+                halftime_detail::DrawFitRight(dl, fCond, hx0 + 96.0f * u, ry, 14.5f * u, 60.0f * u, halftime_detail::WithA(kMuted, ra), rLbl[i]);
+                halftime_detail::DrawFitLeft(dl, fSans,  hx0 + 114.0f * u, ry, 29.0f * u, 120.0f * u, halftime_detail::WithA(kWhite, ra), rVal[i]);
             } else {
-                halftime_detail::DrawFitRight(dl, fSans, hx1 - 120.0f * u, ry, 42.0f * u, 120.0f * u, halftime_detail::WithA(kWhite, ra), rVal[i]);
-                halftime_detail::DrawFitLeft(dl, fCond,  hx1 - 104.0f * u, ry, 24.0f * u, 70.0f * u, halftime_detail::WithA(kMuted, ra), rLbl[i]);
+                halftime_detail::DrawFitRight(dl, fSans, hx1 - 114.0f * u, ry, 29.0f * u, 120.0f * u, halftime_detail::WithA(kWhite, ra), rVal[i]);
+                halftime_detail::DrawFitLeft(dl, fCond,  hx1 - 96.0f * u, ry, 14.5f * u, 60.0f * u, halftime_detail::WithA(kMuted, ra), rLbl[i]);
             }
         }
 
         // Player portrait cutout (inward near center seam, bottom-clipped flush with card bottom)
-        const float portW = 240.0f * u;
-        const float portH = 250.0f * u;
-        const float portCx = isAway ? (hx1 - portW * 0.56f) : (hx0 + portW * 0.56f);
-        const float portCy = cy1 - portH * 0.48f;
+        const float portW = 292.0f * u;
+        const float portH = 300.0f * u;
+        const float portCx = isAway ? (hx1 - portW * 0.48f) : (hx0 + portW * 0.48f);
+        const float portCy = cy1 - portH * 0.49f;
         dl->PushClipRect(ImVec2(hx0, bodyY0), ImVec2(hx1, cy1), true);
         if (pic.id != 0) {
             halftime_detail::DrawImageFit(dl, pic, portCx, portCy, portW, portH, ra);
         }
         dl->PopClipRect();
 
-        // Outer TOP PERFORMER text stack
-        char pName[64], pStats[64];
+        // Outer TOP PERFORMER text stack (tiny muted labels + bold Mont name & stat values)
+        char pName[64], vPts[12], vReb[12], vAst[12];
         halftime_detail::FormatFullName(tm.leader, tm.abbrev, pName, sizeof(pName));
-        std::snprintf(pStats, sizeof(pStats), "PTS %d    REB %d    AST %d",
-                      tm.leader.pts, tm.leader.reb, tm.leader.ast);
+        std::snprintf(vPts, sizeof(vPts), "%d", tm.leader.pts);
+        std::snprintf(vReb, sizeof(vReb), "%d", tm.leader.reb);
+        std::snprintf(vAst, sizeof(vAst), "%d", tm.leader.ast);
 
         const float txtEdge = isAway ? (hx0 + 28.0f * u) : (hx1 - 28.0f * u);
-        const float txtMaxW = hW * 0.70f;
-        const float yEye    = cy1 - 112.0f * u;
-        const float yNm     = cy1 - 76.0f * u;
-        const float ySt     = cy1 - 34.0f * u;
-
+        const float txtMaxW = hW * 0.72f;
+        const float yEye    = cy1 - 92.0f * u;
+        const float yNm     = cy1 - 60.0f * u;
+        const float ySt     = cy1 - 26.0f * u;
         const ImU32 nameShd = halftime_detail::WithA(IM_COL32(0, 0, 0, 175), ra);
+        const float lSz = 12.5f * u;
+        const float vSz = 21.0f * u;
+        const float kvGap = 6.0f * u;
+        const float pGap  = 22.0f * u;
+        const char* pLbls[3] = { "PTS", "REB", "AST" };
+        const char* pVals[3] = { vPts, vReb, vAst };
+
         if (isAway) {
-            halftime_detail::DrawFitLeft(dl, fCond, txtEdge, yEye, 22.0f * u, txtMaxW, halftime_detail::WithA(kMuted, ra), "TOP PERFORMER");
-            halftime_detail::DrawFitLeft(dl, fSans, txtEdge + 1.5f * u, yNm + 1.5f * u, 40.0f * u, txtMaxW, nameShd, pName);
-            halftime_detail::DrawFitLeft(dl, fSans, txtEdge, yNm,  40.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pName);
-            halftime_detail::DrawFitLeft(dl, fCond, txtEdge, ySt,  28.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pStats);
+            halftime_detail::DrawFitLeft(dl, fCond, txtEdge, yEye, 13.5f * u, txtMaxW, halftime_detail::WithA(kMuted, ra), "TOP PERFORMER");
+            halftime_detail::DrawFitLeft(dl, fSans, txtEdge + 1.5f * u, yNm + 1.5f * u, 31.0f * u, txtMaxW, nameShd, pName);
+            halftime_detail::DrawFitLeft(dl, fSans, txtEdge, yNm,  31.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pName);
+            float sx = txtEdge;
+            for (int i = 0; i < 3; ++i) {
+                const ImVec2 ls = fCond->CalcTextSizeA(lSz, 1000.0f, 0.0f, pLbls[i]);
+                const ImVec2 vs = fSans->CalcTextSizeA(vSz, 1000.0f, 0.0f, pVals[i]);
+                dl->AddText(fCond, lSz, ImVec2(sx, ySt - ls.y * 0.42f), halftime_detail::WithA(kMuted, ra), pLbls[i]);
+                sx += ls.x + kvGap;
+                dl->AddText(fSans, vSz, ImVec2(sx, ySt - vs.y * 0.50f), halftime_detail::WithA(kWhite, ra), pVals[i]);
+                sx += vs.x + pGap;
+            }
         } else {
-            halftime_detail::DrawFitRight(dl, fCond, txtEdge, yEye, 22.0f * u, txtMaxW, halftime_detail::WithA(kMuted, ra), "TOP PERFORMER");
-            halftime_detail::DrawFitRight(dl, fSans, txtEdge + 1.5f * u, yNm + 1.5f * u, 40.0f * u, txtMaxW, nameShd, pName);
-            halftime_detail::DrawFitRight(dl, fSans, txtEdge, yNm,  40.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pName);
-            halftime_detail::DrawFitRight(dl, fCond, txtEdge, ySt,  28.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pStats);
+            halftime_detail::DrawFitRight(dl, fCond, txtEdge, yEye, 13.5f * u, txtMaxW, halftime_detail::WithA(kMuted, ra), "TOP PERFORMER");
+            halftime_detail::DrawFitRight(dl, fSans, txtEdge + 1.5f * u, yNm + 1.5f * u, 31.0f * u, txtMaxW, nameShd, pName);
+            halftime_detail::DrawFitRight(dl, fSans, txtEdge, yNm,  31.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pName);
+            float sx = txtEdge;
+            for (int i = 2; i >= 0; --i) {
+                const ImVec2 ls = fCond->CalcTextSizeA(lSz, 1000.0f, 0.0f, pLbls[i]);
+                const ImVec2 vs = fSans->CalcTextSizeA(vSz, 1000.0f, 0.0f, pVals[i]);
+                sx -= vs.x;
+                dl->AddText(fSans, vSz, ImVec2(sx, ySt - vs.y * 0.50f), halftime_detail::WithA(kWhite, ra), pVals[i]);
+                sx -= (kvGap + ls.x);
+                dl->AddText(fCond, lSz, ImVec2(sx, ySt - ls.y * 0.42f), halftime_detail::WithA(kMuted, ra), pLbls[i]);
+                sx -= pGap;
+            }
         }
     };
 
