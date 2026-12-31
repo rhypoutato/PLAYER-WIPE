@@ -23,6 +23,7 @@ struct HalftimeTexCache {
     CachedTexture awayLogo{};
     CachedTexture homeLogo{};
     CachedTexture nba{};
+    CachedTexture logo2k27{};
     CachedTexture awayLeaderPic{};
     CachedTexture homeLeaderPic{};
 };
@@ -113,22 +114,21 @@ inline CachedTexture LoadLeaderPortrait(const ReportPlayerLeader& lead, const ch
     return pic;
 }
 
-// Geometric black basketball-net lattice matching 1000030030.jpg
-inline void DrawBlackNetWipe(ImDrawList* dl, float W, float H, float u, float alpha) {
+// Animated multi-layer black basketball-net lattice matching 1000030030.jpg
+inline void DrawBlackNetWipe(ImDrawList* dl, float W, float H, float u, float alpha, float rotOffsetDeg = 0.0f, float scale = 1.0f) {
     const ImU32 kBlack = WithA(IM_COL32(8, 8, 8, 255), alpha);
     const float thick = 16.0f * u;
     const float cx = W * 0.5f;
     const float cy = H * 0.5f;
     const int N = 10;
 
-    // Two mirrored diamond-ring chord layers framing an open circular/hex center
     auto drawRing = [&](float rx, float ry, float rotDeg, float th) {
-        const float rad = rotDeg * 3.14159265f / 180.0f;
+        const float rad = (rotDeg + rotOffsetDeg) * 3.14159265f / 180.0f;
         for (int i = 0; i < N; ++i) {
             const float a0 = rad + (i * 2.0f * 3.14159265f) / N;
             const float a1 = rad + ((i + 3) * 2.0f * 3.14159265f) / N;
-            const ImVec2 p0(cx + std::cos(a0) * rx, cy + std::sin(a0) * ry);
-            const ImVec2 p1(cx + std::cos(a1) * rx, cy + std::sin(a1) * ry);
+            const ImVec2 p0(cx + std::cos(a0) * rx * scale, cy + std::sin(a0) * ry * scale);
+            const ImVec2 p1(cx + std::cos(a1) * rx * scale, cy + std::sin(a1) * ry * scale);
             dl->AddLine(p0, p1, kBlack, th);
         }
     };
@@ -171,7 +171,7 @@ inline void Halftime_Draw() {
     const double elapsed = now - g_ht.start;
     if (elapsed < 0.0 || elapsed >= kHtMaxSec) { g_ht.active = false; return; }
 
-    static constexpr double kIntroSec = 1.55;
+    static constexpr double kIntroSec = 2.05;
     static constexpr double kFadeOut  = 0.25;
 
     const float inA  = std::min(static_cast<float>(elapsed / 0.16), 1.0f);
@@ -185,6 +185,8 @@ inline void Halftime_Draw() {
         g_htTex.awayLogo      = Wipe_LoadTeamLogo(d.away.logoKey, d.away.teamName);
         g_htTex.homeLogo      = Wipe_LoadTeamLogo(d.home.logoKey, d.home.teamName);
         g_htTex.nba           = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
+        g_htTex.logo2k27      = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "2k27", "logo2k27");
+        if (g_htTex.logo2k27.id == 0) g_htTex.logo2k27 = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba2k27", "logo2k27");
         g_htTex.awayLeaderPic = halftime_detail::LoadLeaderPortrait(d.away.leader, "hta");
         g_htTex.homeLeaderPic = halftime_detail::LoadLeaderPortrait(d.home.leader, "hth");
     }
@@ -201,38 +203,84 @@ inline void Halftime_Draw() {
     ImFont* f2K    = g_wipeNameFont ? g_wipeNameFont : fSans;
 
     // =========================================================================
-    // PHASE 1: EXACT 1000030030.jpg HALFTIME INTRO ([nba.png] 2K27 on crimson net)
+    // PHASE 1: MULTI-LAYER IRIS WIPE + OVERSIZED 2K27 LOGO (1000030052 + 1000030064)
     // =========================================================================
     if (elapsed < kIntroSec) {
-        const ImU32 kCrimson = halftime_detail::WithA(IM_COL32(238, 0, 0, 255), alpha);
-        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), kCrimson);
-        halftime_detail::DrawBlackNetWipe(dl, W, H, u, alpha);
+        const ImVec2 ctr(W * 0.5f, H * 0.5f);
+        const float maxR = std::sqrt(W * W + H * H) * 0.58f;
+        const float prog = static_cast<float>(elapsed / kIntroSec);
+        const float rotDeg = prog * 14.0f;
 
-        // Center lockup: [nba.png]  2K (black) + 27 (white)
-        const float logoH = 128.0f * u;
-        const float logoW = (g_htTex.nba.id && g_htTex.nba.h > 0)
-            ? (logoH * (static_cast<float>(g_htTex.nba.w) / static_cast<float>(g_htTex.nba.h)))
-            : (58.0f * u);
-        const float fSz = 126.0f * u;
-        const float gap = 14.0f * u;
-        const ImVec2 sz2K = f2K->CalcTextSizeA(fSz, 10000.0f, 0.0f, "2K");
-        const ImVec2 sz27 = f2K->CalcTextSizeA(fSz, 10000.0f, 0.0f, "27");
-        const float totalW = logoW + gap + sz2K.x + sz27.x;
-        const float startX = (W - totalW) * 0.5f;
-        const float cy = H * 0.5f;
+        // Multi-layer incoming iris wipe (0.00s -> 0.58s)
+        const float tIn1 = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>(elapsed / 0.34), 0.0f, 1.0f));
+        const float tIn2 = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.09) / 0.36), 0.0f, 1.0f));
+        const float tIn3 = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.18) / 0.38), 0.0f, 1.0f));
+        const float tIn4 = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.25) / 0.36), 0.0f, 1.0f));
 
-        if (g_htTex.nba.id != 0) {
-            dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(g_htTex.nba.id)),
-                         ImVec2(startX, cy - logoH * 0.5f),
-                         ImVec2(startX + logoW, cy + logoH * 0.5f),
-                         ImVec2(0, 0), ImVec2(1, 1),
-                         halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha));
+        // Layer 1: glossy black sphere iris + crisp silver rim
+        dl->AddCircleFilled(ctr, maxR * tIn1, halftime_detail::WithA(IM_COL32(8, 10, 14, 255), alpha), 72);
+        if (tIn1 < 0.99f && tIn1 > 0.02f) {
+            dl->AddCircle(ctr, maxR * tIn1, halftime_detail::WithA(IM_COL32(235, 240, 248, 165), alpha), 72, 3.0f * u);
         }
-        const float tx = startX + logoW + gap;
-        dl->AddText(f2K, fSz, ImVec2(tx, cy - sz2K.y * 0.52f),
-                    halftime_detail::WithA(IM_COL32(10, 10, 10, 255), alpha), "2K");
-        dl->AddText(f2K, fSz, ImVec2(tx + sz2K.x, cy - sz27.y * 0.52f),
-                    halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha), "27");
+        // Layer 2: deep crimson ring
+        if (tIn2 > 0.0f) {
+            dl->AddCircleFilled(ctr, maxR * tIn2, halftime_detail::WithA(IM_COL32(138, 0, 8, 255), alpha), 72);
+            if (tIn2 < 0.99f) dl->AddCircle(ctr, maxR * tIn2, halftime_detail::WithA(IM_COL32(255, 80, 80, 120), alpha), 72, 2.0f * u);
+        }
+        // Layer 3: bold #EE0000 crimson field
+        if (tIn3 > 0.0f) {
+            dl->AddCircleFilled(ctr, maxR * tIn3, halftime_detail::WithA(IM_COL32(238, 0, 0, 255), alpha), 72);
+        }
+        // Layer 4: animated geometric black basketball-net lattice
+        if (tIn4 > 0.02f) {
+            const float netScale = 1.24f - 0.24f * tIn4;
+            halftime_detail::DrawBlackNetWipe(dl, W, H, u, alpha * tIn4, rotDeg, netScale);
+        }
+
+        // Oversized 2k27.png logo lockup with punchy scale-pop (fallback to [nba.png] 2K27 text)
+        const float tLogo = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.30) / 0.34), 0.0f, 1.0f));
+        if (tLogo > 0.01f) {
+            const float pop = 0.78f + 0.22f * tLogo;
+            if (g_htTex.logo2k27.id != 0 && g_htTex.logo2k27.w > 0 && g_htTex.logo2k27.h > 0) {
+                const float maxW = W * 0.58f * pop;
+                const float maxH = H * 0.44f * pop;
+                halftime_detail::DrawImageFit(dl, g_htTex.logo2k27, ctr.x, ctr.y, maxW, maxH, alpha * tLogo);
+            } else {
+                const float logoH = 160.0f * u * pop;
+                const float logoW = (g_htTex.nba.id && g_htTex.nba.h > 0)
+                    ? (logoH * (static_cast<float>(g_htTex.nba.w) / static_cast<float>(g_htTex.nba.h)))
+                    : (72.0f * u * pop);
+                const float fSz = 158.0f * u * pop;
+                const float gap = 16.0f * u * pop;
+                const ImVec2 sz2K = f2K->CalcTextSizeA(fSz, 10000.0f, 0.0f, "2K");
+                const ImVec2 sz27 = f2K->CalcTextSizeA(fSz, 10000.0f, 0.0f, "27");
+                const float totalW = logoW + gap + sz2K.x + sz27.x;
+                const float startX = ctr.x - totalW * 0.5f;
+                if (g_htTex.nba.id != 0) {
+                    dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(g_htTex.nba.id)),
+                                 ImVec2(startX, ctr.y - logoH * 0.5f),
+                                 ImVec2(startX + logoW, ctr.y + logoH * 0.5f),
+                                 ImVec2(0, 0), ImVec2(1, 1),
+                                 halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha * tLogo));
+                }
+                const float tx = startX + logoW + gap;
+                dl->AddText(f2K, fSz, ImVec2(tx, ctr.y - sz2K.y * 0.52f),
+                            halftime_detail::WithA(IM_COL32(10, 10, 10, 255), alpha * tLogo), "2K");
+                dl->AddText(f2K, fSz, ImVec2(tx + sz2K.x, ctr.y - sz27.y * 0.52f),
+                            halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha * tLogo), "27");
+            }
+        }
+
+        // Multi-layer outgoing iris wipe (1.58s -> 2.05s) leading smoothly into the Dual-Team Report
+        if (elapsed > 1.58) {
+            const float o1 = wipe_detail::EaseInCubic(std::clamp(static_cast<float>((elapsed - 1.58) / 0.36), 0.0f, 1.0f));
+            const float o2 = wipe_detail::EaseInCubic(std::clamp(static_cast<float>((elapsed - 1.68) / 0.34), 0.0f, 1.0f));
+            const float o3 = wipe_detail::EaseInCubic(std::clamp(static_cast<float>((elapsed - 1.76) / 0.29), 0.0f, 1.0f));
+            dl->AddCircleFilled(ctr, maxR * o1, halftime_detail::WithA(IM_COL32(14, 18, 26, 255), alpha), 72);
+            if (o1 < 0.99f) dl->AddCircle(ctr, maxR * o1, halftime_detail::WithA(IM_COL32(226, 232, 242, 175), alpha), 72, 3.0f * u);
+            if (o2 > 0.0f) dl->AddCircleFilled(ctr, maxR * o2, halftime_detail::WithA(IM_COL32(165, 16, 28, 255), alpha), 72);
+            if (o3 > 0.0f) dl->AddCircleFilled(ctr, maxR * o3, halftime_detail::WithA(IM_COL32(16, 19, 25, 255), alpha), 72);
+        }
         return;
     }
 
