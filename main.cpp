@@ -640,6 +640,8 @@ static bool              g_eqPending      = false;
 static bool              g_eqDismiss      = false;
 static QuarterReportData g_eqPendingData  = {};
 static bool              g_htPending      = false;
+static bool              g_htDoneForGame  = false;
+static bool              g_eqWaitForWipe  = false;
 static bool              g_htDismiss      = false;
 static QuarterReportData g_htPendingData  = {};
 static double            g_lastHtAt       = -100.0;
@@ -1357,6 +1359,7 @@ static void TriggerHalftimeReport(const char* src) {
     pthread_mutex_lock(&g_wipeMutex);
     g_htPendingData = data;
     g_htPending     = true;
+    g_htDoneForGame = true;
     g_htDismiss     = false;
     g_eqPending     = false;
     g_eqDismiss     = true;
@@ -3056,7 +3059,7 @@ static uintptr_t hooked_HalfTimeStart() {
 }
 
 static void hooked_HalftimeMenuDraw(void* proc) {
-    if (kHideDefaultHalftime && g_ht.active) return;
+    if (kHideDefaultHalftime && g_cfg.halftime && (g_ht.active || g_htPending || g_htDoneForGame)) return;
     if (g_origHalftimeDraw) g_origHalftimeDraw(proc);
 }
 
@@ -3098,8 +3101,9 @@ static uintptr_t hooked_QuarterEnded(int quarter) {
         pthread_mutex_lock(&g_wipeMutex);
         g_sbToastPending = false;
         g_sbToastDismiss = true;
+        g_htDoneForGame  = false;
         pthread_mutex_unlock(&g_wipeMutex);
-        TriggerHalftimeReport("EVT_QuarterEnded_Q2");
+        // Wait for EVT_HalfTimeStart so players walk off smoothly first (matches default 2K20 timing)
     } else if (doEq) {
         LOGI("end_quarter trigger: Q%d (%d-%d)", q, eqData.away.score, eqData.home.score);
         pthread_mutex_lock(&g_wipeMutex);
@@ -3132,6 +3136,7 @@ static void HandleQuarterStartCommon(int quarter) {
     g_eqDismiss     = true;
     g_htPending      = false;
     g_htDismiss      = true;
+    if (quarter == 1 || quarter >= 3) g_htDoneForGame = false;
     g_sbToastPending = false;
     g_sbToastDismiss = true;
     g_tipOffDismiss = (quarter >= 2);
@@ -3383,8 +3388,15 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     }
     g_lineupDismiss = false;
     if (g_eqDismiss) EndQuarter_Dismiss();
-    if (g_eqPending && g_imguiInitialized) EndQuarter_Trigger(g_eqPendingData);
-    if (g_imguiInitialized) g_eqPending = false;
+    if (g_eqPending && g_imguiInitialized) {
+        if (!g_eqPendingData.isStart && g_wipe.active) {
+            g_eqWaitForWipe = true; // hold EOQ until Player Wipe finishes so it fills the bench huddle gap
+        } else {
+            EndQuarter_Trigger(g_eqPendingData);
+            g_eqPending = false;
+            g_eqWaitForWipe = false;
+        }
+    }
     g_eqDismiss = false;
     if (g_htDismiss) Halftime_Dismiss();
     if (g_htPending && g_imguiInitialized) { if (g_eq.active) EndQuarter_Dismiss(); Halftime_Trigger(g_htPendingData); }

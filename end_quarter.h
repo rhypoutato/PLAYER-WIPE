@@ -3,7 +3,7 @@
 // Include after starting_lineup.h (uses player_wipe.h textures/fonts + lineup_detail::Canvas).
 #include "starting_lineup.h"
 
-static constexpr double kEqMaxSec = 5.5; // auto-dismiss safety cap; also dismissed on EVT_QuarterStart
+static constexpr double kEqMaxSec = 10.0; // auto-dismiss safety cap; also dismissed on EVT_QuarterStart
 
 struct ReportPlayerLeader {
     char     firstName[32];
@@ -309,17 +309,17 @@ inline ImU32 LiftTextColor(ImU32 col) {
 inline void EndQuarter_Draw() {
     if (!g_eq.active) return;
     const double elapsed = ImGui::GetTime() - g_eq.start;
-    const double maxDur  = g_eq.data.isStart ? 5.8 : kEqMaxSec;
+    const double maxDur  = g_eq.data.isStart ? 5.5 : kEqMaxSec;
     if (elapsed < 0.0 || elapsed >= maxDur) { g_eq.active = false; return; }
 
-    const double inDur   = g_eq.data.isStart ? 0.18 : 0.30;
-    const double outDur  = g_eq.data.isStart ? 0.18 : 0.25;
+    const double inDur  = 0.22;
+    const double outDur = 0.22;
     const float inT   = std::min(static_cast<float>(elapsed / inDur), 1.0f);
     const float outT  = std::min(static_cast<float>((maxDur - elapsed) / outDur), 1.0f);
     const float eIn   = wipe_detail::EaseOutCubic(inT);
     const float eOut  = (outT < 1.0f) ? (1.0f - wipe_detail::EaseInCubic(1.0f - outT)) : 1.0f;
     const float alpha = std::max(0.0f, std::min(eIn, eOut));
-    const float slide = (1.0f - eIn) * 140.0f + (1.0f - eOut) * 90.0f;
+    const float slideX = (1.0f - eIn) * -28.0f + (1.0f - eOut) * -18.0f;
 
     if (!g_eqTex.loaded) {
         g_eqTex.loaded   = true;
@@ -330,207 +330,108 @@ inline void EndQuarter_Draw() {
     }
 
     const ImVec2 sz = ImGui::GetIO().DisplaySize;
-    lineup_detail::Canvas c;
-    c.dl    = ImGui::GetForegroundDrawList();
-    c.font  = g_wipeNarrowFont ? g_wipeNarrowFont : ImGui::GetFont();
-    c.s     = std::min(sz.x / 1344.0f, sz.y / 756.0f);
-    c.ox    = (sz.x - 1344.0f * c.s) * 0.5f;
-    c.oy    = (sz.y - 756.0f * c.s) * 0.5f;
-    c.alpha = alpha;
+    const float u = std::clamp(sz.y / 720.0f, 0.55f, 2.0f);
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    ImFont* fLbl = g_sbCondFont ? g_sbCondFont : (g_wipeNarrowFont ? g_wipeNarrowFont : ImGui::GetFont());
+    ImFont* fNum = g_sbWideFont ? g_sbWideFont : (g_wipeDigitFont ? g_wipeDigitFont : fLbl);
 
-    lineup_detail::Canvas big = c;
-    if (g_wipeNameFont) big.font = g_wipeNameFont;
-    lineup_detail::Canvas hud = c;
-    hud.font = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : c.font;
-    lineup_detail::Canvas dig = c;
-    dig.font = g_wipeDigitFont ? g_wipeDigitFont : hud.font;
+    auto A = [alpha](ImU32 col) -> ImU32 {
+        const int a = static_cast<int>(((col >> IM_COL32_A_SHIFT) & 0xFF) * alpha);
+        return (col & 0x00FFFFFFu) | (static_cast<ImU32>(std::clamp(a, 0, 255)) << IM_COL32_A_SHIFT);
+    };
+    auto ScaleCol = [](ImU32 col, float k) -> ImU32 {
+        const int r = std::clamp(static_cast<int>(((col >> IM_COL32_R_SHIFT) & 0xFF) * k), 0, 255);
+        const int g = std::clamp(static_cast<int>(((col >> IM_COL32_G_SHIFT) & 0xFF) * k), 0, 255);
+        const int b = std::clamp(static_cast<int>(((col >> IM_COL32_B_SHIFT) & 0xFF) * k), 0, 255);
+        return IM_COL32(r, g, b, (col >> IM_COL32_A_SHIFT) & 0xFF);
+    };
+    auto DrawCentered = [&](ImFont* f, float cx, float cy, float fsz, ImU32 col, const char* txt) {
+        const ImVec2 ts = f->CalcTextSizeA(fsz, 10000.0f, 0.0f, txt);
+        dl->AddText(f, fsz, ImVec2(cx - ts.x * 0.5f, cy - ts.y * 0.5f), A(col), txt);
+    };
 
     const QuarterReportData& d = g_eq.data;
     ImU32 awayCol = 0, homeCol = 0;
     report_detail::PickTeamColors(d.away, d.home, awayCol, homeCol);
-    // Pick vibrant team colors (avoid black/near-black primary like POR/BKN washing out wings)
-    ImU32 aBase = (awayCol && lineup_detail::Luma(awayCol) >= 42.0f) ? awayCol
-                : ((d.away.primary && lineup_detail::Luma(d.away.primary) >= 42.0f) ? d.away.primary
-                : IM_COL32(85, 37, 130, 255));
-    auto validWingCol = [](ImU32 c) -> bool {
-        if (!c) return false;
-        const float l = lineup_detail::Luma(c);
-        return (l >= 42.0f && l <= 205.0f);
-    };
-    // Fixed 30-team primary broadcast color overrides jersey tint (e.g. GSW always royal blue, TOR always red)
-    const ImU32 aFixed = report_detail::LookupTeamMainColor(d.away.logoKey, d.away.teamName);
-    const ImU32 hFixed = report_detail::LookupTeamMainColor(d.home.logoKey, d.home.teamName);
-    aBase = aFixed ? aFixed : (validWingCol(awayCol) ? awayCol
-          : (validWingCol(d.away.primary) ? d.away.primary : IM_COL32(28, 76, 178, 255)));
-    ImU32 hBase = hFixed ? hFixed : (validWingCol(homeCol) ? homeCol
-                : (validWingCol(d.home.primary) ? d.home.primary : IM_COL32(204, 34, 46, 255)));
-    const ImU32 kWhite  = IM_COL32(255, 255, 255, 255);
-    const ImU32 kCyan   = IM_COL32(42, 212, 248, 255);
-    const ImU32 kRed2K  = IM_COL32(232, 42, 46, 255);
-    const ImU32 kInk    = IM_COL32(16, 18, 24, 255);
+    const ImU32 aCol = (awayCol && lineup_detail::Luma(awayCol) >= 34.0f) ? awayCol : IM_COL32(42, 82, 138, 255);
+    const ImU32 hCol = (homeCol && lineup_detail::Luma(homeCol) >= 34.0f) ? homeCol : IM_COL32(148, 36, 52, 255);
 
-    // Option B floating centered rectangle container (NOT full-screen) with clean bottom gap
-    // Raise isStart slightly higher so it covers the stock START OF 2ND QTR bar top-to-bottom
-    const float mL     = 92.0f;
-    const float mR     = 1252.0f;
-    const float yLift  = d.isStart ? 36.0f : 0.0f;
-    const float barTop = 550.0f - yLift + slide;
-    const float subTop = 668.0f - yLift + slide;
-    const float barBot = 722.0f - yLift + slide; // slightly taller footer for +40% readable bottom text
-    const float midX   = 672.0f;
-    const float midY   = (barTop + subTop) * 0.5f;
-    const float cardR  = 10.0f * c.s;
+    // Compact metallic-slate corner box (1000030010.png style) — bottom-left anchor
+    const float cardW = 248.0f * u;
+    const float hdrH  = 29.0f * u;
+    const float bodyH = 122.0f * u;
+    const float cardH = hdrH + bodyH;
+    const float x0    = std::floor(30.0f * u + slideX * u);
+    const float y0    = std::floor(sz.y - 28.0f * u - cardH);
+    const float x1    = x0 + cardW;
+    const float y1    = y0 + cardH;
+    const float midX  = x0 + cardW * 0.5f;
 
-    // Soft floating drop shadow under rectangle container
-    c.dl->AddRectFilled(c.P(mL - 4.0f, barTop + 8.0f), c.P(mR + 4.0f, barBot + 10.0f),
-                        c.C(IM_COL32(0, 0, 0, 145)), cardR + 2.0f * c.s);
+    // Grounded soft shadow
+    dl->AddRectFilled(ImVec2(x0 + 3.0f * u, y0 + 5.0f * u), ImVec2(x1 + 3.0f * u, y1 + 5.0f * u),
+                      A(IM_COL32(0, 0, 0, 140)), 3.0f * u);
 
-    // Variant 1 — Gradient Color wings: bright team primary fading into deeper shade toward center shield
-    auto darkenCol = [](ImU32 col, float k) -> ImU32 {
-        const int r = static_cast<int>(((col >> IM_COL32_R_SHIFT) & 0xFF) * k);
-        const int g = static_cast<int>(((col >> IM_COL32_G_SHIFT) & 0xFF) * k);
-        const int b = static_cast<int>(((col >> IM_COL32_B_SHIFT) & 0xFF) * k);
-        return IM_COL32(std::clamp(r, 0, 255), std::clamp(g, 0, 255), std::clamp(b, 0, 255), 255);
-    };
-    // Refined broadcast gradient: rich team color fading smoothly into deep obsidian-charcoal (no muddy brown/grey)
-    auto mixObs = [](ImU32 col, float t) -> ImU32 {
-        const float r = ((col >> IM_COL32_R_SHIFT) & 0xFF) * (1.0f - t) + 18.0f * t;
-        const float g = ((col >> IM_COL32_G_SHIFT) & 0xFF) * (1.0f - t) + 22.0f * t;
-        const float b = ((col >> IM_COL32_B_SHIFT) & 0xFF) * (1.0f - t) + 32.0f * t;
-        return IM_COL32(std::clamp(static_cast<int>(r), 0, 255),
-                        std::clamp(static_cast<int>(g), 0, 255),
-                        std::clamp(static_cast<int>(b), 0, 255), 255);
-    };
-    const ImU32 aMid = mixObs(aBase, 0.68f);
-    const ImU32 hMid = mixObs(hBase, 0.68f);
+    // Metallic top header bar ("END OF 1ST QTR" / "START OF 2ND QTR")
+    dl->AddRectFilledMultiColor(
+        ImVec2(x0, y0), ImVec2(x1, y0 + hdrH),
+        A(IM_COL32(168, 174, 184, 248)), A(IM_COL32(198, 204, 212, 248)),
+        A(IM_COL32(118, 124, 134, 248)), A(IM_COL32(104, 110, 120, 248))
+    );
 
-    c.dl->AddRectFilledMultiColor(
-        c.P(mL, barTop), c.P(midX, subTop),
-        c.C(aBase), c.C(aMid), c.C(mixObs(aBase, 0.80f)), c.C(darkenCol(aBase, 0.76f)));
-    c.dl->AddRectFilledMultiColor(
-        c.P(midX, barTop), c.P(mR, subTop),
-        c.C(hMid), c.C(hBase), c.C(darkenCol(hBase, 0.76f)), c.C(mixObs(hBase, 0.80f)));
-
-    // Proper alpha-preserving subtle diagonal accent facets (NO solid white glare bug)
-    const ImVec2 lFacet[4] = { c.P(mL + 10.0f, barTop + 2.0f), c.P(mL + 120.0f, barTop + 2.0f),
-                               c.P(mL + 52.0f, subTop), c.P(mL + 2.0f, subTop) };
-    const ImVec2 rFacet[4] = { c.P(mR - 120.0f, barTop + 2.0f), c.P(mR - 10.0f, barTop + 2.0f),
-                               c.P(mR - 2.0f, subTop), c.P(mR - 52.0f, subTop) };
-    c.dl->AddConvexPolyFilled(lFacet, 4, wipe_detail::WithAlpha(kWhite, alpha * 0.10f));
-    c.dl->AddConvexPolyFilled(rFacet, 4, wipe_detail::WithAlpha(kWhite, alpha * 0.10f));
-
-    // Slim dark rounded footer bar inside floating rectangle (clean gap from screen bottom)
-    c.dl->AddRectFilled(c.P(mL, subTop), c.P(mR, barBot),
-                        c.C(IM_COL32(14, 16, 23, 250)), cardR, ImDrawFlags_RoundCornersBottom);
-    c.dl->AddLine(c.P(mL, subTop), c.P(mR, subTop), c.C(kWhite, 0.14f), 1.0f * c.s);
-    c.dl->AddRect(c.P(mL, barTop), c.P(mR, barBot), c.C(kWhite, 0.16f), cardR, 0, 1.0f * c.s);
-
-    // Dark brushed-graphite center trapezoid shield with Option B glowing cyan top accent rim
-    const float shTopW = 304.0f, shBotW = 248.0f;
-    const float shTop  = barTop - 16.0f;
-    const float shBot  = subTop + 10.0f;
-    const ImVec2 shOut[4] = {
-        c.P(midX - shTopW * 0.5f - 4.0f, shTop - 3.0f), c.P(midX + shTopW * 0.5f + 4.0f, shTop - 3.0f),
-        c.P(midX + shBotW * 0.5f + 3.0f, shBot + 3.0f), c.P(midX - shBotW * 0.5f - 3.0f, shBot + 3.0f)
-    };
-    const ImVec2 shIn[4] = {
-        c.P(midX - shTopW * 0.5f, shTop), c.P(midX + shTopW * 0.5f, shTop),
-        c.P(midX + shBotW * 0.5f, shBot), c.P(midX - shBotW * 0.5f, shBot)
-    };
-    c.dl->AddConvexPolyFilled(shOut, 4, c.C(IM_COL32(0, 0, 0, 155)));
-    c.dl->AddConvexPolyFilled(shIn, 4, c.C(IM_COL32(20, 23, 30, 255)));
-    c.dl->AddPolyline(shIn, 4, c.C(kWhite, 0.18f), ImDrawFlags_Closed, 1.0f * c.s);
-    // Refined brushed-silver/gold accent rim along top of center shield (matches 2K27 palette)
-    c.dl->AddLine(c.P(midX - shTopW * 0.5f + 4.0f, shTop + 1.0f),
-                  c.P(midX + shTopW * 0.5f - 4.0f, shTop + 1.0f), c.C(IM_COL32(236, 240, 248, 255), 0.72f), 2.0f * c.s);
-    c.dl->AddLine(c.P(midX - shTopW * 0.5f + 16.0f, shTop + 4.0f),
-                  c.P(midX + shTopW * 0.5f - 16.0f, shTop + 4.0f), c.C(IM_COL32(255, 210, 96, 255), 0.34f), 1.4f * c.s);
-
-    // Real game-ready 2k27.png lockup (with fallback to NBA mark + red/white 2K27 text)
-    if (g_eqTex.logo2k27.id != 0 && g_eqTex.logo2k27.h > 0) {
-        report_detail::Draw2K27Image(c.dl, g_eqTex.logo2k27,
-                                     c.P(midX, shTop + 44.0f), 226.0f * c.s, 72.0f * c.s, alpha);
+    char hdr[48];
+    const int q = std::max(1, d.quarter);
+    static const char* kOrd[4] = { "1ST", "2ND", "3RD", "4TH" };
+    if (d.isStart) {
+        if (q <= 4) std::snprintf(hdr, sizeof(hdr), "START OF %s QTR", kOrd[q - 1]);
+        else        std::snprintf(hdr, sizeof(hdr), "START OF OT%d", q - 4);
     } else {
-        const float lkY = shTop + 16.0f;
-        if (g_eqTex.nba.id != 0) {
-            const float nbaH = 54.0f * c.s;
-            wipe_detail::DrawLogo(c.dl, g_eqTex.nba, c.P(midX - 84.0f, shTop + 44.0f).x,
-                                  c.P(midX - 84.0f, shTop + 44.0f).y, nbaH, alpha);
-            big.Text("2K", midX - 2.0f, lkY, 60.0f, 0.2f, kRed2K, 1.0f, 84.0f, true);
-            big.Text("27", midX + 2.0f, lkY, 60.0f, 0.2f, kWhite, 0.0f, 84.0f, true);
-        } else {
-            big.Text("2K", midX - 2.0f, lkY, 62.0f, 0.2f, kRed2K, 1.0f, 88.0f, true);
-            big.Text("27", midX + 2.0f, lkY, 62.0f, 0.2f, kWhite, 0.0f, 88.0f, true);
+        if (q < 4)       std::snprintf(hdr, sizeof(hdr), "END OF %s QTR", kOrd[q - 1]);
+        else if (q == 4) std::snprintf(hdr, sizeof(hdr), "FINAL");
+        else             std::snprintf(hdr, sizeof(hdr), "END OF OT%d", q - 4);
+    }
+    DrawCentered(fLbl, midX, y0 + hdrH * 0.5f, 16.5f * u, IM_COL32(14, 17, 22, 255), hdr);
+
+    // Split two-team slate body
+    const float by0 = y0 + hdrH;
+    dl->AddRectFilledMultiColor(
+        ImVec2(x0, by0), ImVec2(midX, y1),
+        A(ScaleCol(aCol, 0.55f)), A(IM_COL32(28, 32, 40, 245)),
+        A(IM_COL32(12, 14, 18, 250)), A(ScaleCol(aCol, 0.30f))
+    );
+    dl->AddRectFilledMultiColor(
+        ImVec2(midX, by0), ImVec2(x1, y1),
+        A(IM_COL32(28, 32, 40, 245)), A(ScaleCol(hCol, 0.55f)),
+        A(ScaleCol(hCol, 0.30f)), A(IM_COL32(12, 14, 18, 250))
+    );
+
+    // Crisp hairline divider & outer frame
+    dl->AddLine(ImVec2(midX, by0 + 8.0f * u), ImVec2(midX, y1 - 8.0f * u), A(IM_COL32(255, 255, 255, 58)), 1.0f * u);
+    dl->AddLine(ImVec2(x0, by0), ImVec2(x1, by0), A(IM_COL32(255, 255, 255, 110)), 1.2f * u);
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), A(IM_COL32(220, 226, 236, 170)), 2.0f * u, 0, 1.4f * u);
+
+    // Draw both teams: circular badge + logo + ABBREV + bold score
+    auto DrawSide = [&](float cx, const ReportTeamStats& tm, const CachedTexture& logo, ImU32 tCol) {
+        const float ringCy = by0 + 44.0f * u;
+        const float rOuter = 30.0f * u;
+        dl->AddCircleFilled(ImVec2(cx, ringCy), rOuter, A(IM_COL32(14, 17, 24, 210)), 32);
+        dl->AddCircle(ImVec2(cx, ringCy), rOuter, A(ScaleCol(tCol, 1.15f)), 32, 2.0f * u);
+        if (logo.id != 0 && logo.w > 0 && logo.h > 0) {
+            const float maxD = 50.0f * u;
+            const float asp = static_cast<float>(logo.w) / static_cast<float>(logo.h);
+            float lw = maxD, lh = maxD / asp;
+            if (lh > maxD) { lh = maxD; lw = maxD * asp; }
+            dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(logo.id)),
+                         ImVec2(cx - lw * 0.5f, ringCy - lh * 0.5f),
+                         ImVec2(cx + lw * 0.5f, ringCy + lh * 0.5f),
+                         ImVec2(0, 0), ImVec2(1, 1), A(IM_COL32(255, 255, 255, 255)));
         }
-    }
-
-    // Wider cyan-trimmed dark pill with BIG bold END OF 1ST / START OF 2ND
-    const bool tied = (d.away.score == d.home.score);
-    const char* qTxt = report_detail::QuarterLabel(d.quarter, d.isStart, tied);
-    const float qPillW = 228.0f, qPillH = 44.0f, qPillY = shBot - 52.0f;
-    c.dl->AddRectFilled(c.P(midX - qPillW * 0.5f, qPillY), c.P(midX + qPillW * 0.5f, qPillY + qPillH),
-                        c.C(IM_COL32(12, 16, 24, 248)), 22.0f * c.s);
-    c.dl->AddRect(c.P(midX - qPillW * 0.5f, qPillY), c.P(midX + qPillW * 0.5f, qPillY + qPillH),
-                  c.C(IM_COL32(236, 240, 248, 255), 0.45f), 22.0f * c.s, 0, 1.2f * c.s);
-    big.Text(qTxt, midX, qPillY + 5.0f, 34.0f, 1.0f, kWhite, 0.5f, qPillW - 16.0f, true);
-
-    // Bold upright condensed mascot names + giant crisp scores
-    char awayScoreStr[12], homeScoreStr[12], awayMascot[32], homeMascot[32];
-    std::snprintf(awayScoreStr, sizeof(awayScoreStr), "%d", d.away.score);
-    std::snprintf(homeScoreStr, sizeof(homeScoreStr), "%d", d.home.score);
-    report_detail::MakeMascot(d.away.teamName, d.away.logoKey, awayMascot, sizeof(awayMascot));
-    report_detail::MakeMascot(d.home.teamName, d.home.logoKey, homeMascot, sizeof(homeMascot));
-
-    const ImU32 aLabelCol = (lineup_detail::Luma(aBase) > 180.0f) ? kInk : kWhite;
-    const ImU32 hLabelCol = (lineup_detail::Luma(hBase) > 180.0f) ? kInk : kWhite;
-    // Soft single drop shadow + mirror-aligned mascots hugging each score symmetrically
-    auto drawSoftMascot = [&](const char* s, float x, float y, ImU32 fillCol, float align) {
-        const ImU32 shCol = (fillCol == kInk)
-            ? wipe_detail::WithAlpha(kWhite, alpha * 0.42f)
-            : IM_COL32(8, 10, 14, static_cast<int>(alpha * 120.0f));
-        big.Text(s, x + 1.6f, y + 1.8f, 54.0f, 1.2f, shCol, align, 212.0f, false);
-        big.Text(s, x,        y,        54.0f, 1.2f, fillCol, align, 212.0f, false);
+        char abBuf[12], scBuf[12];
+        std::snprintf(abBuf, sizeof(abBuf), "%s", tm.abbrev[0] ? tm.abbrev : "TM");
+        std::snprintf(scBuf, sizeof(scBuf), "%d", tm.score);
+        DrawCentered(fLbl, cx, by0 + 86.0f * u, 16.0f * u, IM_COL32(214, 222, 234, 255), abBuf);
+        DrawCentered(fNum, cx, by0 + 106.0f * u, 28.0f * u, IM_COL32(252, 253, 255, 255), scBuf);
     };
-    drawSoftMascot(awayMascot, 404.0f, midY - 21.0f, aLabelCol, 1.0f);
-    dig.Text(awayScoreStr, 466.0f, midY - 38.0f, 88.0f, 0.0f, kWhite, 0.5f, 120.0f, true);
 
-    dig.Text(homeScoreStr, 878.0f, midY - 38.0f, 88.0f, 0.0f, kWhite, 0.5f, 120.0f, true);
-    drawSoftMascot(homeMascot, 940.0f, midY - 21.0f, hLabelCol, 0.0f);
-
-    // Bottom footer strip: left leader + clean Q1-Q4 line score + right leader
-    const float subMidY = (subTop + barBot) * 0.5f;
-    const float subTxtY = subMidY - 12.0f;
-
-    if (d.away.leader.valid) {
-        char buf[80];
-        report_detail::FormatLeaderLine(d.away.leader, buf, sizeof(buf));
-        hud.Text(buf, mL + 110.0f, subTxtY, 23.0f, 0.3f, kWhite, 0.0f, 320.0f, false);
-    }
-    if (d.home.leader.valid) {
-        char buf[80];
-        report_detail::FormatLeaderLine(d.home.leader, buf, sizeof(buf));
-        hud.Text(buf, mR - 110.0f, subTxtY, 23.0f, 0.3f, kWhite, 1.0f, 320.0f, false);
-    }
-
-    char qLine[128] = "";
-    char seg[32];
-    for (int i = 0; i < 4; ++i) {
-        if (i > 0) std::strncat(qLine, "  |  ", sizeof(qLine) - std::strlen(qLine) - 1);
-        if (d.qFilled[i]) std::snprintf(seg, sizeof(seg), " Q%d: %d-%d ", i + 1, d.qAway[i], d.qHome[i]);
-        else              std::snprintf(seg, sizeof(seg), "Q%d: --", i + 1);
-        std::strncat(qLine, seg, sizeof(qLine) - std::strlen(qLine) - 1);
-    }
-    hud.Text(qLine, midX, subTxtY, 23.0f, 0.4f, IM_COL32(236, 240, 248, 255), 0.5f, 470.0f, true);
-
-    // Much bigger overlapping 3D team logos, auto-equalized visually, ZERO black circle behind them
-    const float visLogoSz = 188.0f * c.s;
-    const float logoY     = midY - 12.0f;
-    if (g_eqTex.awayLogo.id != 0) {
-        const ImVec2 lp = c.P(mL + 28.0f, logoY);
-        wipe_detail::DrawLogoNormalized(c.dl, g_eqTex.awayLogo, lp.x, lp.y, visLogoSz, alpha);
-    }
-    if (g_eqTex.homeLogo.id != 0) {
-        const ImVec2 rp = c.P(mR - 28.0f, logoY);
-        wipe_detail::DrawLogoNormalized(c.dl, g_eqTex.homeLogo, rp.x, rp.y, visLogoSz, alpha);
-    }
+    DrawSide(x0 + cardW * 0.25f, d.away, g_eqTex.awayLogo, aCol);
+    DrawSide(x0 + cardW * 0.75f, d.home, g_eqTex.homeLogo, hCol);
 }
