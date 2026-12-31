@@ -51,7 +51,9 @@ struct SbPlayerSlot {
     int      reb;
     int      ast;
     int      fgm;
+    int      fga;
     int      tpm;
+    int      tpa;
     int      ftm;
     int      plusMinus;
     bool     valid;
@@ -842,11 +844,12 @@ inline void Scorebug_TriggerBio(bool isAway, const SbPlayerSlot& p, double dur =
     g_sb.drawerDur   = dur;
 }
 
-inline void Scorebug_TriggerViolToast(const char* callName, double dur = 3.0) {
+inline void Scorebug_TriggerViolToast(const char* callName, double dur = 3.0, int side = 0) {
     if (!callName || !callName[0]) return;
     g_sb.toastActive  = true;
     g_sb.toastIsFoul  = false;
     g_sb.toastInBonus = false;
+    g_sb.toastSide    = side;
     g_sb.toastStart   = ImGui::GetTime();
     g_sb.toastDur     = std::max(1.5, dur);
     std::snprintf(g_sb.toastLabel, sizeof(g_sb.toastLabel), "%s", callName);
@@ -858,11 +861,12 @@ inline void Scorebug_TriggerViolToast(const char* callName, double dur = 3.0) {
 
 inline void Scorebug_TriggerFoulToast(const char* callName, const char* badge,
                                       const SbPlayerSlot& player, int pf, int tf,
-                                      bool inBonus, ImU32 teamPrimaryCol, double dur = 3.6) {
+                                      bool inBonus, ImU32 teamPrimaryCol, double dur = 3.6, int side = 0) {
     if (!callName || !callName[0]) return;
     g_sb.toastActive  = true;
     g_sb.toastIsFoul  = true;
     g_sb.toastInBonus = inBonus;
+    g_sb.toastSide    = side;
     g_sb.toastStart   = ImGui::GetTime();
     g_sb.toastDur     = std::max(1.8, dur);
     std::snprintf(g_sb.toastLabel, sizeof(g_sb.toastLabel), "%s", callName);
@@ -2619,9 +2623,15 @@ inline void Scorebug_DrawNBCV2(ImDrawList* dl, float sw, float sh, double now,
         std::snprintf(hdr, sizeof(hdr), "%s / %s", tm.abbrev, g_sb.bioPlayer.lastName[0] ? g_sb.bioPlayer.lastName : g_sb.bioPlayer.firstName);
         for (int i = 0; hdr[i]; ++i) hdr[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(hdr[i])));
         std::snprintf(vPts, sizeof(vPts), "%d", std::max(0, g_sb.bioPlayer.pts));
-        std::snprintf(vFg, sizeof(vFg), "%d", std::max(0, g_sb.bioPlayer.fgm));
-        std::snprintf(vTp, sizeof(vTp), "%d", std::max(0, g_sb.bioPlayer.tpm));
-        const char* hdrs[3] = { "PTS", "FGM", "3PM" };
+        const int bFgm = std::max(0, g_sb.bioPlayer.fgm);
+        const int bFga = std::max(0, g_sb.bioPlayer.fga);
+        const int bTpm = std::max(0, g_sb.bioPlayer.tpm);
+        const int bTpa = std::max(0, g_sb.bioPlayer.tpa);
+        if (bFga > 0 || bFgm == 0) std::snprintf(vFg, sizeof(vFg), "%d/%d", bFgm, std::max(bFgm, bFga));
+        else                       std::snprintf(vFg, sizeof(vFg), "%d", bFgm);
+        if (bTpa > 0 || bTpm == 0) std::snprintf(vTp, sizeof(vTp), "%d/%d", bTpm, std::max(bTpm, bTpa));
+        else                       std::snprintf(vTp, sizeof(vTp), "%d", bTpm);
+        const char* hdrs[3] = { "PTS", "FG", "3PT" };
         const char* vals[3] = { vPts, vFg, vTp };
         NbcV2_DrawSideFlyout(dl, x0, x1, yTeam, yClk, onLeft, tCol, scale, condFont, wideFont,
                              hdr, nullptr, true, hdrs, vals);

@@ -89,6 +89,8 @@ static GetStatInt_t     g_getTo          = nullptr;
 static GetStatInt_t     g_getFgm         = nullptr;
 static GetStatInt_t     g_get3pm         = nullptr;
 static GetStatInt_t     g_getFtm         = nullptr;
+using GetPlayerStatFloat_t = float (*)(const void*, int, int, int);
+static GetPlayerStatFloat_t g_statGetPlayerStat = nullptr;
 using GetStatIntPeriod_t = int (*)(const void*, int);
 static GetStatInt_t       g_getPm          = nullptr;
 static GetStatIntPeriod_t g_getAiPm        = nullptr;
@@ -680,6 +682,7 @@ static char         g_sbToastBadge[12]  = "PF";
 static double       g_sbToastDur        = 3.2;
 static int          g_sbToastPF         = -1;
 static int          g_sbToastTF         = -1;
+static int          g_sbToastSide       = 0; // 0=infer from color, 1=away(left), 2=home(right)
 static ImU32        g_sbToastTeamCol    = IM_COL32(0, 119, 192, 255);
 static SbPlayerSlot g_sbToastPlayer     = {};
 static bool         g_sbTimeoutDismiss = false;
@@ -1402,6 +1405,12 @@ static void FillSbPlayerSlot(const void* pd, SbPlayerSlot& out) {
     out.fgm = g_getFgm ? std::max(0, g_getFgm(pd)) : 0;
     out.tpm = g_get3pm ? std::max(0, g_get3pm(pd)) : 0;
     out.ftm = g_getFtm ? std::max(0, g_getFtm(pd)) : 0;
+    if (g_statGetPlayerStat) {
+        const float fgaRaw = g_statGetPlayerStat(pd, 0x4, 0, 0);
+        const float tpaRaw = g_statGetPlayerStat(pd, 0x8, 0, 0);
+        if (fgaRaw >= 0.0f && fgaRaw < 200.0f) out.fga = std::max(out.fgm, static_cast<int>(fgaRaw + 0.5f));
+        if (tpaRaw >= 0.0f && tpaRaw < 200.0f) out.tpa = std::max(out.tpm, static_cast<int>(tpaRaw + 0.5f));
+    }
     { const int pmRaw = g_getPm ? g_getPm(pd) : 0; const int maxPm = (g_sb.away.score + g_sb.home.score > 0) ? (g_sb.away.score + g_sb.home.score) : 80; out.plusMinus = (pmRaw >= -maxPm && pmRaw <= maxPm) ? pmRaw : 0; }
     out.valid = true;
 }
@@ -1735,6 +1744,7 @@ static void QueueSbViolToast(const char* callName, double dur) {
     g_sbToastDur      = dur;
     g_sbToastPF       = -1;
     g_sbToastTF       = -1;
+    g_sbToastSide     = 0;
     g_sbToastPlayer   = {};
     pthread_mutex_unlock(&g_wipeMutex);
 }
@@ -1858,6 +1868,7 @@ static void QueueSbFoulToast(const char* callName, const char* badge, void* foul
     g_sbToastDur     = dur;
     g_sbToastPF      = pf;
     g_sbToastTF      = tf;
+    g_sbToastSide    = (knownTeam || awayInc || homeInc) ? (isAway ? 1 : 2) : 0;
     g_sbToastTeamCol = teamCol;
     g_sbToastPlayer  = slot;
     pthread_mutex_unlock(&g_wipeMutex);
@@ -3361,6 +3372,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     const double sbTDur          = g_sbToastDur;
     const int sbTPF              = g_sbToastPF;
     const int sbTTF              = g_sbToastTF;
+    const int sbTSide            = g_sbToastSide;
     const ImU32 sbTCol           = g_sbToastTeamCol;
     const SbPlayerSlot sbTPlayer = g_sbToastPlayer;
     g_sbToastPending = false;
@@ -3475,8 +3487,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     }
             if (doSbPill) Scorebug_TriggerPill(sbPMode, sbPTxt, sbPDur);
             if (doSbToast) {
-                if (sbTIsFoul) Scorebug_TriggerFoulToast(sbTLabel, sbTBadge, sbTPlayer, sbTPF, sbTTF, sbTInBonus, sbTCol, sbTDur);
-                else           Scorebug_TriggerViolToast(sbTLabel, sbTDur);
+                if (sbTIsFoul) Scorebug_TriggerFoulToast(sbTLabel, sbTBadge, sbTPlayer, sbTPF, sbTTF, sbTInBonus, sbTCol, sbTDur, sbTSide);
+                else           Scorebug_TriggerViolToast(sbTLabel, sbTDur, sbTSide);
             }
             // Tighten polling in the final 5 seconds so shot clock stays responsive with zero lag
             const bool scUrgent = g_sb.hasShotClock && g_sb.shotClock <= 5;
@@ -4221,6 +4233,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_getFgm         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z43BoxScoreMenu_InGame_GetPlayerFieldGoalsMadePK10PLAYERDATA"));
             g_get3pm         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z48BoxScoreMenu_InGame_GetPlayerThreePointShotsMadePK10PLAYERDATA"));
             g_getFtm         = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z43BoxScoreMenu_InGame_GetPlayerFreeThrowsMadePK10PLAYERDATA"));
+            g_statGetPlayerStat = reinterpret_cast<GetPlayerStatFloat_t>(dlsym(h, "_Z18Stat_GetPlayerStatPK10PLAYERDATA9STAT_STAT9STAT_TIMEi"));
             g_getPm          = reinterpret_cast<GetStatInt_t>(dlsym(h, "_Z38BoxScoreMenu_InGame_GetPlayerPlusMinusPK10PLAYERDATA"));
             g_getAiPm        = reinterpret_cast<GetStatIntPeriod_t>(dlsym(h, "_Z24AI_PlayerStats_PlusMinusP10PLAYERDATAi"));
             g_getTeamPlayer  = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z18TeamData_GetPlayerPK8TEAMDATAi"));
