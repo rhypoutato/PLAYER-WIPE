@@ -2741,8 +2741,27 @@ static bool IsCreditsWideStr(const wchar_t* s) {
     return s[7] == 0;
 }
 
+// Temporary: records why the CREDITS rename does or does not fire.
+static void RenameDiag(const char* msg, const wchar_t* s) {
+    static int left = 40;
+    if (left <= 0) return;
+    FILE* fp = std::fopen("/sdcard/Download/pwipe_rename.txt", "a");
+    if (!fp) return;
+    --left;
+    std::fprintf(fp, "%s [", msg);
+    for (int i = 0; s && i < 48 && s[i]; ++i) std::fprintf(fp, "%04x ", static_cast<unsigned>(s[i]));
+    std::fprintf(fp, "]\n");
+    std::fclose(fp);
+}
+
 static const wchar_t* hooked_VcLocalizeGetString(void* self, uint32_t crc) {
     const wchar_t* res = g_origVcLocalizeGetString ? g_origVcLocalizeGetString(self, crc) : nullptr;
+    for (int i = 0; res && i < 48 && res[i]; ++i) {
+        if ((res[i] | 0x20) == L'c' && (res[i + 1] | 0x20) == L'r' && (res[i + 2] | 0x20) == L'e' && (res[i + 3] | 0x20) == L'd') {
+            RenameDiag("seen", res);
+            break;
+        }
+    }
     if (res && IsCreditsWideStr(res)) {
         return L"PATATAS MODS";
     }
@@ -2762,6 +2781,7 @@ static void InstallCreditsRenameHook(uintptr_t gameBase) {
     g_origVcLocalizeGetString = reinterpret_cast<VcLocalizeGetStringFn_t>(cur);
     *slot = reinterpret_cast<void*>(&hooked_VcLocalizeGetString);
     g_vcLocalizeHooked = true;
+    RenameDiag("hook installed", nullptr);
 }
 
 // ---- Native CREDITS host for PLAYER-WIPE 2K27 Hub (verified from pwipe_menu_slots.txt) ----

@@ -19,6 +19,7 @@ struct ModHubState {
     bool   cfgLoaded      = false;
     int    tab            = 0;      // 0 = SCOREBUG & HUD, 1 = PRESENTATION
     bool   touchDown      = false;
+    bool   downOnExit     = false;  // EXIT touch passes through to the game's BACK underneath
 };
 
 static ModHubState g_modHub;
@@ -89,7 +90,6 @@ struct HubLayout {
     float W, H, s;
     float topH;
     ImVec2 exitA, exitB;
-    ImVec2 doneA, doneB;
     ImVec2 tabA[2], tabB[2];
     float contentY0, contentY1;
     // Tab 0: Scorebug master + 5 indented theme rows + 3 HUD/menu rows
@@ -110,9 +110,6 @@ static inline HubLayout ModHub_ComputeLayout(float W, float H, const CfgT& cfg) 
 
     L.exitA = ImVec2(28.0f * s, 16.0f * s);
     L.exitB = ImVec2(150.0f * s, 60.0f * s);
-
-    L.doneA = ImVec2(W - 156.0f * s, 16.0f * s);
-    L.doneB = ImVec2(W - 28.0f * s, 60.0f * s);
 
     const float tabW = 224.0f * s;
     const float tabGap = 14.0f * s;
@@ -260,21 +257,22 @@ template <typename CfgT>
 static inline bool ModHub_HandleTouch(float x, float y, int action, CfgT& cfg) {
     if (!g_modHub.open) return false;
     ModHub_LoadCfg();
-    if (action == 0) {
-        g_modHub.touchDown = true;
-        return true;
-    }
-    if (action != 1 || !g_modHub.touchDown) return true;
-    g_modHub.touchDown = false;
-
     const ImVec2 dsz = ImGui::GetIO().DisplaySize;
     if (dsz.x <= 1.0f || dsz.y <= 1.0f) return true;
     const HubLayout L = ModHub_ComputeLayout(dsz.x, dsz.y, cfg);
+    const bool onExit = ModHub_Hit(x, y, L.exitA, L.exitB, 16.0f * L.s);
 
-    if (ModHub_Hit(x, y, L.exitA, L.exitB, 16.0f * L.s) ||
-        ModHub_Hit(x, y, L.doneA, L.doneB, 16.0f * L.s)) {
-        ModHub_RequestClose();
-        return true;
+    if (action == 0) {
+        g_modHub.touchDown = true;
+        g_modHub.downOnExit = onExit;
+        return !onExit;
+    }
+    if (action != 1 || !g_modHub.touchDown) return !g_modHub.downOnExit;
+    g_modHub.touchDown = false;
+
+    if (g_modHub.downOnExit) {
+        if (onExit) ModHub_RequestClose();
+        return false;
     }
 
     for (int i = 0; i < 2; ++i) {
@@ -340,11 +338,6 @@ static inline void ModHub_Draw(const CfgT& cfg, ImFont* boldFont = nullptr, ImFo
     dl->AddRect(L.exitA, L.exitB, hub_col::kBorderHi, 8.0f * s, 0, 1.3f * s);
     ModHub_DrawTextCentered(dl, fH, (L.exitA.x + L.exitB.x) * 0.5f, (L.exitA.y + L.exitB.y) * 0.5f,
                             15.5f * s, hub_col::kText, "< EXIT");
-
-    // DONE pill
-    dl->AddRectFilled(L.doneA, L.doneB, hub_col::kCrimson, 8.0f * s);
-    ModHub_DrawTextCentered(dl, fH, (L.doneA.x + L.doneB.x) * 0.5f, (L.doneA.y + L.doneB.y) * 0.5f,
-                            16.0f * s, hub_col::kText, "DONE");
 
     // 2 clean Eurostile tabs
     static const char* kTabs[2] = { "SCOREBUG & HUD", "PRESENTATION" };
