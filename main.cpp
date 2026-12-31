@@ -647,6 +647,8 @@ static int               g_htAwayFga      = 0;
 static int               g_htHomeFga      = 0;
 static bool              g_htCachedValid  = false;
 static QuarterReportData g_htCachedData   = {};
+static bool              g_htDelayArmed   = false;
+static double            g_htDelayUntil   = 0.0;
 static bool              g_eqWaitForWipe  = false;
 static bool              g_htDismiss      = false;
 static QuarterReportData g_htPendingData  = {};
@@ -3089,15 +3091,29 @@ static uintptr_t hooked_GameEndedVoid() {
 
 static uintptr_t hooked_HalfTimeStart() {
     QuarterReportData snap{};
+    const double t = MonotonicNowSec();
     if (CaptureReportSnapshot(2, snap)) {
         snap.quarter = 2;
         snap.isStart = false;
         pthread_mutex_lock(&g_wipeMutex);
         g_htCachedData  = snap;
         g_htCachedValid = true;
+        // Show compact HALFTIME corner card immediately during walk-off
+        g_eqPendingData = snap;
+        g_eqPending     = true;
+        g_eqDismiss     = false;
+        g_lastEqAt      = t;
+        // Arm 2K27 Intro + Dual-Team Report right as the walk-off ends (+5.5s)
+        g_htDelayArmed  = true;
+        g_htDelayUntil  = t + 5.5;
+        g_htDoneForGame = true;
+        g_sbToastPending = false;
+        g_sbToastDismiss = true;
         pthread_mutex_unlock(&g_wipeMutex);
-        HtTrace("EVT_HalfTimeStart cached %d-%d", snap.away.score, snap.home.score);
-        LOGI("EVT_HalfTimeStart cached Q2 snapshot (%d-%d)", snap.away.score, snap.home.score);
+        HtTrace("EVT_HalfTimeStart %d-%d (card now, HT +5.5s)", snap.away.score, snap.home.score);
+        LOGI("EVT_HalfTimeStart (%d-%d): corner card now, HT intro at +5.5s", snap.away.score, snap.home.score);
+    } else {
+        HtTrace("EVT_HalfTimeStart snapshot FAILED");
     }
     const uintptr_t r = g_origHalfTimeStart ? g_origHalfTimeStart() : 0;
     return r;
@@ -3229,7 +3245,7 @@ static void HandleQuarterStartCommon(int quarter) {
     g_eqDismiss     = true;
     g_htPending      = false;
     g_htDismiss      = true;
-    if (quarter == 1 || quarter >= 3) { g_htDoneForGame = false; g_htMenuStarted = false; g_htCachedValid = false; }
+    if (quarter == 1 || quarter >= 3) { g_htDoneForGame = false; g_htMenuStarted = false; g_htCachedValid = false; g_htDelayArmed = false; }
     g_sbToastPending = false;
     g_sbToastDismiss = true;
     g_tipOffDismiss = (quarter >= 2);
@@ -3492,7 +3508,17 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         }
     }
     g_eqDismiss = false;
-    if (g_htDismiss) Halftime_Dismiss();
+    if (g_htDismiss) {
+        Halftime_Dismiss();
+        g_htDelayArmed = false;
+    }
+    if (g_htDelayArmed && g_imguiInitialized && monoNow >= g_htDelayUntil) {
+        g_htDelayArmed = false;
+        if (g_htCachedValid) {
+            g_htPendingData = g_htCachedData;
+            g_htPending     = true;
+        }
+    }
     if (g_htPending && g_imguiInitialized) {
         if (g_eq.active) EndQuarter_Dismiss();
         int aFga = 0, aTpa = 0, hFga = 0, hTpa = 0;
