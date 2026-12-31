@@ -339,16 +339,27 @@ inline void EndQuarter_Draw() {
         const int a = static_cast<int>(((col >> IM_COL32_A_SHIFT) & 0xFF) * alpha);
         return (col & 0x00FFFFFFu) | (static_cast<ImU32>(std::clamp(a, 0, 255)) << IM_COL32_A_SHIFT);
     };
+    auto ScaleCol = [](ImU32 col, float k) -> ImU32 {
+        const int r = std::clamp(static_cast<int>(((col >> IM_COL32_R_SHIFT) & 0xFF) * k), 0, 255);
+        const int g = std::clamp(static_cast<int>(((col >> IM_COL32_G_SHIFT) & 0xFF) * k), 0, 255);
+        const int b = std::clamp(static_cast<int>(((col >> IM_COL32_B_SHIFT) & 0xFF) * k), 0, 255);
+        return IM_COL32(r, g, b, (col >> IM_COL32_A_SHIFT) & 0xFF);
+    };
     auto DrawCentered = [&](ImFont* f, float cx, float cy, float fsz, ImU32 col, const char* txt) {
         const ImVec2 ts = f->CalcTextSizeA(fsz, 10000.0f, 0.0f, txt);
         dl->AddText(f, fsz, ImVec2(cx - ts.x * 0.5f, cy - ts.y * 0.5f), A(col), txt);
     };
 
     const QuarterReportData& d = g_eq.data;
+    ImU32 awayCol = 0, homeCol = 0;
+    report_detail::PickTeamColors(d.away, d.home, awayCol, homeCol);
+    const ImU32 aCol = (awayCol && lineup_detail::Luma(awayCol) >= 34.0f) ? awayCol : IM_COL32(42, 82, 138, 255);
+    const ImU32 hCol = (homeCol && lineup_detail::Luma(homeCol) >= 34.0f) ? homeCol : IM_COL32(148, 36, 52, 255);
+
     // Compact metallic-slate corner box (1000030010.png style) — bottom-left anchor
     const float cardW = 248.0f * u;
-    const float hdrH  = 40.0f * u;
-    const float bodyH = 134.0f * u;
+    const float hdrH  = 29.0f * u;
+    const float bodyH = 122.0f * u;
     const float cardH = hdrH + bodyH;
     const float x0    = std::floor(30.0f * u + slideX * u);
     const float y0    = std::floor(sz.y - 28.0f * u - cardH);
@@ -360,11 +371,16 @@ inline void EndQuarter_Draw() {
     dl->AddRectFilled(ImVec2(x0 + 3.0f * u, y0 + 5.0f * u), ImVec2(x1 + 3.0f * u, y1 + 5.0f * u),
                       A(IM_COL32(0, 0, 0, 140)), 3.0f * u);
 
-    // Metallic top header bar ("END OF 1ST QTR" / "START OF 2ND QTR")
+    // Brushed metallic top header bar ("END OF 1ST QTR" / "HALFTIME" / "START OF 2ND QTR")
     dl->AddRectFilledMultiColor(
-        ImVec2(x0, y0), ImVec2(x1, y0 + hdrH),
-        A(IM_COL32(236, 239, 244, 252)), A(IM_COL32(236, 239, 244, 252)),
-        A(IM_COL32(178, 184, 194, 252)), A(IM_COL32(178, 184, 194, 252))
+        ImVec2(x0, y0), ImVec2(midX, y0 + hdrH),
+        A(IM_COL32(152, 158, 168, 252)), A(IM_COL32(232, 236, 242, 252)),
+        A(IM_COL32(194, 200, 210, 252)), A(IM_COL32(124, 130, 140, 252))
+    );
+    dl->AddRectFilledMultiColor(
+        ImVec2(midX, y0), ImVec2(x1, y0 + hdrH),
+        A(IM_COL32(232, 236, 242, 252)), A(IM_COL32(152, 158, 168, 252)),
+        A(IM_COL32(124, 130, 140, 252)), A(IM_COL32(194, 200, 210, 252))
     );
 
     char hdr[48];
@@ -379,38 +395,55 @@ inline void EndQuarter_Draw() {
         else if (q == 4) std::snprintf(hdr, sizeof(hdr), "FINAL");
         else             std::snprintf(hdr, sizeof(hdr), "END OF OT%d", q - 4);
     }
-    DrawCentered(fLbl, midX, y0 + hdrH * 0.5f, 26.0f * u, IM_COL32(14, 17, 22, 255), hdr);
+    DrawCentered(fLbl, midX, y0 + hdrH * 0.5f, 16.5f * u, IM_COL32(14, 17, 22, 255), hdr);
 
-    // Flat dark slate body
+    // Split two-team slate body
     const float by0 = y0 + hdrH;
-    dl->AddRectFilled(ImVec2(x0, by0), ImVec2(x1, y1), A(IM_COL32(34, 38, 46, 248)));
+    dl->AddRectFilledMultiColor(
+        ImVec2(x0, by0), ImVec2(midX, y1),
+        A(ScaleCol(aCol, 0.55f)), A(IM_COL32(28, 32, 40, 245)),
+        A(IM_COL32(12, 14, 18, 250)), A(ScaleCol(aCol, 0.30f))
+    );
+    dl->AddRectFilledMultiColor(
+        ImVec2(midX, by0), ImVec2(x1, y1),
+        A(IM_COL32(28, 32, 40, 245)), A(ScaleCol(hCol, 0.55f)),
+        A(ScaleCol(hCol, 0.30f)), A(IM_COL32(12, 14, 18, 250))
+    );
 
-    // Crisp hairline divider & outer frame
-    dl->AddLine(ImVec2(x0, by0), ImVec2(x1, by0), A(IM_COL32(255, 255, 255, 110)), 1.2f * u);
-    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), A(IM_COL32(220, 226, 236, 170)), 2.0f * u, 0, 1.4f * u);
+    // Header shadow lip + crisp hairline divider & outer frame
+    dl->AddRectFilledMultiColor(
+        ImVec2(x0, by0), ImVec2(x1, by0 + 4.0f * u),
+        A(IM_COL32(0, 0, 0, 95)), A(IM_COL32(0, 0, 0, 95)),
+        A(IM_COL32(0, 0, 0, 0)),  A(IM_COL32(0, 0, 0, 0))
+    );
+    dl->AddLine(ImVec2(midX, by0 + 8.0f * u), ImVec2(midX, y1 - 8.0f * u), A(IM_COL32(255, 255, 255, 68)), 1.0f * u);
+    dl->AddLine(ImVec2(x0, by0), ImVec2(x1, by0), A(IM_COL32(255, 255, 255, 130)), 1.2f * u);
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), A(IM_COL32(230, 236, 245, 195)), 2.0f * u, 0, 1.5f * u);
 
-    // Draw both teams: large logo + navy box with ABBREV and score
-    auto DrawSide = [&](float cx, const ReportTeamStats& tm, const CachedTexture& logo) {
-        const float logoCy = by0 + 40.0f * u;
+    // Draw both teams: crisp metallic ring + larger logo + readable ABBREV + heavy score
+    auto DrawSide = [&](float cx, const ReportTeamStats& tm, const CachedTexture& logo, ImU32 tCol) {
+        const float ringCy = by0 + 42.0f * u;
+        const float rOuter = 33.0f * u;
+        dl->AddCircleFilled(ImVec2(cx, ringCy), rOuter, A(IM_COL32(12, 15, 22, 225)), 36);
+        dl->AddCircle(ImVec2(cx, ringCy), rOuter - 1.5f * u, A(IM_COL32(255, 255, 255, 42)), 36, 1.0f * u);
+        dl->AddCircle(ImVec2(cx, ringCy), rOuter, A(ScaleCol(tCol, 1.25f)), 36, 2.4f * u);
         if (logo.id != 0 && logo.w > 0 && logo.h > 0) {
-            const float maxD = 72.0f * u;
+            const float maxD = 58.0f * u;
             const float asp = static_cast<float>(logo.w) / static_cast<float>(logo.h);
             float lw = maxD, lh = maxD / asp;
             if (lh > maxD) { lh = maxD; lw = maxD * asp; }
             dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(logo.id)),
-                         ImVec2(cx - lw * 0.5f, logoCy - lh * 0.5f),
-                         ImVec2(cx + lw * 0.5f, logoCy + lh * 0.5f),
+                         ImVec2(cx - lw * 0.5f, ringCy - lh * 0.5f),
+                         ImVec2(cx + lw * 0.5f, ringCy + lh * 0.5f),
                          ImVec2(0, 0), ImVec2(1, 1), A(IM_COL32(255, 255, 255, 255)));
         }
-        dl->AddRectFilled(ImVec2(cx - 56.0f * u, by0 + 80.0f * u), ImVec2(cx + 56.0f * u, by0 + 128.0f * u),
-                          A(IM_COL32(22, 30, 52, 255)), 2.0f * u);
         char abBuf[12], scBuf[12];
         std::snprintf(abBuf, sizeof(abBuf), "%s", tm.abbrev[0] ? tm.abbrev : "TM");
         std::snprintf(scBuf, sizeof(scBuf), "%d", tm.score);
-        DrawCentered(fLbl, cx, by0 + 91.0f * u, 15.0f * u, IM_COL32(214, 222, 234, 255), abBuf);
-        DrawCentered(fNum, cx, by0 + 113.0f * u, 30.0f * u, IM_COL32(252, 253, 255, 255), scBuf);
+        DrawCentered(fLbl, cx, by0 + 84.0f * u, 20.0f * u, IM_COL32(226, 232, 242, 255), abBuf);
+        DrawCentered(fNum, cx, by0 + 106.0f * u, 33.0f * u, IM_COL32(255, 255, 255, 255), scBuf);
     };
 
-    DrawSide(x0 + cardW * 0.25f, d.away, g_eqTex.awayLogo);
-    DrawSide(x0 + cardW * 0.75f, d.home, g_eqTex.homeLogo);
+    DrawSide(x0 + cardW * 0.25f, d.away, g_eqTex.awayLogo, aCol);
+    DrawSide(x0 + cardW * 0.75f, d.home, g_eqTex.homeLogo, hCol);
 }
