@@ -3472,20 +3472,17 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     const bool sceneReady = !g_crowdReady || g_crowdReady() || (monoNow >= g_titleBarDelayUntil);
     if (g_titleDismiss) { TipOff_Dismiss(); g_titlePending = false; g_titleBarDelayUntil = 0.0; }
     if (g_titlePending && g_imguiInitialized && sceneReady) {
-        if (g_cfg.tipOffBar) {
-            TipOff_Trigger(g_lineupData); // Step 1: VS Title Card (no container, big sideways 3D logos)
+        if (g_cfg.tipOffBar && !g_tipOffShownForGame) {
+            TipOff_Trigger(g_lineupData); // Unified 1:1 Broadcast Rig (replaces old Title Card + Player Matchup)
         } else if (!g_tipOffShownForGame) {
             g_tipOffShownForGame = true;
-            TitleCard_Trigger(g_lineupData, false); // skip straight to Step 2 if Title Card disabled
         }
         g_titlePending = false;
         g_titleBarDelayUntil = 0.0;
     }
     g_titleDismiss = false;
-    if (g_tipOffDismiss) TitleCard_Dismiss();
-    if (g_tipOffPending && g_imguiInitialized && !g_titlePending && !g_tipoff.active) {
+    if (g_tipOffPending && !g_titlePending && !g_tipoff.active) {
         g_tipOffPending = false;
-        TitleCard_Trigger(g_lineupData, g_lineupEarly);
     }
     g_tipOffDismiss = false;
     if (g_lineupDismiss) Lineup_Dismiss();
@@ -3591,21 +3588,19 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if (g_lineup.active) Lineup_Dismiss();
         if (g_title.active)  TitleCard_Dismiss();
     }
-    // v27.22 chain: VS Title Card (TipOff) -> PLAYER MATCHUP (TitleCard) -> STARTING 5 (Lineup)
-    // REF_ state is null until a game loads (boot SIGSEGV), so ask only when an overlay just finished
-    const bool inPregameNow = (g_tipoff.finished || g_title.finished) &&
+    // Unified pregame chain: 1:1 Broadcast Rig (TipOff) -> STARTING 5 (Lineup)
+    const bool inPregameNow = g_tipoff.finished &&
                               (g_refInPregame ? g_refInPregame() : !q1LiveTicking);
-    if (g_tipoff.finished && !g_tipOffShownForGame && !q1LiveTicking && inPregameNow && !g_ht.active && !g_eq.active) {
+    if (g_tipoff.finished && !q1LiveTicking && inPregameNow && !g_ht.active && !g_eq.active) {
         g_tipOffShownForGame = true;
-        TitleCard_Trigger(g_lineupData, false); // Step 2: PLAYER MATCHUP
+        if (!g_lineupShownForGame) {
+            g_lineupShownForGame = true;
+            g_lineupPending      = false;
+            if (g_cfg.lineup) Lineup_Trigger(g_lineupData, false);
+        }
     }
     g_tipoff.finished = false;
-    if (g_title.finished && !g_lineupShownForGame && !q1LiveTicking && inPregameNow && !g_ht.active && !g_eq.active) {
-        g_lineupShownForGame = true;
-        g_lineupPending      = false;
-        if (g_cfg.lineup) Lineup_Trigger(g_lineupData, false); // Step 3: STARTING 5
-    }
-    g_title.finished = false;
+    g_title.finished  = false;
     g_lineup.finished = false;
 
     ModHub_LoadCfg();
@@ -4023,7 +4018,6 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             if (g_subMenu.open) Scorebug_DismissToast();
             if (!g_sb.suppressHud && g_cfg.scorebug) Scorebug_Draw();
         }
-        TitleCard_Draw();
         if (g_cfg.lineup)     Lineup_Draw();
         if (g_sb.inGame || g_tipoff.active) UpdateAssocState(ImGui::GetTime());
         if (g_cfg.tipOffBar)  TipOff_Draw();
