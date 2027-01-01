@@ -1,5 +1,5 @@
 #pragma once
-// Halftime Intro (1000030030.jpg 2K27 crimson net wipe) & Report (1000030016.png dual-team split card)
+// Halftime Intro & Outro (1:1 1000030120.mp4 2K27 crimson ribbon bumper) & Report (1000030016.png dual-team split card)
 // Include after end_quarter.h (reuses ReportTeamStats, QuarterReportData, report_detail, and textures).
 #include "end_quarter.h"
 #include <atomic>
@@ -162,6 +162,265 @@ inline void FormatFullName(const ReportPlayerLeader& lead, const char* fallback,
     }
 }
 
+
+inline float EaseOutExpo(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return (t >= 1.0f) ? 1.0f : (1.0f - std::pow(2.0f, -10.0f * t));
+}
+
+inline float EaseInExpo(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return (t <= 0.0f) ? 0.0f : std::pow(2.0f, 10.0f * t - 10.0f);
+}
+
+inline float EaseOutBack(float t, float s = 1.18f) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    const float u = t - 1.0f;
+    return 1.0f + (s + 1.0f) * u * u * u + s * u * u;
+}
+
+// 1:1 2K27 Halftime court blueprint etching (matching 1000030120.mp4 00:20-00:23)
+inline void DrawCourtBlueprint(ImDrawList* dl, float W, float H, float u, float alpha, float driftX) {
+    const ImU32 lineCol = WithA(IM_COL32(255, 255, 255, 36), alpha);
+    const ImU32 lineDim = WithA(IM_COL32(255, 255, 255, 22), alpha);
+    const float cx = W * 0.5f + driftX;
+    const float cy = H * 0.44f;
+    const float lw = 1.6f * u;
+
+    // Outer court boundary & half-court divider
+    dl->AddRect(ImVec2(cx - W * 0.46f, H * 0.06f), ImVec2(cx + W * 0.46f, H * 0.88f), lineDim, 0.0f, 0, lw);
+    dl->AddLine(ImVec2(cx, H * 0.06f), ImVec2(cx, H * 0.88f), lineCol, lw);
+
+    // Center jump circles
+    dl->AddCircle(ImVec2(cx, cy), H * 0.175f, lineCol, 64, lw);
+    dl->AddCircle(ImVec2(cx, cy), H * 0.062f, lineDim, 40, lw);
+
+    // Left & right key lanes + 3-point arcs
+    const float keyW = W * 0.155f;
+    const float keyH = H * 0.255f;
+    dl->AddRect(ImVec2(cx - W * 0.46f, cy - keyH * 0.5f), ImVec2(cx - W * 0.46f + keyW, cy + keyH * 0.5f), lineDim, 0.0f, 0, lw);
+    dl->AddRect(ImVec2(cx + W * 0.46f - keyW, cy - keyH * 0.5f), ImVec2(cx + W * 0.46f, cy + keyH * 0.5f), lineDim, 0.0f, 0, lw);
+
+    auto drawArc = [&](float acx, float r, float a0, float a1, ImU32 col) {
+        dl->PathClear();
+        const int segs = 40;
+        for (int i = 0; i <= segs; ++i) {
+            const float rad = (a0 + (a1 - a0) * (static_cast<float>(i) / segs)) * 3.14159265f / 180.0f;
+            dl->PathLineTo(ImVec2(acx + std::cos(rad) * r, cy + std::sin(rad) * r));
+        }
+        dl->PathStroke(col, 0, lw);
+    };
+    drawArc(cx - W * 0.46f + keyW, keyH * 0.38f, -90.0f, 90.0f, lineDim);
+    drawArc(cx + W * 0.46f - keyW, keyH * 0.38f, 90.0f, 270.0f, lineDim);
+    drawArc(cx - W * 0.40f, H * 0.42f, -72.0f, 72.0f, lineCol);
+    drawArc(cx + W * 0.40f, H * 0.42f, 108.0f, 252.0f, lineCol);
+}
+
+// Multi-layer undulating red/black/perforated-white ribbon wave (matching 1000030120.mp4 00:20-00:23)
+inline void DrawJerseyRibbonWave(ImDrawList* dl, float W, float H, float u, float phase, float alpha, float enterT) {
+    static constexpr int kSegs = 44;
+    const float lift = (1.0f - enterT) * H * 0.24f;
+
+    auto waveY = [&](float t, float baseNy, float amp1, float freq1, float spd1, float amp2, float freq2) -> float {
+        return (baseNy
+            + std::sin(t * freq1 + phase * spd1) * amp1
+            + std::cos(t * freq2 - phase * (spd1 * 0.65f)) * amp2) * H + lift;
+    };
+
+    // Layer A: Deep black/charcoal folded underside rising on the left
+    for (int i = 0; i < kSegs; ++i) {
+        const float t0 = static_cast<float>(i) / kSegs;
+        const float t1 = static_cast<float>(i + 1) / kSegs;
+        const float x0 = t0 * W, x1 = t1 * W;
+        const float y0T = waveY(t0, 0.72f - (1.0f - t0) * 0.14f, 0.055f, 5.2f, 1.8f, 0.024f, 9.5f);
+        const float y1T = waveY(t1, 0.72f - (1.0f - t1) * 0.14f, 0.055f, 5.2f, 1.8f, 0.024f, 9.5f);
+        const float y0B = y0T + H * 0.24f;
+        const float y1B = y1T + H * 0.24f;
+        dl->AddQuadFilled(ImVec2(x0, y0T), ImVec2(x1, y1T), ImVec2(x1, y1B), ImVec2(x0, y0B),
+                          WithA(IM_COL32(20, 18, 22, 245), alpha));
+        // Subtle dark mesh perforation dots on underside
+        if (i % 2 == 0) {
+            for (int row = 1; row <= 3; ++row) {
+                const float dy = row * 14.0f * u;
+                dl->AddCircleFilled(ImVec2((x0 + x1) * 0.5f, (y0T + y1T) * 0.5f + dy), 1.9f * u,
+                                    WithA(IM_COL32(0, 0, 0, 115), alpha), 6);
+            }
+        }
+    }
+
+    // Layer B: Crisp off-white / silver perforated trim band curling center-to-right
+    for (int i = 0; i < kSegs; ++i) {
+        const float t0 = static_cast<float>(i) / kSegs;
+        const float t1 = static_cast<float>(i + 1) / kSegs;
+        const float x0 = t0 * W, x1 = t1 * W;
+        const float y0T = waveY(t0, 0.77f - t0 * 0.08f, 0.048f, 4.6f, 2.1f, 0.022f, 8.2f);
+        const float y1T = waveY(t1, 0.77f - t1 * 0.08f, 0.048f, 4.6f, 2.1f, 0.022f, 8.2f);
+        const float thick = H * (0.040f + 0.022f * std::sin(t0 * 3.14159265f));
+        dl->AddQuadFilled(ImVec2(x0, y0T), ImVec2(x1, y1T),
+                          ImVec2(x1, y1T + thick), ImVec2(x0, y0T + thick),
+                          WithA(IM_COL32(218, 222, 228, 240), alpha));
+        dl->AddLine(ImVec2(x0, y0T), ImVec2(x1, y1T), WithA(IM_COL32(255, 255, 255, 220), alpha), 1.5f * u);
+        // Micro perforated jersey mesh dots along white band
+        const float xm = (x0 + x1) * 0.5f;
+        const float ym = (y0T + y1T) * 0.5f;
+        dl->AddCircleFilled(ImVec2(xm, ym + thick * 0.30f), 1.5f * u, WithA(IM_COL32(75, 78, 86, 150), alpha), 6);
+        dl->AddCircleFilled(ImVec2(xm + 5.0f * u, ym + thick * 0.66f), 1.5f * u, WithA(IM_COL32(75, 78, 86, 150), alpha), 6);
+    }
+
+    // Layer C: Bright crimson foreground ribbon crest sweeping to bottom
+    for (int i = 0; i < kSegs; ++i) {
+        const float t0 = static_cast<float>(i) / kSegs;
+        const float t1 = static_cast<float>(i + 1) / kSegs;
+        const float x0 = t0 * W, x1 = t1 * W;
+        const float y0T = waveY(t0, 0.835f, 0.042f, 4.1f, 2.3f, 0.018f, 7.6f);
+        const float y1T = waveY(t1, 0.835f, 0.042f, 4.1f, 2.3f, 0.018f, 7.6f);
+        dl->AddQuadFilled(ImVec2(x0, y0T), ImVec2(x1, y1T), ImVec2(x1, H + lift), ImVec2(x0, H + lift),
+                          WithA(IM_COL32(204, 18, 28, 252), alpha));
+        dl->AddLine(ImVec2(x0, y0T), ImVec2(x1, y1T), WithA(IM_COL32(255, 96, 102, 185), alpha), 2.0f * u);
+    }
+}
+
+// Diagonal crimson/white sweeping slash wipe matching 1000030120.mp4 00:19
+inline void DrawDiagonalSlashWipe(ImDrawList* dl, float W, float H, float u, float progress, bool reverse, float alpha) {
+    const float p = std::clamp(progress, 0.0f, 1.0f);
+    const float dir = reverse ? -1.0f : 1.0f;
+    const float skew = W * 0.22f;
+    const float leadX = reverse
+        ? (W + skew + 0.12f * W) - p * (W + skew * 2.0f + 0.28f * W)
+        : (-skew - 0.12f * W) + p * (W + skew * 2.0f + 0.28f * W);
+    const float bandW = W * 0.52f;
+    const float x0 = leadX;
+    const float x1 = leadX - dir * bandW;
+
+    dl->AddQuadFilled(ImVec2(x0 + skew, 0), ImVec2(x1 + skew, 0), ImVec2(x1 - skew, H), ImVec2(x0 - skew, H),
+                      WithA(IM_COL32(198, 16, 26, 250), alpha));
+    // Crisp bright white leading edge blade
+    const float bladeW = 18.0f * u;
+    dl->AddQuadFilled(ImVec2(x0 + skew, 0), ImVec2(x0 - dir * bladeW + skew, 0),
+                      ImVec2(x0 - dir * bladeW - skew, H), ImVec2(x0 - skew, H),
+                      WithA(IM_COL32(248, 250, 255, 235), alpha));
+    // Soft trailing dark charcoal accent stripe
+    dl->AddQuadFilled(ImVec2(x1 + dir * 24.0f * u + skew, 0), ImVec2(x1 + skew, 0),
+                      ImVec2(x1 - skew, H), ImVec2(x1 + dir * 24.0f * u - skew, H),
+                      WithA(IM_COL32(16, 18, 22, 210), alpha));
+}
+
+// Unified 1:1 2K27 Halftime Bumper (used for both Intro & Outro)
+inline void Draw2K27HalftimeBumper(ImDrawList* dl, ImFont* fTitle, ImFont* fFallback2K,
+                                    const CachedTexture& nbaTex, const CachedTexture& k27Tex,
+                                    float W, float H, float u, double t, double dur, bool isOutro, float alpha) {
+    const float p = std::clamp(static_cast<float>(t / dur), 0.0f, 1.0f);
+    const float inT  = EaseOutExpo(std::clamp(static_cast<float>(t / 0.36), 0.0f, 1.0f));
+    const float outT = EaseInExpo(std::clamp(static_cast<float>((t - (dur - 0.34)) / 0.34), 0.0f, 1.0f));
+    const float bgA  = alpha * std::min(std::clamp(static_cast<float>(t / 0.14), 0.0f, 1.0f), 1.0f - outT * 0.92f);
+    const float ctrX = W * 0.5f;
+    const float ctrY = H * 0.5f;
+
+    // 1. Deep crimson studio gradient backdrop
+    dl->AddRectFilledMultiColor(
+        ImVec2(0, 0), ImVec2(W, H),
+        WithA(IM_COL32(98, 10, 16, 255), bgA),  WithA(IM_COL32(98, 10, 16, 255), bgA),
+        WithA(IM_COL32(148, 16, 24, 255), bgA), WithA(IM_COL32(148, 16, 24, 255), bgA)
+    );
+    // Warm center studio glow
+    dl->AddCircleFilled(ImVec2(ctrX, H * 0.44f), W * 0.42f, WithA(IM_COL32(214, 26, 36, 95), bgA), 64);
+
+    // 2. Drifting white court blueprint lines
+    const float drift = (isOutro ? 1.0f : -1.0f) * p * W * 0.025f;
+    DrawCourtBlueprint(dl, W, H, u, bgA, drift);
+
+    // 3. Undulating red/black/perforated-white jersey ribbon wave
+    const float phase = static_cast<float>(t * 2.1) + (isOutro ? 1.8f : 0.0f);
+    DrawJerseyRibbonWave(dl, W, H, u, phase, bgA, inT);
+
+    // 4. Stacked centered lockup: [nba.png] [2k27.png] + metallic condensed "HALFTIME"
+    const float popT = EaseOutBack(std::clamp(static_cast<float>((t - 0.16) / 0.42), 0.0f, 1.0f), 1.15f);
+    const float lockA = alpha * std::clamp(static_cast<float>((t - 0.12) / 0.22), 0.0f, 1.0f) * (1.0f - outT);
+    const float breathe = 1.0f + p * 0.045f;
+    const float s = (0.86f + 0.14f * popT) * breathe;
+
+    // Top row: [nba.png] + [2k27.png] (soft feathered dark glow behind red 2K — no boxy rectangle!)
+    const float topY = H * 0.34f;
+    if (k27Tex.id != 0 && k27Tex.w > 0 && k27Tex.h > 0) {
+        const float lockH = H * 0.155f * s;
+        const float nbaAsp = (nbaTex.id != 0 && nbaTex.h > 0)
+            ? (static_cast<float>(nbaTex.w) / static_cast<float>(nbaTex.h)) : 0.46f;
+        const float nbaH = lockH * 0.92f;
+        const float nbaW = (nbaTex.id != 0) ? (nbaH * nbaAsp) : 0.0f;
+        const float kAsp = static_cast<float>(k27Tex.w) / static_cast<float>(k27Tex.h);
+        float kH = lockH * 0.88f;
+        float kW = kH * kAsp;
+        const float maxKW = W * 0.26f * s;
+        if (kW > maxKW) { kW = maxKW; kH = kW / kAsp; }
+        const float gap = (nbaTex.id != 0) ? (14.0f * u * s) : 0.0f;
+        const float totalW = nbaW + gap + kW;
+        const float x0 = ctrX - totalW * 0.5f;
+
+        // Soft feathered shadow halo directly under logo lockup so red 2K stays razor-legible
+        dl->AddCircleFilled(ImVec2(ctrX, topY), totalW * 0.34f, WithA(IM_COL32(12, 8, 10, 105), lockA), 48);
+        if (nbaTex.id != 0) {
+            dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(nbaTex.id)),
+                         ImVec2(x0 + 2.0f * u, topY - nbaH * 0.5f + 3.0f * u),
+                         ImVec2(x0 + nbaW + 2.0f * u, topY + nbaH * 0.5f + 3.0f * u),
+                         ImVec2(0, 0), ImVec2(1, 1), WithA(IM_COL32(0, 0, 0, 145), lockA));
+            dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(nbaTex.id)),
+                         ImVec2(x0, topY - nbaH * 0.5f),
+                         ImVec2(x0 + nbaW, topY + nbaH * 0.5f),
+                         ImVec2(0, 0), ImVec2(1, 1), WithA(IM_COL32(255, 255, 255, 255), lockA));
+        }
+        const float kx0 = x0 + nbaW + gap;
+        dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(k27Tex.id)),
+                     ImVec2(kx0 + 3.0f * u, topY - kH * 0.5f + 4.0f * u),
+                     ImVec2(kx0 + kW + 3.0f * u, topY + kH * 0.5f + 4.0f * u),
+                     ImVec2(0, 0), ImVec2(1, 1), WithA(IM_COL32(0, 0, 0, 165), lockA));
+        dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(k27Tex.id)),
+                     ImVec2(kx0, topY - kH * 0.5f),
+                     ImVec2(kx0 + kW, topY + kH * 0.5f),
+                     ImVec2(0, 0), ImVec2(1, 1), WithA(IM_COL32(255, 255, 255, 255), lockA));
+    } else {
+        const float f2kSz = 92.0f * u * s;
+        DrawCentered(dl, fFallback2K, ctrX + 3.0f * u, topY + 4.0f * u, f2kSz, WithA(IM_COL32(0, 0, 0, 155), lockA), "2K27");
+        DrawCentered(dl, fFallback2K, ctrX, topY, f2kSz, WithA(IM_COL32(252, 253, 255, 255), lockA), "2K27");
+    }
+
+    // Bottom row: tall metallic brushed-silver "HALFTIME"
+    const float htY = H * 0.555f;
+    const float htSz = 112.0f * u * s;
+    const ImVec2 htTs = fTitle->CalcTextSizeA(htSz, 10000.0f, 0.0f, "HALFTIME");
+    const ImVec2 htPos(ctrX - htTs.x * 0.5f, htY - htTs.y * 0.5f);
+    // Grounded drop shadow
+    dl->AddText(fTitle, htSz, ImVec2(htPos.x + 4.0f * u, htPos.y + 6.0f * u),
+                WithA(IM_COL32(14, 8, 10, 185), lockA), "HALFTIME");
+    // Lower darker metallic face
+    dl->AddText(fTitle, htSz, htPos, WithA(IM_COL32(188, 194, 204, 255), lockA), "HALFTIME");
+    // Bright top metallic highlight clipped to upper half
+    dl->PushClipRect(ImVec2(htPos.x - 4.0f, htPos.y - 4.0f), ImVec2(htPos.x + htTs.x + 4.0f, htY), true);
+    dl->AddText(fTitle, htSz, htPos, WithA(IM_COL32(252, 253, 255, 255), lockA), "HALFTIME");
+    dl->PopClipRect();
+
+    // 5. Horizontal specular flare bar resting directly under HALFTIME
+    const float flareW = W * 0.36f * EaseOutExpo(std::clamp(static_cast<float>((t - 0.18) / 0.45), 0.0f, 1.0f));
+    const float flareY = htY + htTs.y * 0.48f;
+    dl->AddRectFilledMultiColor(
+        ImVec2(ctrX - flareW, flareY - 2.0f * u), ImVec2(ctrX, flareY + 2.0f * u),
+        WithA(IM_COL32(255, 255, 255, 0), lockA), WithA(IM_COL32(255, 255, 255, 225), lockA),
+        WithA(IM_COL32(255, 255, 255, 225), lockA), WithA(IM_COL32(255, 255, 255, 0), lockA)
+    );
+    dl->AddRectFilledMultiColor(
+        ImVec2(ctrX, flareY - 2.0f * u), ImVec2(ctrX + flareW, flareY + 2.0f * u),
+        WithA(IM_COL32(255, 255, 255, 225), lockA), WithA(IM_COL32(255, 255, 255, 0), lockA),
+        WithA(IM_COL32(255, 255, 255, 0), lockA), WithA(IM_COL32(255, 255, 255, 225), lockA)
+    );
+    dl->AddCircleFilled(ImVec2(ctrX, flareY), 6.0f * u, WithA(IM_COL32(255, 255, 255, 210), lockA), 16);
+
+    // 6. Diagonal sweeping slash wipe on entry & exit
+    if (t < 0.40) {
+        DrawDiagonalSlashWipe(dl, W, H, u, static_cast<float>(t / 0.40), false, alpha);
+    } else if (t > dur - 0.40) {
+        DrawDiagonalSlashWipe(dl, W, H, u, static_cast<float>((t - (dur - 0.40)) / 0.40), true, alpha);
+    }
+}
+
 } // namespace halftime_detail
 
 inline void Halftime_Draw() {
@@ -171,7 +430,7 @@ inline void Halftime_Draw() {
     const double elapsed = now - g_ht.start;
     if (elapsed < 0.0 || elapsed >= kHtMaxSec) { g_ht.active = false; return; }
 
-    static constexpr double kIntroSec = 2.05;
+    static constexpr double kIntroSec = 2.45;
     static constexpr double kFadeOut  = 0.25;
 
     const float inA  = std::min(static_cast<float>(elapsed / 0.16), 1.0f);
@@ -203,116 +462,26 @@ inline void Halftime_Draw() {
     ImFont* f2K    = g_wipeNameFont ? g_wipeNameFont : fSans;
 
     // =========================================================================
-    // PHASE 1: MULTI-LAYER IRIS WIPE + OVERSIZED 2K27 LOGO (1000030052 + 1000030064)
+    // PHASE 1: 1:1 2K27 HALFTIME INTRO BUMPER (1000030120.mp4 00:19-00:23)
     // =========================================================================
+    static constexpr double kOutroSec = 1.65;
     if (elapsed < kIntroSec) {
-        const ImVec2 ctr(W * 0.5f, H * 0.5f);
-        const float maxR = std::sqrt(W * W + H * H) * 0.58f;
-        const float prog = static_cast<float>(elapsed / kIntroSec);
-        const float rotDeg = prog * 14.0f;
+        halftime_detail::Draw2K27HalftimeBumper(
+            dl, f2K, f2K, g_htTex.nba, g_htTex.logo2k27,
+            W, H, u, elapsed, kIntroSec, false, alpha
+        );
+        return;
+    }
 
-        // Multi-layer incoming iris wipe (0.00s -> 0.58s)
-        const float tIn1 = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>(elapsed / 0.34), 0.0f, 1.0f));
-        const float tIn2 = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.09) / 0.36), 0.0f, 1.0f));
-        const float tIn3 = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.18) / 0.38), 0.0f, 1.0f));
-        const float tIn4 = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.25) / 0.36), 0.0f, 1.0f));
-
-        dl->AddCircleFilled(ctr, maxR * tIn1, halftime_detail::WithA(IM_COL32(8, 10, 14, 255), alpha), 72);
-        if (tIn1 < 0.99f && tIn1 > 0.02f) {
-            dl->AddCircle(ctr, maxR * tIn1, halftime_detail::WithA(IM_COL32(235, 240, 248, 165), alpha), 72, 3.0f * u);
-        }
-        if (tIn2 > 0.0f) {
-            dl->AddCircleFilled(ctr, maxR * tIn2, halftime_detail::WithA(IM_COL32(138, 0, 8, 255), alpha), 72);
-            if (tIn2 < 0.99f) dl->AddCircle(ctr, maxR * tIn2, halftime_detail::WithA(IM_COL32(255, 80, 80, 120), alpha), 72, 2.0f * u);
-        }
-        if (tIn3 > 0.0f) {
-            dl->AddCircleFilled(ctr, maxR * tIn3, halftime_detail::WithA(IM_COL32(238, 0, 0, 255), alpha), 72);
-        }
-        if (tIn4 > 0.02f) {
-            const float netScale = 1.24f - 0.24f * tIn4;
-            halftime_detail::DrawBlackNetWipe(dl, W, H, u, alpha * tIn4, rotDeg, netScale);
-        }
-
-        // Downsized side-by-side [nba.png] + [2k27.png] lockup with subtle dark backing plate so red 2K pops
-        const float tLogo = wipe_detail::EaseOutCubic(std::clamp(static_cast<float>((elapsed - 0.30) / 0.34), 0.0f, 1.0f));
-        if (tLogo > 0.01f) {
-            const float pop = 0.80f + 0.20f * tLogo;
-            if (g_htTex.logo2k27.id != 0 && g_htTex.logo2k27.w > 0 && g_htTex.logo2k27.h > 0) {
-                const float lockH  = H * 0.24f * pop;
-                const float nbaAsp = (g_htTex.nba.id != 0 && g_htTex.nba.h > 0)
-                    ? (static_cast<float>(g_htTex.nba.w) / static_cast<float>(g_htTex.nba.h)) : 0.46f;
-                const float nbaH   = lockH * 0.94f;
-                const float nbaW   = (g_htTex.nba.id != 0) ? (nbaH * nbaAsp) : 0.0f;
-                const float kAsp   = static_cast<float>(g_htTex.logo2k27.w) / static_cast<float>(g_htTex.logo2k27.h);
-                float kH = lockH * 0.86f;
-                float kW = kH * kAsp;
-                const float maxKW = W * 0.36f * pop;
-                if (kW > maxKW) { kW = maxKW; kH = kW / kAsp; }
-                const float gap    = (g_htTex.nba.id != 0) ? (18.0f * u * pop) : 0.0f;
-                const float totalW = nbaW + gap + kW;
-                const float startX = ctr.x - totalW * 0.5f;
-
-                // Subtle dark charcoal pill behind the lockup so red 2K never vanishes on crimson
-                const float padX = 28.0f * u * pop;
-                const float padY = 18.0f * u * pop;
-                dl->AddRectFilled(
-                    ImVec2(startX - padX, ctr.y - lockH * 0.5f - padY),
-                    ImVec2(startX + totalW + padX, ctr.y + lockH * 0.5f + padY),
-                    halftime_detail::WithA(IM_COL32(12, 14, 18, 228), alpha * tLogo), 14.0f * u
-                );
-                dl->AddRect(
-                    ImVec2(startX - padX, ctr.y - lockH * 0.5f - padY),
-                    ImVec2(startX + totalW + padX, ctr.y + lockH * 0.5f + padY),
-                    halftime_detail::WithA(IM_COL32(255, 255, 255, 52), alpha * tLogo), 14.0f * u, 0, 1.5f * u
-                );
-                if (g_htTex.nba.id != 0) {
-                    dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(g_htTex.nba.id)),
-                                 ImVec2(startX, ctr.y - nbaH * 0.5f),
-                                 ImVec2(startX + nbaW, ctr.y + nbaH * 0.5f),
-                                 ImVec2(0, 0), ImVec2(1, 1),
-                                 halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha * tLogo));
-                }
-                dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(g_htTex.logo2k27.id)),
-                             ImVec2(startX + nbaW + gap, ctr.y - kH * 0.5f),
-                             ImVec2(startX + nbaW + gap + kW, ctr.y + kH * 0.5f),
-                             ImVec2(0, 0), ImVec2(1, 1),
-                             halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha * tLogo));
-            } else {
-                const float logoH = 160.0f * u * pop;
-                const float logoW = (g_htTex.nba.id && g_htTex.nba.h > 0)
-                    ? (logoH * (static_cast<float>(g_htTex.nba.w) / static_cast<float>(g_htTex.nba.h)))
-                    : (72.0f * u * pop);
-                const float fSz = 158.0f * u * pop;
-                const float gap = 16.0f * u * pop;
-                const ImVec2 sz2K = f2K->CalcTextSizeA(fSz, 10000.0f, 0.0f, "2K");
-                const ImVec2 sz27 = f2K->CalcTextSizeA(fSz, 10000.0f, 0.0f, "27");
-                const float totalW = logoW + gap + sz2K.x + sz27.x;
-                const float startX = ctr.x - totalW * 0.5f;
-                if (g_htTex.nba.id != 0) {
-                    dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(g_htTex.nba.id)),
-                                 ImVec2(startX, ctr.y - logoH * 0.5f),
-                                 ImVec2(startX + logoW, ctr.y + logoH * 0.5f),
-                                 ImVec2(0, 0), ImVec2(1, 1),
-                                 halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha * tLogo));
-                }
-                const float tx = startX + logoW + gap;
-                dl->AddText(f2K, fSz, ImVec2(tx, ctr.y - sz2K.y * 0.52f),
-                            halftime_detail::WithA(IM_COL32(10, 10, 10, 255), alpha * tLogo), "2K");
-                dl->AddText(f2K, fSz, ImVec2(tx + sz2K.x, ctr.y - sz27.y * 0.52f),
-                            halftime_detail::WithA(IM_COL32(255, 255, 255, 255), alpha * tLogo), "27");
-            }
-        }
-
-        // Multi-layer outgoing iris wipe (1.58s -> 2.05s) leading smoothly into the Dual-Team Report
-        if (elapsed > 1.58) {
-            const float o1 = wipe_detail::EaseInCubic(std::clamp(static_cast<float>((elapsed - 1.58) / 0.36), 0.0f, 1.0f));
-            const float o2 = wipe_detail::EaseInCubic(std::clamp(static_cast<float>((elapsed - 1.68) / 0.34), 0.0f, 1.0f));
-            const float o3 = wipe_detail::EaseInCubic(std::clamp(static_cast<float>((elapsed - 1.76) / 0.29), 0.0f, 1.0f));
-            dl->AddCircleFilled(ctr, maxR * o1, halftime_detail::WithA(IM_COL32(14, 18, 26, 255), alpha), 72);
-            if (o1 < 0.99f) dl->AddCircle(ctr, maxR * o1, halftime_detail::WithA(IM_COL32(226, 232, 242, 175), alpha), 72, 3.0f * u);
-            if (o2 > 0.0f) dl->AddCircleFilled(ctr, maxR * o2, halftime_detail::WithA(IM_COL32(165, 16, 28, 255), alpha), 72);
-            if (o3 > 0.0f) dl->AddCircleFilled(ctr, maxR * o3, halftime_detail::WithA(IM_COL32(16, 19, 25, 255), alpha), 72);
-        }
+    // =========================================================================
+    // PHASE 3: MATCHING 1:1 2K27 HALFTIME OUTRO BUMPER
+    // =========================================================================
+    if (elapsed >= kHtMaxSec - kOutroSec) {
+        const double ot = elapsed - (kHtMaxSec - kOutroSec);
+        halftime_detail::Draw2K27HalftimeBumper(
+            dl, f2K, f2K, g_htTex.nba, g_htTex.logo2k27,
+            W, H, u, ot, kOutroSec, true, 1.0f
+        );
         return;
     }
 
@@ -352,7 +521,7 @@ inline void Halftime_Draw() {
                       halftime_detail::WithA(IM_COL32(0, 0, 0, 155), ra), 2.0f * u);
 
     // Row 1: Metallic silver-white header bar ("HALFTIME REPORT")
-    const float hdrH = cardH * 0.125f;
+    const float hdrH = cardH * 0.110f;
     dl->AddRectFilledMultiColor(
         ImVec2(cx0, cy0), ImVec2(midX, cy0 + hdrH),
         halftime_detail::WithA(IM_COL32(162, 168, 178, 255), ra),
@@ -369,12 +538,12 @@ inline void Halftime_Draw() {
     );
     dl->AddLine(ImVec2(cx0, cy0 + 1.0f * u), ImVec2(cx1, cy0 + 1.0f * u),
                 halftime_detail::WithA(IM_COL32(255, 255, 255, 130), ra), 1.0f * u);
-    halftime_detail::DrawCentered(dl, fSans, midX, cy0 + hdrH * 0.5f, 40.0f * u,
+    halftime_detail::DrawCentered(dl, fSans, midX, cy0 + hdrH * 0.5f, 32.0f * u,
                                   halftime_detail::WithA(kDark, ra), "HALFTIME REPORT");
 
     // Row 2: Split team color strips with oversized bleeding logos & team nicknames
     const float stripY0 = cy0 + hdrH;
-    const float stripH  = cardH * 0.147f;
+    const float stripH  = cardH * 0.112f;
     const float stripY1 = stripY0 + stripH;
 
     char aMascot[48], hMascot[48];
@@ -387,7 +556,7 @@ inline void Halftime_Draw() {
     halftime_detail::DrawImageFit(dl, g_htTex.awayLogo, cx0 + 36.0f * u, stripY0 + stripH * 0.56f,
                                   196.0f * u, 196.0f * u, ra);
     dl->PopClipRect();
-    halftime_detail::DrawFitRight(dl, fSans, midX - 51.0f * u, stripY0 + stripH * 0.5f, 28.0f * u,
+    halftime_detail::DrawFitRight(dl, fSans, midX - 24.0f * u, stripY0 + stripH * 0.5f, 24.0f * u,
                                   cardW * 0.30f, halftime_detail::WithA(kWhite, ra), aMascot);
 
     // Right (Home) strip
@@ -396,7 +565,7 @@ inline void Halftime_Draw() {
     halftime_detail::DrawImageFit(dl, g_htTex.homeLogo, cx1 - 36.0f * u, stripY0 + stripH * 0.56f,
                                   196.0f * u, 196.0f * u, ra);
     dl->PopClipRect();
-    halftime_detail::DrawFitLeft(dl, fSans, midX + 51.0f * u, stripY0 + stripH * 0.5f, 28.0f * u,
+    halftime_detail::DrawFitLeft(dl, fSans, midX + 24.0f * u, stripY0 + stripH * 0.5f, 24.0f * u,
                                  cardW * 0.30f, halftime_detail::WithA(kWhite, ra), hMascot);
 
     // Row 3: Symmetric split dark body
@@ -438,10 +607,10 @@ inline void Halftime_Draw() {
         const float hW  = hx1 - hx0;
 
         // Big recessed score box positioned toward center seam
-        const float sbW = 186.0f * u;
+        const float sbW = 162.0f * u;
         const float sbH = 100.0f * u;
         const float sbY = bodyY0 + 32.0f * u;
-        const float sbX0 = isAway ? (hx1 - 47.0f * u - sbW) : (hx0 + 47.0f * u);
+        const float sbX0 = isAway ? (hx1 - 38.0f * u - sbW) : (hx0 + 38.0f * u);
         const float sbX1 = sbX0 + sbW;
         dl->AddRectFilled(ImVec2(sbX0 + 2.0f * u, sbY + 3.0f * u), ImVec2(sbX1 + 2.0f * u, sbY + sbH + 3.0f * u),
                           halftime_detail::WithA(IM_COL32(0, 0, 0, 110), ra));
@@ -453,7 +622,7 @@ inline void Halftime_Draw() {
                     halftime_detail::WithA(IM_COL32(255, 255, 255, 60), ra), 1.0f * u);
         char scBuf[12];
         std::snprintf(scBuf, sizeof(scBuf), "%d", tm.score);
-        halftime_detail::DrawCentered(dl, fSans, (sbX0 + sbX1) * 0.5f, sbY + sbH * 0.5f, 78.0f * u,
+        halftime_detail::DrawCentered(dl, fSans, (sbX0 + sbX1) * 0.5f, sbY + sbH * 0.5f, 72.0f * u,
                                       halftime_detail::WithA(kWhite, ra), scBuf);
 
         // 4 compact stat rows: FG% (or FGM if fga==0), REB, AST, STL
@@ -465,22 +634,22 @@ inline void Halftime_Draw() {
         std::snprintf(rVal[2], sizeof(rVal[2]), "%d", tm.ast);
         std::snprintf(rVal[3], sizeof(rVal[3]), "%d", tm.stl);
 
-        const float statTop = bodyY0 + 41.0f * u;
-        const float statGap = 51.0f * u;
+        const float statTop = bodyY0 + 34.0f * u;
+        const float statGap = 41.0f * u;
         for (int i = 0; i < 4; ++i) {
             const float ry = statTop + i * statGap + 12.0f * u;
             if (isAway) {
-                halftime_detail::DrawFitRight(dl, fCond, hx0 + 100.0f * u, ry, 22.0f * u, 70.0f * u, halftime_detail::WithA(kMuted, ra), rLbl[i]);
-                halftime_detail::DrawFitLeft(dl, fSans,  hx0 + 165.0f * u, ry, 44.0f * u, 110.0f * u, halftime_detail::WithA(kWhite, ra), rVal[i]);
+                halftime_detail::DrawFitRight(dl, fCond, hx0 + 96.0f * u, ry, 14.5f * u, 60.0f * u, halftime_detail::WithA(kMuted, ra), rLbl[i]);
+                halftime_detail::DrawFitLeft(dl, fSans,  hx0 + 114.0f * u, ry, 29.0f * u, 120.0f * u, halftime_detail::WithA(kWhite, ra), rVal[i]);
             } else {
-                halftime_detail::DrawFitRight(dl, fSans, hx1 - 165.0f * u, ry, 44.0f * u, 110.0f * u, halftime_detail::WithA(kWhite, ra), rVal[i]);
-                halftime_detail::DrawFitLeft(dl, fCond,  hx1 - 100.0f * u, ry, 22.0f * u, 70.0f * u, halftime_detail::WithA(kMuted, ra), rLbl[i]);
+                halftime_detail::DrawFitRight(dl, fSans, hx1 - 114.0f * u, ry, 29.0f * u, 120.0f * u, halftime_detail::WithA(kWhite, ra), rVal[i]);
+                halftime_detail::DrawFitLeft(dl, fCond,  hx1 - 96.0f * u, ry, 14.5f * u, 60.0f * u, halftime_detail::WithA(kMuted, ra), rLbl[i]);
             }
         }
 
         // Player portrait cutout (inward near center seam, bottom-clipped flush with card bottom)
-        const float portW = 240.0f * u;
-        const float portH = 240.0f * u;
+        const float portW = 292.0f * u;
+        const float portH = 300.0f * u;
         const float portCx = isAway ? (hx1 - portW * 0.48f) : (hx0 + portW * 0.48f);
         const float portCy = cy1 - portH * 0.49f;
         dl->PushClipRect(ImVec2(hx0, bodyY0), ImVec2(hx1, cy1), true);
@@ -498,21 +667,21 @@ inline void Halftime_Draw() {
 
         const float txtEdge = isAway ? (hx0 + 28.0f * u) : (hx1 - 28.0f * u);
         const float txtMaxW = hW * 0.72f;
-        const float yEye    = cy1 - 115.0f * u;
-        const float yNm     = cy1 - 76.0f * u;
-        const float ySt     = cy1 - 33.0f * u;
+        const float yEye    = cy1 - 92.0f * u;
+        const float yNm     = cy1 - 60.0f * u;
+        const float ySt     = cy1 - 26.0f * u;
         const ImU32 nameShd = halftime_detail::WithA(IM_COL32(0, 0, 0, 175), ra);
-        const float lSz = 18.0f * u;
-        const float vSz = 31.0f * u;
+        const float lSz = 12.5f * u;
+        const float vSz = 21.0f * u;
         const float kvGap = 6.0f * u;
-        const float pGap  = 28.0f * u;
+        const float pGap  = 22.0f * u;
         const char* pLbls[3] = { "PTS", "REB", "AST" };
         const char* pVals[3] = { vPts, vReb, vAst };
 
         if (isAway) {
-            halftime_detail::DrawFitLeft(dl, fCond, txtEdge, yEye, 23.0f * u, txtMaxW, halftime_detail::WithA(kMuted, ra), "TOP PERFORMER");
-            halftime_detail::DrawFitLeft(dl, fSans, txtEdge + 1.5f * u, yNm + 1.5f * u, 38.0f * u, txtMaxW, nameShd, pName);
-            halftime_detail::DrawFitLeft(dl, fSans, txtEdge, yNm,  38.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pName);
+            halftime_detail::DrawFitLeft(dl, fCond, txtEdge, yEye, 13.5f * u, txtMaxW, halftime_detail::WithA(kMuted, ra), "TOP PERFORMER");
+            halftime_detail::DrawFitLeft(dl, fSans, txtEdge + 1.5f * u, yNm + 1.5f * u, 31.0f * u, txtMaxW, nameShd, pName);
+            halftime_detail::DrawFitLeft(dl, fSans, txtEdge, yNm,  31.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pName);
             float sx = txtEdge;
             for (int i = 0; i < 3; ++i) {
                 const ImVec2 ls = fCond->CalcTextSizeA(lSz, 1000.0f, 0.0f, pLbls[i]);
@@ -523,9 +692,9 @@ inline void Halftime_Draw() {
                 sx += vs.x + pGap;
             }
         } else {
-            halftime_detail::DrawFitRight(dl, fCond, txtEdge, yEye, 23.0f * u, txtMaxW, halftime_detail::WithA(kMuted, ra), "TOP PERFORMER");
-            halftime_detail::DrawFitRight(dl, fSans, txtEdge + 1.5f * u, yNm + 1.5f * u, 38.0f * u, txtMaxW, nameShd, pName);
-            halftime_detail::DrawFitRight(dl, fSans, txtEdge, yNm,  38.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pName);
+            halftime_detail::DrawFitRight(dl, fCond, txtEdge, yEye, 13.5f * u, txtMaxW, halftime_detail::WithA(kMuted, ra), "TOP PERFORMER");
+            halftime_detail::DrawFitRight(dl, fSans, txtEdge + 1.5f * u, yNm + 1.5f * u, 31.0f * u, txtMaxW, nameShd, pName);
+            halftime_detail::DrawFitRight(dl, fSans, txtEdge, yNm,  31.0f * u, txtMaxW, halftime_detail::WithA(kWhite, ra), pName);
             float sx = txtEdge;
             for (int i = 2; i >= 0; --i) {
                 const ImVec2 ls = fCond->CalcTextSizeA(lSz, 1000.0f, 0.0f, pLbls[i]);
