@@ -2796,25 +2796,25 @@ static void InstallVcuiLogHook(uintptr_t gameBase) {
 
 // ---- VCLOCALIZE::GetString GOT hook: rename "CREDITS" -> "PATATAS MODS" ----
 // Verified matching on both /sdcard/Download and /sdcard/Download/libusing (GOT slot 0x262d978).
-using VcLocalizeGetStringFn_t = const wchar_t* (*)(void* self, uint32_t crc);
+using VcLocalizeGetStringFn_t = const char16_t* (*)(void* self, uint32_t crc);
 static constexpr uintptr_t kVcLocalizeGetStrGotOff = 0x262d978u;
 static VcLocalizeGetStringFn_t g_origVcLocalizeGetString = nullptr;
 static bool                    g_vcLocalizeHooked        = false;
 
-static bool IsCreditsWideStr(const wchar_t* s) {
+static bool IsCreditsWideStr(const char16_t* s) {
     if (!s) return false;
     static const char* kTarget = "CREDITS";
     for (int i = 0; i < 7; ++i) {
-        const wchar_t ch = s[i];
+        const char16_t ch = s[i];
         if (ch == 0) return false;
-        const wchar_t up = (ch >= L'a' && ch <= L'z') ? (ch - (L'a' - L'A')) : ch;
-        if (up != static_cast<wchar_t>(kTarget[i])) return false;
+        const char16_t up = (ch >= u'a' && ch <= u'z') ? (ch - (u'a' - u'A')) : ch;
+        if (up != static_cast<char16_t>(kTarget[i])) return false;
     }
     return s[7] == 0;
 }
 
 // Temporary: records why the CREDITS rename does or does not fire.
-static void RenameDiag(const char* msg, const wchar_t* s) {
+static void RenameDiag(const char* msg, const char16_t* s) {
     static int left = 40;
     if (left <= 0) return;
     FILE* fp = std::fopen("/sdcard/Download/pwipe_rename.txt", "a");
@@ -2826,16 +2826,16 @@ static void RenameDiag(const char* msg, const wchar_t* s) {
     std::fclose(fp);
 }
 
-static const wchar_t* hooked_VcLocalizeGetString(void* self, uint32_t crc) {
-    const wchar_t* res = g_origVcLocalizeGetString ? g_origVcLocalizeGetString(self, crc) : nullptr;
+static const char16_t* hooked_VcLocalizeGetString(void* self, uint32_t crc) {
+    const char16_t* res = g_origVcLocalizeGetString ? g_origVcLocalizeGetString(self, crc) : nullptr;
     for (int i = 0; res && i < 48 && res[i]; ++i) {
-        if ((res[i] | 0x20) == L'c' && (res[i + 1] | 0x20) == L'r' && (res[i + 2] | 0x20) == L'e' && (res[i + 3] | 0x20) == L'd') {
+        if ((res[i] | 0x20) == u'c' && (res[i + 1] | 0x20) == u'r' && (res[i + 2] | 0x20) == u'e' && (res[i + 3] | 0x20) == u'd') {
             RenameDiag("seen", res);
             break;
         }
     }
     if (res && IsCreditsWideStr(res)) {
-        return L"PATATAS MODS";
+        return u"PATATAS MODS";
     }
     return res;
 }
