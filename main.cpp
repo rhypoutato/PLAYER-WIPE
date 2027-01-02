@@ -208,6 +208,7 @@ static PauseVoidFn_t       g_pauseGameFn       = nullptr;
 static PausePopupFn_t      g_pausePopupFn      = nullptr;
 static PausePopupFn_t      g_pausePushCascadeFn = nullptr;
 static PausePopupFn_t      g_procPopSwitchTo   = nullptr;
+static PausePopupFn_t      g_procPushTo        = nullptr;
 static const void*         g_pauseMenus[PI_COUNT] = {};   // filled by dlsym, indexed by PauseItem
 static void*               g_lastPauseProc     = nullptr;
 static bool                g_pauseSubScreenActive = false;
@@ -2436,6 +2437,12 @@ static void PauseMenu_OpenItemCb(PauseItem item) {
         g_switchPres(g_pauseProc ? g_pauseProc : g_lastPauseProc, s_dummySubItem);
         return;
     }
+    // SubstituteMenu pops itself on exit: push it, so the pause menu stays underneath (switching = black screen)
+    if (item == PI_SUBS && g_procPushTo && g_pauseMenus[item] && (g_pauseProc || g_lastPauseProc)) {
+        g_pauseSubScreenActive = true;
+        g_procPushTo(g_pauseProc ? g_pauseProc : g_lastPauseProc, g_pauseMenus[item]);
+        return;
+    }
     if (!LaunchStockPauseMenu(g_pauseMenus[item])) LOGW("pause item %d: stock menu not resolved", item);
 }
 static void PauseMenu_OpenPauseCb() {
@@ -4341,6 +4348,7 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pauseGameFn       = reinterpret_cast<PauseVoidFn_t>(dlsym(h, "_Z30SlideOnNav_PauseMenu_PauseGameP16PROCESS_INSTANCE"));
             g_pausePopupFn      = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z26SlideOnNav_PauseMenu_PopupP16PROCESS_INSTANCEPK4MENU"));
             g_pausePushCascadeFn = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z37SlideOnNav_PauseMenu_PushPauseCascadeP16PROCESS_INSTANCEPK4MENU"));
+            g_procPushTo        = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z14Process_PushToP16PROCESS_INSTANCEPK4MENU"));
             g_procPopSwitchTo   = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z19Process_PopSwitchToP16PROCESS_INSTANCEPK4MENU"));
             static constexpr const char* kPauseMenuSyms[PI_COUNT] = {
                 "SubstituteMenu", "CoachSettingsMenu", "BoxScoreMenu_InGame", "InstantReplayMenu",
