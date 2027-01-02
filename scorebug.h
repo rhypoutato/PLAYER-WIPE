@@ -1885,8 +1885,8 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     const float scale = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
     const float u = std::min(scale * 0.869f, (sw * 0.92f) / 1040.0f); // +10% balanced Sportsnet size
     const float sbW = 1040.0f * u;
-    const float barH = 92.0f * u;
-    const float stripH = 38.0f * u; // taller readable strip for 720p + assoc banner
+    const float barH = 80.0f * u;
+    const float stripH = 26.0f * u;
     const float totalH = barH + stripH;
     float x0 = 0.0f, y0 = 0.0f;
     bool fdIsTop = false, fdIsLeft = false, fdIsRight = false;
@@ -1894,11 +1894,12 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     const float yMid = y0 + barH;
     const float yBot = yMid + stripH;
     const float centerX = x0 + sbW * 0.5f;
-    const float clkW = 224.0f * u;
+    const float clkW = 270.0f * u;
     const float clkL = centerX - clkW * 0.5f;
     const float clkR = centerX + clkW * 0.5f;
-    const float scW  = 118.0f * u;
-    const float pillR = barH * 0.44f; // Sportsnet rounded capsule-bevel shape (1000025836.png)
+    const float scW  = 121.0f * u;
+    const float bonW = 23.0f * u;
+    const float pillR = 14.0f * u; // shallow rounded ends, logos sit inside
 
     // Sportsnet rule: ONE unified color per side — away ALWAYS brushed silver/gray, home ALWAYS team primary
     const ImU32 awaySilverTop = IM_COL32(214, 220, 228, 255);
@@ -1940,12 +1941,21 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     if (aFrame >= 0.0f) sb_detail::DrawScoreSweep(dl, x0, clkL, y0, yMid, x0, wingW, awayPri, aFrame, bEnd);
     if (hFrame >= 0.0f) sb_detail::DrawScoreSweep(dl, clkR, x0 + sbW, y0, yMid, x0 + sbW, wingW, homePri, hFrame, bEnd);
 
-    // Bottom dark metallic strip tucked cleanly inside pill bottom edge
-    dl->AddRectFilled(ImVec2(x0, yMid), ImVec2(x0 + sbW, yBot), IM_COL32(36, 40, 48, 250), pillR, ImDrawFlags_RoundCornersBottom);
-    dl->AddLine(ImVec2(x0 + 8.0f * u, yMid), ImVec2(x0 + sbW - 8.0f * u, yMid), IM_COL32(236, 240, 246, 170), 1.4f * u);
+    // Perforated texture on the silver away wing
+    for (float py = y0 + 8.0f * u; py < yMid - 4.0f * u; py += 9.0f * u)
+        for (float px = x0 + 14.0f * u; px < clkL - scW - bonW - 3.0f * u; px += 9.0f * u)
+            dl->AddRectFilled(ImVec2(px, py), ImVec2(px + 2.2f * u, py + 3.2f * u), IM_COL32(120, 128, 142, 80));
+    dl->AddRect(ImVec2(clkR + 2.0f * u, y0 + 2.0f * u), ImVec2(clkR + scW - 2.0f * u, yMid - 2.0f * u),
+                IM_COL32(255, 255, 255, 110), 0.0f, 0, 1.4f * u);
 
-    // Sportsnet layout: team records in outer yellow zones (+25% font), 7 timeout bars in inner blue zones, banner centered!
-    const float stripCy = (yMid + yBot) * 0.5f;
+    // Bottom silver rail with dark slant-ended timeout inset
+    dl->AddRectFilled(ImVec2(x0, yMid), ImVec2(x0 + sbW, yBot), IM_COL32(196, 203, 214, 255), pillR, ImDrawFlags_RoundCornersBottom);
+    dl->AddQuadFilled(ImVec2(x0 + 104.0f * u, yMid), ImVec2(x0 + sbW - 104.0f * u, yMid),
+                      ImVec2(x0 + sbW - 90.0f * u, yBot - 3.0f * u), ImVec2(x0 + 90.0f * u, yBot - 3.0f * u),
+                      IM_COL32(24, 28, 35, 255));
+
+    // Records in white tabs at both bottom corners
+    const float stripCy = yMid + (stripH - 3.0f * u) * 0.5f;
     auto fmtShortRec = [](const SbAssocTeam& t, char* out, size_t n) {
         if (!g_assoc.valid || !t.valid) { out[0] = '\0'; return; }
         if (t.l10W >= 0 && t.l10L >= 0) std::snprintf(out, n, "%d-%d", t.l10W, t.l10L);
@@ -1955,82 +1965,86 @@ inline void Scorebug_DrawFanDuel(ImDrawList* dl, float sw, float sh, double now,
     char aRec[20] = {}, hRec[20] = {};
     fmtShortRec(g_assoc.away, aRec, sizeof(aRec));
     fmtShortRec(g_assoc.home, hRec, sizeof(hRec));
-    const float recFs = 30.0f * u; // +25% bold record filling outer yellow edge
-    if (aRec[0]) {
-        sb_detail::DrawCenteredText(dl, condFont, recFs, ImVec2(x0 + 62.0f * u, stripCy),
-                                    IM_COL32(252, 253, 255, 255), aRec);
-    }
-    if (hRec[0]) {
-        sb_detail::DrawCenteredText(dl, condFont, recFs, ImVec2(x0 + sbW - 62.0f * u, stripCy),
-                                    IM_COL32(252, 253, 255, 255), hRec);
-    }
-    // 7 timeout dashes tucked cleanly in inner blue zones
-    const float toW = 19.0f * u, toGap = 5.0f * u, toH = 5.8f * u;
-    for (int i = 0; i < 7; ++i) {
-        const float ax = x0 + 118.0f * u + i * (toW + toGap);
+    const ImU32 ink = IM_COL32(14, 16, 22, 255);
+    const ImU32 white = IM_COL32(252, 253, 255, 255);
+    dl->AddRectFilled(ImVec2(x0, yMid), ImVec2(x0 + 96.0f * u, yBot), white, pillR, ImDrawFlags_RoundCornersBottomLeft);
+    dl->AddRectFilled(ImVec2(x0 + sbW - 96.0f * u, yMid), ImVec2(x0 + sbW, yBot), white, pillR, ImDrawFlags_RoundCornersBottomRight);
+    if (aRec[0]) sb_detail::DrawCenteredText(dl, condFont, 27.0f * u, ImVec2(x0 + 48.0f * u, yMid + stripH * 0.48f), ink, aRec);
+    if (hRec[0]) sb_detail::DrawCenteredText(dl, condFont, 27.0f * u, ImVec2(x0 + sbW - 48.0f * u, yMid + stripH * 0.48f), ink, hRec);
+
+    // 7 timeout dashes per side; remaining ones light up nearest the center
+    const float toW = 27.0f * u, toGap = 9.0f * u, toH = 6.0f * u;
+    for (int i = 0; i < 7; ++i) { // i = 0 is the dash nearest the center
+        const float ax = centerX - 163.0f * u - (i + 1) * toW - i * toGap;
+        const float hx = centerX + 163.0f * u + i * (toW + toGap);
         dl->AddRectFilled(ImVec2(ax, stripCy - toH * 0.5f), ImVec2(ax + toW, stripCy + toH * 0.5f),
-                          (i < g_sb.away.timeoutsLeft) ? IM_COL32(250, 252, 255, 248) : IM_COL32(255, 255, 255, 50), 1.5f * u);
-        const float hx = x0 + sbW - 118.0f * u - (i + 1) * toW - i * toGap;
+                          (i < g_sb.away.timeoutsLeft) ? white : IM_COL32(255, 255, 255, 50), toH * 0.5f);
         dl->AddRectFilled(ImVec2(hx, stripCy - toH * 0.5f), ImVec2(hx + toW, stripCy + toH * 0.5f),
-                          (i < g_sb.home.timeoutsLeft) ? IM_COL32(250, 252, 255, 248) : IM_COL32(255, 255, 255, 50), 1.5f * u);
-    }
-    if (g_assoc.valid && g_assoc.footerBanner[0]) {
-        const float innerSpan = (sbW - 620.0f * u);
-        const float aFs = sb_detail::FitFontSize(condFont, 27.0f * u, 16.0f * u, g_assoc.footerBanner, std::max(140.0f * u, innerSpan));
-        sb_detail::DrawCenteredText(dl, condFont, aFs, ImVec2(centerX, stripCy), IM_COL32(252, 253, 255, 255), g_assoc.footerBanner);
+                          (i < g_sb.home.timeoutsLeft) ? white : IM_COL32(255, 255, 255, 50), toH * 0.5f);
     }
 
-    // Continuous 2-pass silver-metallic chrome bevel ring around entire capsule-pill
-    dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + sbW, yBot), IM_COL32(218, 224, 234, 235), pillR, 0, 2.8f * u);
-    dl->AddRect(ImVec2(x0 - 1.2f * u, y0 - 1.2f * u), ImVec2(x0 + sbW + 1.2f * u, yBot + 1.2f * u),
-                IM_COL32(20, 24, 30, 220), pillR + 1.2f * u, 0, 1.3f * u);
+    // Vertical BONUS tabs between abbreviation and score
+    auto bonusTab = [&](float bx, float angle) {
+        dl->AddRectFilled(ImVec2(bx, y0 + 3.0f * u), ImVec2(bx + bonW, yMid - 2.0f * u), white);
+        sb_detail::DrawRotatedText(dl, condFont, 22.0f * u, ImVec2(bx + bonW * 0.5f, y0 + barH * 0.50f),
+                                   ink, "BONUS", angle);
+    };
+    if (g_sb.away.inBonus) bonusTab(clkL - scW - bonW, -1.570796f);
+    if (g_sb.home.inBonus) bonusTab(clkR + scW, 1.570796f);
+
+    // Chrome bevel ring
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + sbW, yBot), IM_COL32(218, 224, 234, 245), pillR, 0, 4.0f * u);
+    dl->AddRect(ImVec2(x0 - 2.0f * u, y0 - 2.0f * u), ImVec2(x0 + sbW + 2.0f * u, yBot + 2.0f * u),
+                IM_COL32(60, 66, 76, 230), pillR + 2.0f * u, 0, 1.5f * u);
 
     // Bold condensed HOU / IND pulled tightly next to overhanging circular logos
     char aAb[12], hAb[12];
     sb_detail::UpperCopy(aAb, sizeof(aAb), g_sb.away.abbrev);
     sb_detail::UpperCopy(hAb, sizeof(hAb), g_sb.home.abbrev);
-    const float fdAbbrMaxW = 178.0f * u;
-    const float aAbFs = sb_detail::FitFontSize(condFont, 62.0f * 1.40f * u, 42.0f * u, aAb, fdAbbrMaxW);
-    const float hAbFs = sb_detail::FitFontSize(condFont, 62.0f * 1.40f * u, 42.0f * u, hAb, fdAbbrMaxW);
+    const float fdAbbrMaxW = 140.0f * u;
+    const float aAbFs = sb_detail::FitFontSize(condFont, 84.0f * u, 42.0f * u, aAb, fdAbbrMaxW);
+    const float hAbFs = sb_detail::FitFontSize(condFont, 84.0f * u, 42.0f * u, hAb, fdAbbrMaxW);
     // Dark crisp ink on always-silver away wing; luminance-checked on home wing
     const ImU32 hAbCol = (sb_detail::Luminance(homePri) > 0.62f) ? IM_COL32(18, 22, 30, 255) : IM_COL32(252, 253, 255, 255);
-    sb_detail::DrawCenteredText(dl, condFont, aAbFs, ImVec2(clkL - scW - 92.0f * u, y0 + barH * 0.50f),
+    sb_detail::DrawCenteredText(dl, condFont, aAbFs, ImVec2(x0 + 169.0f * u, y0 + barH * 0.50f),
                                 IM_COL32(18, 22, 30, 255), aAb);
-    sb_detail::DrawCenteredText(dl, condFont, hAbFs, ImVec2(clkR + scW + 92.0f * u, y0 + barH * 0.50f),
+    sb_detail::DrawCenteredText(dl, condFont, hAbFs, ImVec2(x0 + sbW - 171.0f * u, y0 + barH * 0.50f),
                                 hAbCol, hAb);
 
     // Scores (Barlow Condensed Bold — dark on silver left cell, white on navy right cell)
     const ImU32 hNumCol = (sb_detail::Luminance(homePri) > 0.62f) ? IM_COL32(18, 22, 30, 255) : IM_COL32(252, 253, 255, 255);
-    sb_detail::DrawScoreTransition(dl, condFont, clkL - scW, y0, scW, barH,
-                                   g_sb.away.score, IM_COL32(18, 20, 26, 255), g_sb.burstPts, g_sb.burstOldScore, aFrame, scale * 1.70f);
-    sb_detail::DrawScoreTransition(dl, condFont, clkR, y0, scW, barH,
-                                   g_sb.home.score, hNumCol, g_sb.burstPts, g_sb.burstOldScore, hFrame, scale * 1.70f);
+    sb_detail::DrawScoreTransition(dl, condFont, clkL - scW, y0 - 0.07f * barH, scW, barH * 1.14f,
+                                   g_sb.away.score, IM_COL32(18, 20, 26, 255), g_sb.burstPts, g_sb.burstOldScore, aFrame, scale * 1.70f, true, 0.50f);
+    sb_detail::DrawScoreTransition(dl, condFont, clkR, y0 - 0.07f * barH, scW, barH * 1.14f,
+                                   g_sb.home.score, hNumCol, g_sb.burstPts, g_sb.burstOldScore, hFrame, scale * 1.70f, true, 0.50f);
     if (g_sb.burstPts == 3) {
         sb_detail::DrawThreeHand(dl, condFont, clkL - scW * 0.5f, yMid, barH, awayPri, g_sb.away.secondary, false, aFrame);
         sb_detail::DrawThreeHand(dl, condFont, clkR + scW * 0.5f, yMid, barH, homePri, g_sb.home.secondary, true, hFrame);
     }
 
-    // Center clock hub ("2nd  0:53  17")
+    // Center clock hub ("4TH  :49  24")
     char qBuf[12], clkBuf[16], scBuf[12];
     sb_detail::FormatQuarter(g_sb.quarter, qBuf, sizeof(qBuf));
-    if (g_sb.hasClock) sb_detail::FormatClock(g_sb.clockSec, clkBuf, sizeof(clkBuf));
-    else std::snprintf(clkBuf, sizeof(clkBuf), "0:00");
+    for (char* c = qBuf; *c; ++c) *c = static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
+    if (!g_sb.hasClock) std::snprintf(clkBuf, sizeof(clkBuf), "0:00");
+    else if (g_sb.clockSec < 60) std::snprintf(clkBuf, sizeof(clkBuf), ":%02d", std::max(0, g_sb.clockSec));
+    else sb_detail::FormatClock(g_sb.clockSec, clkBuf, sizeof(clkBuf));
     if (g_sb.hasShotClock) std::snprintf(scBuf, sizeof(scBuf), "%d", std::clamp(g_sb.shotClock, 0, 24));
     else std::snprintf(scBuf, sizeof(scBuf), "24");
     const bool scLow = g_sb.hasShotClock && g_sb.shotClock <= 5;
     // +15% larger Sportsnet center clock fonts
-    sb_detail::DrawCenteredText(dl, condFont, 31.0f * u, ImVec2(clkL + 35.0f * u, y0 + barH * 0.54f),
+    sb_detail::DrawCenteredText(dl, condFont, 33.0f * u, ImVec2(clkL + 47.0f * u, y0 + barH * 0.54f),
                                 IM_COL32(236, 240, 246, 248), qBuf);
-    const float clkFs = sb_detail::FitFontSize(condFont, 55.2f * u, 30.0f * u, clkBuf, 118.0f * u);
+    const float clkFs = sb_detail::FitFontSize(condFont, 60.0f * u, 30.0f * u, clkBuf, 124.0f * u);
     sb_detail::DrawCenteredText(dl, condFont, clkFs, ImVec2(centerX + 2.0f * u, y0 + barH * 0.50f),
                                 IM_COL32(252, 253, 255, 255), clkBuf);
-    sb_detail::DrawCenteredText(dl, condFont, 31.0f * u, ImVec2(clkR - 27.0f * u, y0 + barH * 0.54f),
+    sb_detail::DrawCenteredText(dl, condFont, 35.0f * u, ImVec2(clkR - 42.0f * u, y0 + barH * 0.54f),
                                 scLow ? IM_COL32(248, 84, 84, 255) : IM_COL32(236, 240, 246, 248), scBuf);
 
-    // Large overhanging circular 3D logos framing the curved pill ends
-    const float lSz = barH * 1.12f;
-    const ImVec2 aC(x0 + 44.0f * u, y0 + barH * 0.50f);
-    const ImVec2 hC(x0 + sbW - 44.0f * u, y0 + barH * 0.50f);
+    // Team logos inside the frame ends
+    const float lSz = barH * 0.92f;
+    const ImVec2 aC(x0 + 52.0f * u, y0 + barH * 0.50f);
+    const ImVec2 hC(x0 + sbW - 54.0f * u, y0 + barH * 0.50f);
     if (awayLogo.id != 0) wipe_detail::DrawLogoNormalized(dl, awayLogo, aC.x, aC.y, lSz, 1.0f);
     else sb_detail::DrawFallbackCrest(dl, aC, 38.0f * u, g_sb.away.abbrev);
     if (homeLogo.id != 0) wipe_detail::DrawLogoNormalized(dl, homeLogo, hC.x, hC.y, lSz, 1.0f);
