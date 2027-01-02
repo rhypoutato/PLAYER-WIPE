@@ -2424,11 +2424,22 @@ static void PauseMenu_Queue(int act) {
     g_pauseTapTid = gettid();
     __atomic_store_n(&g_pauseAct, act, __ATOMIC_RELEASE);
 }
+static bool WriteTextWordSafe(uint32_t* site, uint32_t word);
+// The stock quit popup is online-only: its update callback (0xf96690) closes it at once offline.
+// Make the callback return true (keep open). Signature-checked, so it patches only once.
+static void KeepQuitPopupOpen() {
+    if (!g_gameBase) return;
+    auto* site = reinterpret_cast<uint32_t*>(g_gameBase + 0xf96690u);
+    if (!IsMapped(site, 8) || site[0] != 0x6dbd23e9u || site[1] != 0xa9014ff4u) return;
+    if (WriteTextWordSafe(site + 1, 0xd65f03c0u))   // ret
+        WriteTextWordSafe(site, 0x52800020u);       // mov w0, #1
+}
 static VoidNoArg_t g_origBeginFrame = nullptr;
 static void hooked_VCScreenBeginFrame() {
     if (__atomic_exchange_n(&g_quitQueued, false, __ATOMIC_ACQ_REL)) {
         void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc;
         if (g_queryQuitConsent && proc) {
+            KeepQuitPopupOpen();
             g_quitDialogPending.store(true);
             g_queryQuitConsent(proc, s_dummySubItem);
         }
