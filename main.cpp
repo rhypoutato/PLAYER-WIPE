@@ -212,6 +212,11 @@ static PausePopupFn_t      g_procPushTo        = nullptr;
 static const void*         g_pauseMenus[PI_COUNT] = {};   // filled by dlsym, indexed by PauseItem
 static void*               g_lastPauseProc     = nullptr;
 static bool                g_pauseSubScreenActive = false;
+using ProcGetMenu_t        = const void* (*)(const void* proc);
+static ProcGetMenu_t       g_procGetMenu       = nullptr;
+static const void*         g_stockPauseMenus[5] = {}; // stock nav menus that Back can land on
+static const void*         g_pauseHomeMenu     = nullptr; // menu under our overlay at launch
+static bool                g_pauseLeftHome     = false;
 static bool                g_pregameObserversInstalled = false;
 static double              g_titleBarDelayUntil = 0.0;
 // Safe 4-byte atomic runtime NOP toggle at Menu_CommonDraw bl 0xf2e4f0 (leaves sigx_app @ 0xf3462c untouched)
@@ -2426,12 +2431,32 @@ static bool LaunchStockPauseMenu(const void* menu) {
     fn(proc, menu);
     return true;
 }
+// Back on a stock screen lands on the stock pause nav: put our menu back over it
+static void PauseMenu_CheckSubScreenReturn() {
+    void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc;
+    if (!g_pauseSubScreenActive || !g_procGetMenu || !proc) return;
+    const void* cur = g_procGetMenu(proc);
+    if (!cur) return;
+    bool onPauseNav = (cur == g_pauseHomeMenu);
+    for (const void* m : g_stockPauseMenus) onPauseNav = onPauseNav || (cur == m);
+    if (!onPauseNav) {
+        g_pauseLeftHome = true; // the switch can take a few frames
+    } else if (g_pauseLeftHome) {
+        g_pauseLeftHome = false;
+        g_pauseSubScreenActive = false;
+        PauseMenu_ResetDismiss();
+        SetSbPaused(true);
+    }
+}
 static void PauseMenu_OpenItemCb(PauseItem item) {
     // SEB MODS lives inside libcourtstyle's stock nav: step aside so the stock pause menu shows
     if (item == PI_SEB) {
         g_pauseMenu.dismissed = true;
         return;
     }
+    void* cur = g_pauseProc ? g_pauseProc : g_lastPauseProc;
+    g_pauseHomeMenu = (g_procGetMenu && cur) ? g_procGetMenu(cur) : nullptr;
+    g_pauseLeftHome = false;
     if (item == PI_PRESENTATION && g_switchPres && (g_pauseProc || g_lastPauseProc)) {
         g_pauseSubScreenActive = true;
         g_switchPres(g_pauseProc ? g_pauseProc : g_lastPauseProc, s_dummySubItem);
@@ -3910,6 +3935,7 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             const CachedTexture subLogo = (g_subMenu.open && subTm.logoKey[0])
                 ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, subTm.logoKey, "logo")
                 : CachedTexture{};
+            PauseMenu_CheckSubScreenReturn();
             const bool onStockSubScreen = g_pauseSubScreenActive && g_pauseIsMain && !g_pauseIsMain();
             const bool hideStockPause = g_cfg.pauseMenu && g_sb.isPaused && !g_pauseMenu.dismissed && !onStockSubScreen && g_dialogDepth.load() <= 0;
             const bool inMatchState = g_sb.inGame || g_sb.inQuarterBreak || g_sb.quarter >= 2 ||
@@ -4348,6 +4374,14 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pauseGameFn       = reinterpret_cast<PauseVoidFn_t>(dlsym(h, "_Z30SlideOnNav_PauseMenu_PauseGameP16PROCESS_INSTANCE"));
             g_pausePopupFn      = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z26SlideOnNav_PauseMenu_PopupP16PROCESS_INSTANCEPK4MENU"));
             g_pausePushCascadeFn = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z37SlideOnNav_PauseMenu_PushPauseCascadeP16PROCESS_INSTANCEPK4MENU"));
+            g_procGetMenu       = reinterpret_cast<ProcGetMenu_t>(dlsym(h, "_Z15Process_GetMenuPK16PROCESS_INSTANCE"));
+            {
+                static constexpr const char* kNavSyms[5] = {
+                    "SlideOnNav_PauseMenu_Main", "SlideOnNav_PauseMenu_Coaching", "SlideOnNav_PauseMenu_GameStats",
+                    "SlideOnNav_PauseMenu_Tools", "SlideOnNav_PauseMenu_Main_QuitOptionOnly"
+                };
+                for (int i = 0; i < 5; ++i) g_stockPauseMenus[i] = dlsym(h, kNavSyms[i]);
+            }
             g_procPushTo        = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z14Process_PushToP16PROCESS_INSTANCEPK4MENU"));
             g_procPopSwitchTo   = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z19Process_PopSwitchToP16PROCESS_INSTANCEPK4MENU"));
             static constexpr const char* kPauseMenuSyms[PI_COUNT] = {
