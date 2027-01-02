@@ -706,6 +706,234 @@ inline void DrawThreeHand(ImDrawList* dl, ImFont* font, float cx, float bottom, 
     label(0.56f, 0.78f + up, h * 0.16f, op);
 }
 
+// --- NBC-ONLY 1:1 +3 "OK" Sticker Hand (1000030327.mp4) ---
+// layer 0 = white outer die-cut sticker halo, 1 = solid rounded palm fill, 2 = white inner contour & creases.
+inline GLuint HandTextureNBC(int layer) {
+    static GLuint ids[3] = {0, 0, 0};
+    if (ids[layer]) return ids[layer];
+    constexpr int W = 256, H = 256;
+    auto seg = [](float x, float y, float ax, float ay, float bx, float by, float r) {
+        const float dx = bx - ax, dy = by - ay;
+        const float t = Clamp01(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy));
+        return std::hypot(x - ax - t * dx, y - ay - t * dy) - r;
+    };
+    auto cov = [](float d) { return Clamp01(0.5f - d * 1.4f); };
+    // Smooth-min for organic palm/finger blending
+    auto smin = [](float a, float b, float k) {
+        const float h = Clamp01(0.5f + 0.5f * (b - a) / k);
+        return a * h + b * (1.0f - h) - k * h * (1.0f - h);
+    };
+    std::vector<uint8_t> px(W * H * 4, 255);
+    for (int j = 0; j < H; ++j) {
+        for (int i = 0; i < W; ++i) {
+            // Virtual canvas 128x128 centered nicely with headroom for white sticker halo
+            const float x = (i + 0.5f) * 0.5f;
+            const float y = (j + 0.5f) * 0.5f;
+            // Splayed 3 raised fingers (middle, ring, pinky)
+            const float fMid   = seg(x, y, 56.0f, 66.0f, 47.0f, 16.0f, 7.6f);
+            const float fRing  = seg(x, y, 71.0f, 64.0f, 73.0f, 13.0f, 7.4f);
+            const float fPinky = seg(x, y, 83.0f, 70.0f, 97.0f, 25.0f, 6.6f);
+            // Rounded U-shaped palm base (no chunky vertical wrist column)
+            const float palmCore = seg(x, y, 60.0f, 79.0f, 74.0f, 79.0f, 23.0f);
+            const float palmBot  = seg(x, y, 63.0f, 90.0f, 72.0f, 92.0f, 19.0f);
+            // Thumb + index curving into crisp OK circle on left side
+            const float okCenterX = 39.0f, okCenterY = 67.0f;
+            const float okRing   = std::fabs(std::hypot(x - okCenterX, y - okCenterY) - 11.2f) - 5.2f;
+            const float bridge   = seg(x, y, 47.0f, 76.0f, 60.0f, 82.0f, 11.0f);
+            const float indexTop = seg(x, y, 45.0f, 56.0f, 56.0f, 67.0f, 7.2f);
+            // Exact circular OK hole punched cleanly through fill & inner line
+            const float okHole   = std::hypot(x - okCenterX, y - okCenterY) - 6.8f;
+
+            float dBody = smin(smin(fMid, fRing, 2.2f), fPinky, 2.2f);
+            dBody = smin(dBody, smin(palmCore, palmBot, 5.5f), 4.0f);
+            dBody = smin(dBody, smin(smin(okRing, bridge, 3.0f), indexTop, 3.0f), 2.5f);
+            const float dFill = std::max(dBody, -okHole);
+
+            float a = 0.0f;
+            if (layer == 0) {
+                // Bold bright-white outer die-cut sticker halo (leaves crisp white hole rim too)
+                const float dHalo = dBody - 3.0f;
+                const float dHoleInner = std::hypot(x - okCenterX, y - okCenterY) - 4.2f;
+                a = cov(std::max(dHalo, -dHoleInner));
+            } else if (layer == 1) {
+                a = cov(dFill);
+            } else {
+                // Inner contour outline + crisp finger-separation crease lines + OK ring accent
+                const float outline = cov(std::fabs(dFill + 0.8f) - 1.05f);
+                const float c1 = seg(x, y, 63.5f, 62.0f, 58.0f, 22.0f, 1.05f);
+                const float c2 = seg(x, y, 77.5f, 64.0f, 84.0f, 28.0f, 1.05f);
+                const float c3 = seg(x, y, 49.0f, 76.0f, 58.0f, 64.0f, 1.15f);
+                const float okInner = std::fabs(std::hypot(x - okCenterX, y - okCenterY) - 8.0f) - 0.95f;
+                const float creases = std::min({c1, c2, c3, okInner});
+                a = std::max(outline, std::min(cov(creases), cov(dFill)));
+            }
+            px[(j * W + i) * 4 + 3] = static_cast<uint8_t>(a * 255.0f + 0.5f);
+        }
+    }
+    GLint prev = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev);
+    glGenTextures(1, &ids[layer]);
+    glBindTexture(GL_TEXTURE_2D, ids[layer]);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev));
+    return ids[layer];
+}
+
+// Rotated image helper for tilted +3 hand sticker
+inline void DrawImageRotated(ImDrawList* dl, ImTextureID tex, ImVec2 center, float w, float h,
+                             float angleRad, bool mirror, ImU32 tint) {
+    const float c = std::cos(angleRad), s = std::sin(angleRad);
+    const float hw = w * 0.5f, hh = h * 0.5f;
+    auto rot = [&](float lx, float ly) {
+        return ImVec2(center.x + lx * c - ly * s, center.y + lx * s + ly * c);
+    };
+    const ImVec2 p0 = rot(-hw, -hh), p1 = rot(hw, -hh), p2 = rot(hw, hh), p3 = rot(-hw, hh);
+    const float u0 = mirror ? 1.0f : 0.0f, u1 = mirror ? 0.0f : 1.0f;
+    dl->AddImageQuad(tex, p0, p1, p2, p3, ImVec2(u0, 0.0f), ImVec2(u1, 0.0f), ImVec2(u1, 1.0f), ImVec2(u0, 1.0f), tint);
+}
+
+// Outlined rotated text helper (crisp 8-way dark stroke + bright white fill, zero mud)
+inline void DrawOutlinedRotatedTextNBC(ImDrawList* dl, ImFont* font, float fs, ImVec2 center,
+                                       float angleRad, ImU32 fillCol, ImU32 outlineCol, float strokePx, const char* txt) {
+    if (!font || !txt || !txt[0]) return;
+    const ImVec2 sz = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, txt);
+    const ImVec2 basePos(center.x - sz.x * 0.5f, center.y - sz.y * 0.5f);
+    const int vtxStart = dl->VtxBuffer.Size;
+    static const float dirs[8][2] = {
+        {1,0},{-1,0},{0,1},{0,-1},{0.707f,0.707f},{-0.707f,0.707f},{0.707f,-0.707f},{-0.707f,-0.707f}
+    };
+    for (int i = 0; i < 8; ++i) {
+        dl->AddText(font, fs, ImVec2(basePos.x + dirs[i][0] * strokePx, basePos.y + dirs[i][1] * strokePx), outlineCol, txt);
+    }
+    dl->AddText(font, fs, basePos, fillCol, txt);
+    const int vtxEnd = dl->VtxBuffer.Size;
+    const float c = std::cos(angleRad), s = std::sin(angleRad);
+    for (int i = vtxStart; i < vtxEnd; ++i) {
+        ImVec2& p = dl->VtxBuffer[i].pos;
+        const float dx = p.x - center.x, dy = p.y - center.y;
+        p.x = center.x + dx * c - dy * s;
+        p.y = center.y + dx * s + dy * c;
+    }
+}
+
+// NBC-only score transition synced to the ~2.65s (79.5f @ 30fps) +3 hand animation
+inline void DrawScoreTransitionNBC(ImDrawList* dl, ImFont* scoreFont,
+                                   float x0, float y0, float w, float h,
+                                   int score, ImU32 numCol,
+                                   int burstPts, int oldScore, float frame,
+                                   float scale) {
+    char sBuf[16];
+    std::snprintf(sBuf, sizeof(sBuf), "%d", std::max(0, score));
+    const float maxScoreFs = std::min(96.0f * scale, h * 0.96f);
+    const float fs = FitFontSize(scoreFont, maxScoreFs, 30.0f * scale, sBuf, w - 12.0f * scale);
+    const ImVec2 center(std::floor(x0 + w * 0.5f + 0.5f), std::floor(y0 + h * 0.485f + 0.5f));
+    const float step = h * (34.0f / 120.0f);
+
+    if (burstPts == 3 && frame >= 0.0f) {
+        dl->PushClipRect(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), true);
+        if (frame < 10.0f) {
+            // Old score slides downward & fades cleanly as the hand pops up
+            const float k = Smooth(0.0f, 8.0f, frame);
+            char oBuf[16];
+            std::snprintf(oBuf, sizeof(oBuf), "%d", std::max(0, oldScore));
+            const float oFs = FitFontSize(scoreFont, maxScoreFs, 30.0f * scale, oBuf, w - 12.0f * scale);
+            DrawCenteredText(dl, scoreFont, oFs, ImVec2(center.x, center.y + step * k),
+                             WithAlpha(numCol, 1.0f - k), oBuf);
+        } else if (frame >= 62.0f) {
+            // New score rolls up cleanly from below right as the hand exits (matches 1000030327.mp4 00:08.75)
+            const float k = Smooth(62.0f, 76.0f, frame);
+            const float ease = 1.0f - (1.0f - k) * (1.0f - k) * (1.0f - k);
+            DrawCenteredText(dl, scoreFont, fs, ImVec2(center.x, center.y + step * (1.0f - ease)),
+                             WithAlpha(numCol, k), sBuf);
+        }
+        dl->PopClipRect();
+        return;
+    }
+    DrawScoreTransition(dl, scoreFont, x0, y0, w, h, score, numCol, burstPts, oldScore, frame, scale, true);
+}
+
+// 1:1 NBC +3 "OK" Sticker Hand animation (79.5f @ 30fps = 2.65s). mirror = home/right side.
+inline void DrawThreeHandNBC(ImDrawList* dl, ImFont* font, float cx, float topEdgeY, float cellH,
+                             ImU32 primary, bool mirror, float frame) {
+    if (frame < 1.0f || frame >= 79.0f) return;
+    // Fade in quickly (1..7f), hold crisp, fade out smoothly (64..78f)
+    const float opIn  = Smooth(1.0f, 7.0f, frame);
+    const float opOut = 1.0f - Smooth(64.0f, 78.0f, frame);
+    const float op    = opIn * opOut;
+    if (op < 0.01f) return;
+
+    // Spring-overshoot pop (0.72 -> 1.09 -> 1.00) + gentle exit shrink
+    const float popK  = Clamp01((frame - 1.0f) / 11.0f);
+    const float back  = 1.0f + 2.15f * std::pow(popK - 1.0f, 3.0f) + 1.15f * std::pow(popK - 1.0f, 2.0f);
+    const float pop   = (frame < 12.0f) ? (0.72f + 0.28f * back)
+                                        : (1.0f - 0.14f * Smooth(65.0f, 79.0f, frame));
+    // Gentle micro-float during hold
+    const float holdBob = std::sin((frame - 12.0f) * 0.18f) * cellH * 0.024f * Smooth(10.0f, 20.0f, frame) * opOut;
+    const float riseY   = (1.0f - Smooth(1.0f, 9.0f, frame)) * cellH * 0.42f + Smooth(64.0f, 79.0f, frame) * cellH * 0.28f;
+
+    const float sz = cellH * 1.44f * pop;
+    const float dir = mirror ? -1.0f : 1.0f;
+    // Slight inward tilt matching reference (-11 deg on right/home, +11 deg on left/away)
+    const float baseTilt = (mirror ? -0.19f : 0.19f) + std::sin(frame * 0.12f) * 0.018f * opOut;
+    const ImVec2 hCenter(cx - dir * cellH * 0.02f, topEdgeY + cellH * 0.09f + riseY + holdBob);
+
+    // Ensure hand body fill is rich & dark enough that crisp white inner lines and +3 pop over any court
+    const ImU32 darkBase = IM_COL32(12, 18, 30, 255);
+    const ImU32 bodyFill = (Luminance(primary) > 0.45f) ? MixRgb(primary, darkBase, 0.58f)
+                                                        : MixRgb(primary, darkBase, 0.18f);
+    const ImU32 white    = IM_COL32(250, 252, 255, 255);
+    const ImU32 outline  = IM_COL32(10, 14, 22, 255);
+
+    const ImTextureID texHalo = static_cast<ImTextureID>(static_cast<uintptr_t>(HandTextureNBC(0)));
+    const ImTextureID texFill = static_cast<ImTextureID>(static_cast<uintptr_t>(HandTextureNBC(1)));
+    const ImTextureID texLine = static_cast<ImTextureID>(static_cast<uintptr_t>(HandTextureNBC(2)));
+
+    // 1) Grounded soft shadow
+    DrawImageRotated(dl, texHalo, ImVec2(hCenter.x + 2.5f, hCenter.y + 4.0f), sz, sz, baseTilt, mirror,
+                     WithAlpha(IM_COL32(0, 0, 0, 255), 0.48f * op));
+    // 2) Bright white outer die-cut sticker halo
+    DrawImageRotated(dl, texHalo, hCenter, sz, sz, baseTilt, mirror, WithAlpha(white, op));
+    // 3) Dark team-primary hand fill
+    DrawImageRotated(dl, texFill, hCenter, sz, sz, baseTilt, mirror, WithAlpha(bodyFill, op));
+    // 4) Crisp white inner contour, OK ring & finger creases
+    DrawImageRotated(dl, texLine, hCenter, sz, sz, baseTilt, mirror, WithAlpha(white, 0.96f * op));
+
+    // 5) Three staggered bold white "+3" callouts with crisp dark outer stroke
+    const float sStroke = std::max(1.6f, sz * 0.022f);
+    // Palm "+3" (largest, punches in with the hand)
+    const float palmOp = Smooth(3.0f, 9.0f, frame) * opOut;
+    const float palmSc = (frame < 13.0f) ? (0.78f + 0.22f * Smooth(3.0f, 11.0f, frame)) : 1.0f;
+    const ImVec2 palmPos(hCenter.x + dir * sz * 0.13f, hCenter.y + sz * 0.14f);
+    DrawOutlinedRotatedTextNBC(dl, font, sz * 0.26f * palmSc, palmPos, baseTilt * 0.35f,
+                               WithAlpha(white, palmOp), WithAlpha(outline, 0.95f * palmOp), sStroke, "+3");
+
+    // Left floating "+3" (angled slightly CCW beside OK loop)
+    const float fLeftT  = Smooth(5.0f, 14.0f, frame);
+    const float fLeftOp = fLeftT * opOut;
+    const float fLeftUp = Smooth(5.0f, 56.0f, frame) * sz * 0.09f;
+    if (fLeftOp > 0.01f) {
+        const ImVec2 lPos(hCenter.x - dir * sz * 0.56f, hCenter.y + sz * 0.10f - fLeftUp);
+        DrawOutlinedRotatedTextNBC(dl, font, sz * 0.21f * (0.75f + 0.25f * fLeftT), lPos,
+                                   mirror ? -0.24f : 0.24f,
+                                   WithAlpha(white, fLeftOp), WithAlpha(outline, 0.95f * fLeftOp), sStroke * 0.9f, "+3");
+    }
+
+    // Right floating "+3" (angled slightly CW above pinky)
+    const float fRightT  = Smooth(8.0f, 17.0f, frame);
+    const float fRightOp = fRightT * opOut;
+    const float fRightUp = Smooth(8.0f, 58.0f, frame) * sz * 0.11f;
+    if (fRightOp > 0.01f) {
+        const ImVec2 rPos(hCenter.x + dir * sz * 0.48f, hCenter.y - sz * 0.22f - fRightUp);
+        DrawOutlinedRotatedTextNBC(dl, font, sz * 0.20f * (0.75f + 0.25f * fRightT), rPos,
+                                   mirror ? 0.22f : -0.22f,
+                                   WithAlpha(white, fRightOp), WithAlpha(outline, 0.95f * fRightOp), sStroke * 0.9f, "+3");
+    }
+}
+
 } // namespace sb_detail
 
 // --- Triggers called from main.cpp ---
@@ -716,7 +944,7 @@ inline void Scorebug_TriggerBurst(int side, int pts, int oldScore = -1) {
     g_sb.burstPts      = pts;
     g_sb.burstOldScore = (oldScore >= 0) ? oldScore : std::max(0, (side == 1 ? g_sb.away.score : g_sb.home.score) - pts);
     g_sb.burstStart    = ImGui::GetTime();
-    g_sb.burstDur      = (pts == 3 ? 52.0 : 42.0) / 30.0;
+    g_sb.burstDur      = (pts == 3 ? ((g_sb.style == SB_STYLE_NBC) ? 79.5 : 52.0) : 42.0) / 30.0;
 }
 
 inline void Scorebug_TriggerPill(SbPillMode mode, const char* text, double dur = 3.0) {
@@ -1520,7 +1748,7 @@ inline void Scorebug_DrawFanDuelDrawer(ImDrawList* dl, float sw, double now,
 inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
                              const CachedTexture& awayLogo, const CachedTexture& homeLogo,
                              ImFont* wideFont, ImFont* condFont) {
-    const float scale  = std::clamp(sh / 1080.0f, 0.55f, 1.85f) * 0.80f;
+    const float scale  = std::clamp(sh / 1080.0f, 0.55f, 1.85f) * 0.85f;
     const float sbW    = 802.0f * scale; // -12% tighter width (removes empty gap between braces & scores)
     const float topH   = 110.0f * scale;
     const float botH   = 50.0f * scale;
@@ -1604,7 +1832,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     // +40% thicker/stretchier sideways 3-letter team tags (3-pass faux-bold)
     const float tagFs = sb_detail::FitFontSize(condFont, 74.0f * scale, 40.0f * scale, aAb, topH - 14.0f * scale);
     const float hTagFs = sb_detail::FitFontSize(condFont, 74.0f * scale, 40.0f * scale, hAb, topH - 14.0f * scale);
-    const float tagBold = 1.4f * scale;
+    const float tagBold = 0.75f * scale;
     sb_detail::DrawRotatedText(dl, condFont, tagFs, ImVec2(x0 + tagW * 0.5f - tagBold, inCy), aTagCol, aAb, -1.5707963f);
     sb_detail::DrawRotatedText(dl, condFont, tagFs, ImVec2(x0 + tagW * 0.5f,           inCy), aTagCol, aAb, -1.5707963f);
     sb_detail::DrawRotatedText(dl, condFont, tagFs, ImVec2(x0 + tagW * 0.5f + tagBold, inCy), aTagCol, aAb, -1.5707963f);
@@ -1639,13 +1867,13 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     const float aScW  = clkL - aScX0;
     const float hScX0 = clkR;
     const float hScW  = (x0 + sbW - 188.0f * scale) - clkR;
-    sb_detail::DrawScoreTransition(dl, nbcScoreFont, aScX0, inY0 - 0.12f * inH, aScW, inH * 1.24f,
-                                   g_sb.away.score, awayNum, g_sb.burstPts, g_sb.burstOldScore, aFrame, scale * 1.48f, true);
-    sb_detail::DrawScoreTransition(dl, nbcScoreFont, hScX0, inY0 - 0.12f * inH, hScW, inH * 1.24f,
-                                   g_sb.home.score, homeNum, g_sb.burstPts, g_sb.burstOldScore, hFrame, scale * 1.48f, true);
+    sb_detail::DrawScoreTransitionNBC(dl, nbcScoreFont, aScX0, inY0 - 0.12f * inH, aScW, inH * 1.24f,
+                                      g_sb.away.score, awayNum, g_sb.burstPts, g_sb.burstOldScore, aFrame, scale * 1.48f);
+    sb_detail::DrawScoreTransitionNBC(dl, nbcScoreFont, hScX0, inY0 - 0.12f * inH, hScW, inH * 1.24f,
+                                      g_sb.home.score, homeNum, g_sb.burstPts, g_sb.burstOldScore, hFrame, scale * 1.48f);
     if (g_sb.burstPts == 3) {
-        sb_detail::DrawThreeHand(dl, condFont, aScX0 + aScW * 0.5f, yMid, topH, awayPri, awaySec, false, aFrame);
-        sb_detail::DrawThreeHand(dl, condFont, hScX0 + hScW * 0.5f, yMid, topH, homePri, homeSec, true, hFrame);
+        sb_detail::DrawThreeHandNBC(dl, condFont, aScX0 + aScW * 0.5f, y0, topH, awayPri, false, aFrame);
+        sb_detail::DrawThreeHandNBC(dl, condFont, hScX0 + hScW * 0.5f, y0, topH, homePri, true, hFrame);
     }
 
     // Center glossy dark clock hub + frosted peacock fan + SOFTER condFont clock
@@ -1673,9 +1901,12 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     const char* brand = "peacock";
     const float brFs = 25.0f * scale;
     const float brW = brandFont->CalcTextSizeA(brFs, FLT_MAX, 0.0f, brand).x;
-    sb_detail::DrawCenteredText(dl, brandFont, brFs, ImVec2(cx - 3.0f * scale, y0 + 17.0f * scale), white, brand);
-    dl->AddLine(ImVec2(cx + brW * 0.5f + 2.0f * scale, y0 + 7.0f * scale),
-                ImVec2(cx + brW * 0.5f + 2.0f * scale, y0 + 28.0f * scale), white, 1.5f * scale);
+    const float brCx = std::floor(cx - 3.0f * scale + 0.5f);
+    const float brCy = std::floor(y0 + 17.0f * scale + 0.5f);
+    sb_detail::DrawCenteredText(dl, brandFont, brFs, ImVec2(brCx, brCy), white, brand);
+    const float divX = std::floor(cx + brW * 0.5f + 2.0f * scale + 0.5f);
+    dl->AddLine(ImVec2(divX, std::floor(y0 + 7.0f * scale + 0.5f)),
+                ImVec2(divX, std::floor(y0 + 28.0f * scale + 0.5f)), white, 1.5f * scale);
 
 
     char clkBuf[16];
@@ -1705,7 +1936,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     if (split) dl->AddText(condFont, qBig, ImVec2(qx, qY - qBig * 0.5f), white, qNum);
     dl->AddText(condFont, qSmall, ImVec2(qx + numW + 1.0f * scale, qY - qBig * 0.5f + 5.0f * scale), white, qSuf);
 
-    const ImVec2 scC(cx + 48.0f * scale, y0 + 92.0f * scale);
+    const ImVec2 scC(std::floor(cx + 48.0f * scale + 0.5f), std::floor(y0 + 92.0f * scale + 0.5f));
     if (scLow) dl->AddRectFilled(ImVec2(scC.x - 27.0f * scale, scC.y - 14.0f * scale),
                                  ImVec2(scC.x + 27.0f * scale, scC.y + 14.0f * scale),
                                  IM_COL32(220, 38, 38, 150), 8.0f * scale);
@@ -1731,27 +1962,42 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
             dl->AddRectFilled(ImVec2(hx, dashY), ImVec2(hx + dashW, dashY + dashH), IM_COL32(248, 250, 254, 60));
     }
 
-    const float remCy = yMid + 27.0f * scale;
-    const float foulCy = yMid + 33.0f * scale;
-    const float bFs   = 28.0f * scale;
+    const float remCy = std::floor(yMid + 27.0f * scale + 0.5f);
+    const float foulCy = std::floor(yMid + 31.5f * scale + 0.5f);
+    const float bFs   = std::max(13.0f, 31.5f * scale);
     const float cFs   = 50.0f * scale;
 
+    // Single crisp pass with subtle drop shadow (prevents condensed glyph counters from closing up at phone res)
     auto drawBold = [&](float x, float yCenter, float fs, ImU32 col, const char* txt) {
-        dl->AddText(condFont, fs, ImVec2(x + 0.9f * scale, yCenter - fs * 0.50f), col, txt);
-        dl->AddText(condFont, fs, ImVec2(x, yCenter - fs * 0.50f), col, txt);
+        const float px = std::floor(x + 0.5f);
+        const float py = std::floor(yCenter - fs * 0.50f + 0.5f);
+        dl->AddText(condFont, fs, ImVec2(px, py + 1.0f), IM_COL32(0, 0, 0, 155), txt);
+        dl->AddText(condFont, fs, ImVec2(px, py), col, txt);
     };
 
-    char aFoul[32], hFoul[32];
-    if (g_sb.away.fouls >= 5) std::snprintf(aFoul, sizeof(aFoul), "FOULS %d | BONUS", g_sb.away.fouls);
-    else                      std::snprintf(aFoul, sizeof(aFoul), "FOULS %d", g_sb.away.fouls);
-    if (g_sb.home.fouls >= 5) std::snprintf(hFoul, sizeof(hFoul), "FOULS %d | BONUS", g_sb.home.fouls);
-    else                      std::snprintf(hFoul, sizeof(hFoul), "FOULS %d", g_sb.home.fouls);
+    // High-legibility FOULS label + bright digit (+ amber BONUS badge at >= 5 fouls)
+    auto drawFoulReadout = [&](float centerX, int fouls) {
+        const bool bonus = (fouls >= 5);
+        char lbl[16];
+        char num[16];
+        std::snprintf(lbl, sizeof(lbl), "FOULS ");
+        std::snprintf(num, sizeof(num), bonus ? "%d BONUS" : "%d", fouls);
+        const float lw = condFont->CalcTextSizeA(bFs, FLT_MAX, 0.0f, lbl).x;
+        const float nw = condFont->CalcTextSizeA(bFs, FLT_MAX, 0.0f, num).x;
+        const float startX = std::floor(centerX - (lw + nw) * 0.5f + 0.5f);
+        const float py = std::floor(foulCy - bFs * 0.50f + 0.5f);
+        const ImU32 lblCol = IM_COL32(236, 240, 246, 212);
+        const ImU32 numCol = bonus ? IM_COL32(251, 191, 36, 255) : IM_COL32(255, 255, 255, 255);
+        dl->AddText(condFont, bFs, ImVec2(startX, py + 1.0f), IM_COL32(0, 0, 0, 165), lbl);
+        dl->AddText(condFont, bFs, ImVec2(startX, py), lblCol, lbl);
+        const float numX = std::floor(startX + lw + 0.5f);
+        dl->AddText(condFont, bFs, ImVec2(numX, py + 1.0f), IM_COL32(0, 0, 0, 165), num);
+        dl->AddText(condFont, bFs, ImVec2(numX, py), numCol, num);
+    };
 
     const float foulMid = 8.0f * scale + (7.0f * dashW + 6.0f * dashG) * 0.5f; // centered under the dashes
-    const float afw = condFont->CalcTextSizeA(bFs, FLT_MAX, 0.0f, aFoul).x;
-    const float hfw = condFont->CalcTextSizeA(bFs, FLT_MAX, 0.0f, hFoul).x;
-    drawBold(x0 + foulMid - afw * 0.5f, foulCy, bFs, white, aFoul);
-    drawBold(x0 + sbW - foulMid - hfw * 0.5f, foulCy, bFs, white, hFoul);
+    drawFoulReadout(x0 + foulMid, g_sb.away.fouls);
+    drawFoulReadout(x0 + sbW - foulMid, g_sb.home.fouls);
 
     // Center: [nba.png] live Association/Playoff banner OR NBA ON NBC • TIP-OFF
     static bool s_nbcNbaLoaded = false;
