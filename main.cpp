@@ -648,6 +648,7 @@ static int               g_htHomeFga      = 0;
 static bool              g_htCachedValid  = false;
 static QuarterReportData g_htCachedData   = {};
 static bool              g_htDelayArmed   = false;
+static bool              g_htOutroPending = false;
 static double            g_htDelayUntil   = 0.0;
 static bool              g_eqWaitForWipe  = false;
 static bool              g_htDismiss      = false;
@@ -3245,6 +3246,7 @@ static void HandleQuarterStartCommon(int quarter) {
     g_eqDismiss     = true;
     g_htPending      = false;
     g_htDismiss      = true;
+    if (quarter == 3 && (g_htDoneForGame || g_ht.active || g_htDelayArmed)) { g_htOutroPending = true; }
     if (quarter == 1 || quarter >= 3) { g_htDoneForGame = false; g_htMenuStarted = false; g_htCachedValid = false; g_htDelayArmed = false; }
     g_sbToastPending = false;
     g_sbToastDismiss = true;
@@ -4024,7 +4026,12 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         SubMenu_FlushPendingWhistleSub();
         g_sb.style = static_cast<ScorebugStyle>(std::clamp(g_cfg.scorebugStyle, 0, 4));
         g_sb.pos   = std::clamp(g_modHub.scorebugPos, 0, 5);
+        if (g_htOutroPending && g_imguiInitialized) {
+            g_htOutroPending = false;
+            Halftime_TriggerOutro();
+        }
         if (g_cfg.halftime)   Halftime_Draw();
+        if (g_cfg.halftime)   Halftime_DrawOutro();
         if (g_cfg.qtrBanners) EndQuarter_Draw();
         if (g_cfg.playerWipe) Wipe_Draw(gameWipeActive);
         {

@@ -7,10 +7,14 @@
 
 extern ImFont* g_sbMontFont;
 
-static constexpr double kHtMaxSec = 19.5; // safety cap; dismissed automatically when HalftimeShowState_Menu_Draw stops
+static constexpr double kHtMaxSec = 14.0; // safety cap; dismissed automatically when HalftimeShowState_Menu_Draw stops
+
+static constexpr double kHtOutroSec = 1.65;
 
 struct HalftimeState {
     bool              active       = false;
+    bool              outroActive  = false;
+    double            outroStart   = 0.0;
     double            start        = 0.0;
     double            lastDrawSeen = 0.0;
     int               awayFga      = 0;
@@ -48,6 +52,12 @@ inline void Halftime_Trigger(const QuarterReportData& data, int awayFga = 0, int
 
 inline void Halftime_PingMenuDraw() {
     g_htMenuPinged.store(true, std::memory_order_relaxed);
+}
+
+inline void Halftime_TriggerOutro() {
+    g_ht.active      = false;
+    g_ht.outroStart  = ImGui::GetTime();
+    g_ht.outroActive = true;
 }
 
 inline void Halftime_Dismiss() { g_ht.active = false; }
@@ -470,23 +480,10 @@ inline void Halftime_Draw() {
     // =========================================================================
     // PHASE 1: 1:1 2K27 HALFTIME INTRO BUMPER (1000030120.mp4 00:19-00:23)
     // =========================================================================
-    static constexpr double kOutroSec = 1.65;
     if (elapsed < kIntroSec) {
         halftime_detail::Draw2K27HalftimeBumper(
             dl, f2K, f2K, g_htTex.nba, g_htTex.logo2k27,
             W, H, u, elapsed, kIntroSec, false, alpha
-        );
-        return;
-    }
-
-    // =========================================================================
-    // PHASE 3: MATCHING 1:1 2K27 HALFTIME OUTRO BUMPER
-    // =========================================================================
-    if (elapsed >= kHtMaxSec - kOutroSec) {
-        const double ot = elapsed - (kHtMaxSec - kOutroSec);
-        halftime_detail::Draw2K27HalftimeBumper(
-            dl, f2K, f2K, g_htTex.nba, g_htTex.logo2k27,
-            W, H, u, ot, kOutroSec, false, 1.0f
         );
         return;
     }
@@ -716,4 +713,30 @@ inline void Halftime_Draw() {
 
     drawHalf(true);
     drawHalf(false);
+}
+
+inline void Halftime_DrawOutro() {
+    if (!g_ht.outroActive) return;
+    const double ot = ImGui::GetTime() - g_ht.outroStart;
+    if (ot < 0.0) return;
+    if (ot >= kHtOutroSec) { g_ht.outroActive = false; return; }
+
+    if (!g_htTex.loaded) {
+        g_htTex.loaded   = true;
+        g_htTex.nba      = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "logo");
+        g_htTex.logo2k27 = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "2k27", "logo2k27");
+        if (g_htTex.logo2k27.id == 0)
+            g_htTex.logo2k27 = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba2k27", "logo2k27");
+    }
+
+    const ImVec2 sz = ImGui::GetIO().DisplaySize;
+    const float W = sz.x, H = sz.y;
+    const float u = std::clamp(H / 720.0f, 0.55f, 2.0f);
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    ImFont* f2K = g_wipeNameFont ? g_wipeNameFont : (g_sbMontFont ? g_sbMontFont : ImGui::GetFont());
+
+    halftime_detail::Draw2K27HalftimeBumper(
+        dl, f2K, f2K, g_htTex.nba, g_htTex.logo2k27,
+        W, H, u, ot, kHtOutroSec, false, 1.0f
+    );
 }
