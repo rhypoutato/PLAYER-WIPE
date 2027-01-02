@@ -1141,25 +1141,6 @@ inline void DrawRotatedText(ImDrawList* dl, ImFont* font, float fs, ImVec2 cente
 }
 
 // Draws a crisp 6-feather frosted NBC Peacock fan centered at apex
-inline void DrawNbcPeacockFan(ImDrawList* dl, ImVec2 c, float u) {
-    const float fLen = 19.0f * u;
-    const float fRad = 4.2f * u;
-    for (int i = 0; i < 6; ++i) {
-        const float ang = (-1.18f + 0.472f * i) - 1.5707963f;
-        const ImVec2 tip(c.x + std::cos(ang) * fLen, c.y + std::sin(ang) * fLen);
-        const ImVec2 side(-std::sin(ang) * fRad * 0.85f, std::cos(ang) * fRad * 0.85f);
-        const ImU32 white = IM_COL32(245, 247, 250, 255);
-        dl->AddTriangleFilled(c, ImVec2(tip.x + side.x, tip.y + side.y), ImVec2(tip.x - side.x, tip.y - side.y), white);
-        dl->AddCircleFilled(tip, fRad, white, 14);
-    }
-    dl->AddCircleFilled(c, 3.0f * u, IM_COL32(245, 247, 250, 235), 12);
-}
-
-} // namespace sb_detail
-
-namespace sb_detail {
-
-// Drawn crisp circular separator dot (never relies on missing Unicode bullet glyphs)
 inline void DrawDotSep(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
     dl->AddCircleFilled(c, r, col, 12);
 }
@@ -1571,7 +1552,7 @@ inline void Scorebug_DrawFanDuelDrawer(ImDrawList* dl, float sw, double now,
 inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
                              const CachedTexture& awayLogo, const CachedTexture& homeLogo,
                              ImFont* wideFont, ImFont* condFont) {
-    const float scale  = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
+    const float scale  = std::clamp(sh / 1080.0f, 0.55f, 1.85f) * 0.80f;
     const float sbW    = 802.0f * scale; // -12% tighter width (removes empty gap between braces & scores)
     const float topH   = 110.0f * scale;
     const float botH   = 50.0f * scale;
@@ -1703,7 +1684,31 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     dl->AddRectFilledMultiColor(ImVec2(clkL, y0), ImVec2(clkR, yMid),
                                 IM_COL32(26, 29, 34, 255), IM_COL32(26, 29, 34, 255),
                                 IM_COL32(12, 14, 18, 255), IM_COL32(12, 14, 18, 255));
-    sb_detail::DrawNbcPeacockFan(dl, ImVec2(cx, y0 + 30.0f * scale), scale * 1.25f);
+    // Gray watermark behind the clock: user-supplied peacock_bg.png, else a soft gray plate
+    static bool s_bgLoaded = false;
+    static CachedTexture s_bgTex{};
+    if (!s_bgLoaded) {
+        s_bgLoaded = true;
+        s_bgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "peacock_bg", "peacock_bg");
+    }
+    if (s_bgTex.id != 0)
+        wipe_detail::DrawLogoNormalized(dl, s_bgTex, cx, y0 + topH * 0.48f, topH * 1.10f, 0.28f);
+    else
+        dl->AddRectFilled(ImVec2(clkL + 12.0f * scale, y0 + 12.0f * scale),
+                          ImVec2(clkR - 12.0f * scale, y0 + 78.0f * scale), IM_COL32(255, 255, 255, 30), 26.0f * scale);
+    // Home-color tint rising from the bottom-right corner
+    const ImU32 tint0 = hCol & ~IM_COL32_A_MASK;
+    dl->AddRectFilledMultiColor(ImVec2(cx, y0 + topH * 0.55f), ImVec2(clkR, yMid),
+                                tint0, tint0, tint0 | (150u << IM_COL32_A_SHIFT), tint0);
+
+    ImFont* brandFont = g_sbMontFont ? g_sbMontFont : condFont;
+    const char* brand = "peacock";
+    const float brFs = 25.0f * scale;
+    const float brW = brandFont->CalcTextSizeA(brFs, FLT_MAX, 0.0f, brand).x;
+    sb_detail::DrawCenteredText(dl, brandFont, brFs, ImVec2(cx - 3.0f * scale, y0 + 17.0f * scale), white, brand);
+    dl->AddLine(ImVec2(cx + brW * 0.5f + 2.0f * scale, y0 + 7.0f * scale),
+                ImVec2(cx + brW * 0.5f + 2.0f * scale, y0 + 28.0f * scale), white, 1.5f * scale);
+
 
     char clkBuf[16];
     if (g_sb.hasClock) sb_detail::FormatClock(g_sb.clockSec, clkBuf, sizeof(clkBuf));
@@ -1808,25 +1813,16 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
         }
         drawBold(mx, remCy, fFs, IM_COL32(252, 253, 255, 255), g_assoc.footerBanner);
     } else {
-        const char* top = "AMERICAN";
-        const char* bot = "EXPRESS";
-        const char* tip = "TIP-OFF";
-        const float sFs = 24.0f * scale;
-        const float tw = condFont->CalcTextSizeA(sFs, FLT_MAX, 0.0f, top).x;
-        const float bw = condFont->CalcTextSizeA(sFs, FLT_MAX, 0.0f, bot).x;
-        const float sw2 = std::max(tw, bw);
-        const float tipW = condFont->CalcTextSizeA(cFs, FLT_MAX, 0.0f, tip).x;
-        float mx = cx - (sw2 + 5.0f * scale + nbGap + tipW) * 0.5f;
-        drawBold(mx + sw2 - tw, remCy - 10.0f * scale, sFs, white, top);
-        drawBold(mx + sw2 - bw, remCy + 10.0f * scale, sFs, white, bot);
-        mx += sw2 + 5.0f * scale;
-        if (nbW > 0.0f && nbaTex.id != 0) {
+        const char* mid = "NBA THURSDAY";
+        const float midW = condFont->CalcTextSizeA(cFs, FLT_MAX, 0.0f, mid).x;
+        float mx = cx - (nbGap + midW) * 0.5f;
+        if (nbW > 0.0f) {
             dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(nbaTex.id)),
                          ImVec2(mx, remCy - nbH * 0.5f), ImVec2(mx + nbW, remCy + nbH * 0.5f),
                          ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255));
             mx += nbGap;
         }
-        drawBold(mx, remCy, cFs, white, tip);
+        drawBold(mx, remCy, cFs, white, mid);
     }
 
     // Subtle 1px silver outer hairline so dark teams pop off dark seats
