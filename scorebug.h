@@ -504,30 +504,6 @@ inline void DrawFallbackCrest(ImDrawList* dl, ImVec2 center, float size, const c
     DrawCenteredText(dl, wf, fs, center, IM_COL32(248, 250, 252, 255), abbrev);
 }
 
-// Ultra-compact timeout dashes + FOULS text stacked inside 134x23 slot
-inline void DrawTimeoutAndFouls(ImDrawList* dl, float x0, float y0, float w, float h,
-                                int timeoutsLeft, int fouls, bool inBonus, float scale) {
-    const int clampedTO = std::clamp(timeoutsLeft, 0, 7);
-    const float dashW = 16.0f * scale;
-    const float dashH = std::max(3.0f, 4.0f * scale);
-    const float gap   = 2.5f * scale;
-    const float totalDashW = 7.0f * dashW + 6.0f * gap;
-    const float dxStart = x0 + (w - totalDashW) * 0.5f;
-    const float dy = y0 + 3.0f * scale;
-    for (int i = 0; i < 7; ++i) {
-        const float dx = dxStart + i * (dashW + gap);
-        const ImU32 dc = (i < clampedTO) ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 255, 255, 62);
-        dl->AddRectFilled(ImVec2(dx, dy), ImVec2(dx + dashW, dy + dashH), dc, 1.0f);
-    }
-
-    char fbuf[24];
-    std::snprintf(fbuf, sizeof(fbuf), "FOULS: %d", std::max(0, fouls));
-    ImFont* cf = g_sbCondFont ? g_sbCondFont : ImGui::GetFont();
-    const float fs = FitFontSize(cf, 14.5f * scale, 10.5f * scale, fbuf, w - 8.0f * scale);
-    const ImU32 fc = inBonus ? IM_COL32(250, 204, 21, 255) : IM_COL32(255, 255, 255, 255);
-    DrawCenteredText(dl, cf, fs, ImVec2(x0 + w * 0.5f, y0 + h * 0.67f), fc, fbuf);
-}
-
 inline float Smooth(float a, float b, float x) {
     const float t = Clamp01((x - a) / (b - a));
     return t * t * (3.0f - 2.0f * t);
@@ -2841,14 +2817,14 @@ inline void Scorebug_Draw() {
     // Scale relative to 1920x1080 reference (exact 1:1 540x78 proportions)
     const float scale = std::clamp(sh / 1080.0f, 0.55f, 1.85f);
 
-    const float logoW   = 112.0f * scale;
-    const float scoreW  = 166.0f * scale;
-    const float clockW  = 134.0f * scale;
-    const float topH    = 74.0f * scale;
-    const float subH    = 30.0f * scale;
+    const float logoW   = 127.0f * scale;
+    const float scoreW  = 156.0f * scale;
+    const float clockW  = 124.0f * scale;
+    const float topH    = 67.0f * scale;
+    const float subH    = 32.0f * scale;
     const float coreW   = logoW + scoreW + clockW + scoreW + logoW; // 690
-    const float coreH   = topH + subH;                              // 104
-    const float rad     = 4.5f * scale;
+    const float coreH   = topH + subH;                              // 99
+    const float rad     = 2.0f * scale;
     const float botMarg = 28.0f * scale;
 
     float coreX = 0.0f, coreY = 0.0f;
@@ -3236,7 +3212,8 @@ inline void Scorebug_Draw() {
     const bool isPrime = false;
 
     // -- Away Logo + Score Panel --
-    const ImU32 awayDark = sb_detail::ScaleRgb(awayPri, isPrime ? 0.76f : 0.62f);
+    ImFont* primeFont = g_sbMontFont ? g_sbMontFont : condFont;
+    const ImU32 awayDark = sb_detail::ScaleRgb(awayPri, 0.82f);
     dl->AddRectFilledMultiColor(ImVec2(xALogo, coreY), ImVec2(xAScore + scoreW, coreY + topH),
                                 awayPri, awayPri, awayDark, awayDark);
     const ImU32 aNumCol = (sb_detail::Luminance(awayPri) > 0.62f)
@@ -3257,9 +3234,10 @@ inline void Scorebug_Draw() {
         sb_detail::DrawFallbackCrest(dl, ImVec2(xALogo + logoW * 0.5f, coreY + topH * 0.5f),
                                      48.0f * scale, g_sb.away.abbrev);
     }
-    sb_detail::DrawScoreTransition(dl, wideFont, xAScore, coreY, scoreW, topH,
+    dl->AddLine(ImVec2(xAScore, coreY), ImVec2(xAScore, coreY + topH), IM_COL32(0, 0, 0, 70), 1.5f * scale);
+    sb_detail::DrawScoreTransition(dl, primeFont, xAScore, coreY - 0.08f * topH, scoreW, topH * 1.16f,
                                    g_sb.away.score, aNumCol,
-                                   g_sb.burstPts, g_sb.burstOldScore, aFrame, scale, false, 0.56f);
+                                   g_sb.burstPts, g_sb.burstOldScore, aFrame, scale, true, 0.50f);
     if (g_sb.burstPts == 3)
         sb_detail::DrawThreeHand(dl, wideFont, xAScore + scoreW * 0.5f, coreY + topH, topH,
                                  g_sb.away.primary, g_sb.away.secondary, false, aFrame);
@@ -3299,9 +3277,9 @@ inline void Scorebug_Draw() {
     char clkBuf[16];
     if (g_sb.hasClock) sb_detail::FormatClock(g_sb.clockSec, clkBuf, sizeof(clkBuf));
     else std::snprintf(clkBuf, sizeof(clkBuf), "0:00");
-    const float clkFs = sb_detail::FitFontSize(wideFont, 34.0f * scale, 22.0f * scale, clkBuf, clockW - 12.0f * scale);
-    sb_detail::DrawCenteredText(dl, wideFont, clkFs,
-                                ImVec2(xClock + clockW * 0.5f, coreY + topH * 0.34f),
+    const float clkFs = sb_detail::FitFontSize(primeFont, 38.0f * scale, 24.0f * scale, clkBuf, clockW - 12.0f * scale);
+    sb_detail::DrawCenteredText(dl, primeFont, clkFs,
+                                ImVec2(xClock + clockW * 0.5f, coreY + topH * 0.26f),
                                 isNbc ? IM_COL32(248, 250, 252, 255) : IM_COL32(13, 17, 23, 255), clkBuf);
 
     char qBuf[12];
@@ -3310,30 +3288,27 @@ inline void Scorebug_Draw() {
     if (g_sb.hasShotClock) std::snprintf(scBuf, sizeof(scBuf), "%d", std::clamp(g_sb.shotClock, 0, 24));
     else std::snprintf(scBuf, sizeof(scBuf), "24");
 
-    const float qFs    = 24.0f * scale;
-    const float qTextW = condFont->CalcTextSizeA(qFs, FLT_MAX, 0.0f, qBuf).x;
-    const float scBoxW = 42.0f * scale;
-    const float scBoxH = 24.0f * scale;
-    const float qGap   = 6.0f * scale;
+    const float qFs    = 30.0f * scale;
+    const float qTextW = primeFont->CalcTextSizeA(qFs, FLT_MAX, 0.0f, qBuf).x;
+    const float scBoxW = 51.0f * scale;
+    const float scBoxH = 25.0f * scale;
+    const float qGap   = 7.0f * scale;
     const float qRowW  = qTextW + qGap + scBoxW;
     const float qStart = xClock + (clockW - qRowW) * 0.5f;
     const float qRowY  = coreY + topH * 0.74f;
-    sb_detail::DrawCenteredText(dl, condFont, qFs, ImVec2(qStart + qTextW * 0.5f, qRowY),
-                                (isNbc || isPrime) ? IM_COL32(232, 238, 246, 255) : IM_COL32(17, 24, 39, 255), qBuf);
+    sb_detail::DrawCenteredText(dl, primeFont, qFs, ImVec2(qStart + qTextW * 0.5f, qRowY),
+                                isNbc ? IM_COL32(232, 238, 246, 255) : IM_COL32(17, 24, 39, 255), qBuf);
 
     const bool scLow = g_sb.hasShotClock && g_sb.shotClock <= 5;
     const float scX0 = qStart + qTextW + qGap;
     const float scY0 = qRowY - scBoxH * 0.5f;
     dl->AddRectFilled(ImVec2(scX0, scY0), ImVec2(scX0 + scBoxW, scY0 + scBoxH),
-                      scLow ? IM_COL32(220, 38, 38, 255) : (isNbc ? IM_COL32(246, 248, 252, 255) : IM_COL32(28, 34, 43, 255)), isNbc ? 4.0f * scale : 2.0f * scale);
-    dl->AddRect(ImVec2(scX0, scY0), ImVec2(scX0 + scBoxW, scY0 + scBoxH),
-                scLow ? IM_COL32(252, 165, 165, 255) : IM_COL32(13, 17, 23, 255), 2.0f * scale, 0, 1.2f);
-    const float scFs = sb_detail::FitFontSize(wideFont, 16.0f * scale, 11.0f * scale, scBuf, scBoxW - 6.0f * scale);
-    sb_detail::DrawCenteredText(dl, wideFont, scFs, ImVec2(scX0 + scBoxW * 0.5f, qRowY),
-                                (isNbc && !scLow) ? IM_COL32(20, 24, 32, 255) : IM_COL32(255, 255, 255, 255), scBuf);
+                      scLow ? IM_COL32(220, 38, 38, 255) : IM_COL32(48, 50, 54, 255), 6.0f * scale);
+    sb_detail::DrawCenteredText(dl, primeFont, 23.0f * scale, ImVec2(scX0 + scBoxW * 0.5f, qRowY),
+                                IM_COL32(255, 255, 255, 255), scBuf);
 
     // -- Home Score Panel (134x55, team primary gradient + cream/white score) --
-    const ImU32 homeDark = sb_detail::ScaleRgb(homePri, isPrime ? 0.76f : 0.62f);
+    const ImU32 homeDark = sb_detail::ScaleRgb(homePri, 0.82f);
     dl->AddRectFilledMultiColor(ImVec2(xHScore, coreY), ImVec2(xHScore + scoreW, coreY + topH),
                                 homePri, homePri, homeDark, homeDark);
     const ImU32 hNumCol = (sb_detail::Luminance(homePri) > 0.62f)
@@ -3352,56 +3327,46 @@ inline void Scorebug_Draw() {
         sb_detail::DrawFallbackCrest(dl, ImVec2(xHLogo + logoW * 0.5f, coreY + topH * 0.5f),
                                      48.0f * scale, g_sb.home.abbrev);
     }
-    sb_detail::DrawScoreTransition(dl, wideFont, xHScore, coreY, scoreW, topH,
+    dl->AddLine(ImVec2(xHLogo, coreY), ImVec2(xHLogo, coreY + topH), IM_COL32(0, 0, 0, 70), 1.5f * scale);
+    sb_detail::DrawScoreTransition(dl, primeFont, xHScore, coreY - 0.08f * topH, scoreW, topH * 1.16f,
                                    g_sb.home.score, hNumCol,
-                                   g_sb.burstPts, g_sb.burstOldScore, hFrame, scale, false, 0.56f);
+                                   g_sb.burstPts, g_sb.burstOldScore, hFrame, scale, true, 0.50f);
     if (g_sb.burstPts == 3)
         sb_detail::DrawThreeHand(dl, wideFont, xHScore + scoreW * 0.5f, coreY + topH, topH,
                                  g_sb.home.primary, g_sb.home.secondary, true, hFrame);
 
     // -- Bottom Sub-Strip (540x23, unified dark charcoal-navy) --
     const float subY = coreY + topH;
-    dl->AddRectFilled(ImVec2(coreX, subY), ImVec2(coreX + coreW, subY + subH),
-                      IM_COL32(13, 17, 23, 255), rad, ImDrawFlags_RoundCornersBottom);
-    dl->AddLine(ImVec2(coreX, subY), ImVec2(coreX + coreW, subY), IM_COL32(255, 255, 255, 30), 1.0f);
-    dl->AddLine(ImVec2(xClock, subY), ImVec2(xClock, subY + subH), IM_COL32(255, 255, 255, 26), 1.0f);
-    dl->AddLine(ImVec2(xHScore, subY), ImVec2(xHScore, subY + subH), IM_COL32(255, 255, 255, 26), 1.0f);
+    dl->AddRectFilledMultiColor(ImVec2(coreX, subY), ImVec2(coreX + coreW, subY + subH),
+                                IM_COL32(78, 78, 80, 255), IM_COL32(78, 78, 80, 255),
+                                IM_COL32(40, 40, 42, 255), IM_COL32(40, 40, 42, 255));
 
     char aAb[12], hAb[12];
     sb_detail::UpperCopy(aAb, sizeof(aAb), g_sb.away.abbrev);
     sb_detail::UpperCopy(hAb, sizeof(hAb), g_sb.home.abbrev);
-    ImFont* abbrFont = g_wipeNameFont ? g_wipeNameFont : condFont;
-    auto drawThickAbbrev = [&](float cx, float cy, const char* txt) {
-        const float maxW = logoW - 4.0f * scale;
-        const float fs = sb_detail::FitFontSize(abbrFont, 34.0f * scale, 24.0f * scale, txt, maxW);
-        const ImVec2 sz = abbrFont->CalcTextSizeA(fs, FLT_MAX, 0.0f, txt);
-        const float tx = std::floor(cx - sz.x * 0.5f + 0.5f);
-        const float ty = std::floor(cy - sz.y * 0.52f + 0.5f);
-        // Clean crisp outline shadow + single sharp white pass (same font & size, zero smeared counters)
-        dl->AddText(abbrFont, fs, ImVec2(tx + 1.2f * scale, ty + 1.4f * scale), IM_COL32(0, 0, 0, 225), txt);
-        dl->AddText(abbrFont, fs, ImVec2(tx - 0.6f * scale, ty),                IM_COL32(0, 0, 0, 145), txt);
-        dl->AddText(abbrFont, fs, ImVec2(tx + 0.6f * scale, ty),                IM_COL32(0, 0, 0, 145), txt);
-        dl->AddText(abbrFont, fs, ImVec2(tx, ty),                               IM_COL32(255, 255, 255, 255), txt);
+    const float subCy = subY + subH * 0.50f;
+    auto drawStripText = [&](float cx, float size, float maxW, ImU32 col, const char* txt) {
+        const float fs = sb_detail::FitFontSize(primeFont, size * scale, 12.0f * scale, txt, maxW);
+        sb_detail::DrawCenteredText(dl, primeFont, fs, ImVec2(cx, subCy), col, txt);
     };
-    drawThickAbbrev(xALogo + logoW * 0.5f, subY + subH * 0.50f, aAb);
-    sb_detail::DrawTimeoutAndFouls(dl, xAScore, subY, scoreW, subH,
-                                   g_sb.away.timeoutsLeft, g_sb.away.fouls, g_sb.away.inBonus, scale);
+    auto drawFouls = [&](float x, int fouls, bool inBonus) {
+        char fbuf[24];
+        std::snprintf(fbuf, sizeof(fbuf), "FOULS: %d", std::max(0, fouls));
+        drawStripText(x + scoreW * 0.5f, 22.0f, scoreW - 8.0f * scale,
+                      inBonus ? IM_COL32(250, 204, 21, 255) : IM_COL32(255, 255, 255, 255), fbuf);
+    };
+    drawStripText(xALogo + logoW * 0.5f, 30.0f, logoW - 4.0f * scale, IM_COL32(255, 255, 255, 255), aAb);
+    drawFouls(xAScore, g_sb.away.fouls, g_sb.away.inBonus);
     if (isNbc) {
         const float nFs = sb_detail::FitFontSize(condFont, 14.5f * scale, 9.5f * scale, "TIP-OFF", clockW - 10.0f * scale);
         sb_detail::DrawCenteredText(dl, condFont, nFs, ImVec2(xClock + clockW * 0.5f, subY + subH * 0.50f),
                                     IM_COL32(236, 240, 246, 235), "TIP-OFF");
     } else {
-        sb_detail::DrawPrimeSmile(dl, ImVec2(xClock + clockW * 0.5f, subY + subH * 0.50f),
-                                  62.0f * scale, 16.0f * scale, IM_COL32(255, 255, 255, 255));
+        sb_detail::DrawPrimeSmile(dl, ImVec2(xClock + clockW * 0.5f, subCy),
+                                  80.0f * scale, 28.0f * scale, IM_COL32(255, 255, 255, 255));
     }
-    sb_detail::DrawTimeoutAndFouls(dl, xHScore, subY, scoreW, subH,
-                                   g_sb.home.timeoutsLeft, g_sb.home.fouls, g_sb.home.inBonus, scale);
-    drawThickAbbrev(xHLogo + logoW * 0.5f, subY + subH * 0.50f, hAb);
-
-    // Subtle glossy top highlight (flat 2D gradient, zero blur)
-    dl->AddRectFilledMultiColor(ImVec2(coreX, coreY), ImVec2(coreX + coreW, coreY + topH * 0.36f),
-                                IM_COL32(255, 255, 255, 38), IM_COL32(255, 255, 255, 38),
-                                IM_COL32(255, 255, 255, 0),  IM_COL32(255, 255, 255, 0));
+    drawFouls(xHScore, g_sb.home.fouls, g_sb.home.inBonus);
+    drawStripText(xHLogo + logoW * 0.5f, 30.0f, logoW - 4.0f * scale, IM_COL32(255, 255, 255, 255), hAb);
 
     // Subtle outer hairline border
     dl->AddRect(ImVec2(coreX, coreY), ImVec2(coreX + coreW, coreY + coreH),
