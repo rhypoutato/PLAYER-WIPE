@@ -7,7 +7,7 @@
 
 extern ImFont* g_sbMontFont;
 
-static constexpr double kHtMaxSec = 14.0; // safety cap; dismissed automatically when HalftimeShowState_Menu_Draw stops
+static constexpr double kHtMaxSec = 19.5; // safety cap; dismissed automatically when HalftimeShowState_Menu_Draw stops
 
 struct HalftimeState {
     bool              active       = false;
@@ -486,7 +486,7 @@ inline void Halftime_Draw() {
         const double ot = elapsed - (kHtMaxSec - kOutroSec);
         halftime_detail::Draw2K27HalftimeBumper(
             dl, f2K, f2K, g_htTex.nba, g_htTex.logo2k27,
-            W, H, u, ot, kOutroSec, true, 1.0f
+            W, H, u, ot, kOutroSec, false, 1.0f
         );
         return;
     }
