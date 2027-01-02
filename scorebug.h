@@ -14,6 +14,10 @@
 inline ImFont* g_sbWideFont = nullptr; // EurostileExtendedBlack.ttf
 inline ImFont* g_sbCondFont = nullptr; // BarlowCondensed-Bold.ttf
 inline ImFont* g_sbMontFont = nullptr;       // Montserrat ExtraBold (static wght=800) for NBC V2
+inline ImFont* g_hudSmallFont    = nullptr;  // 26px crisp UI bake (mod_menu, sub_menu, small HUD)
+inline ImFont* g_sbWideSmallFont = nullptr;  // 26px EurostileExtendedBlack UI bake (pause_menu)
+inline ImFont* g_sbCondSmallFont = nullptr;  // 26px BarlowCondensed-Bold UI bake (NBC footer/clock)
+inline ImFont* g_sbMontSmallFont = nullptr;  // 26px Montserrat ExtraBold UI bake (peacock/small tags)
 inline ImFont* g_sbMontItalicFont = nullptr; // Montserrat BoldItalic (static wght=700) for NBC V2
 
 enum SbDrawerMode {
@@ -1897,7 +1901,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     dl->AddRectFilledMultiColor(ImVec2(cx, y0 + topH * 0.55f), ImVec2(clkR, yMid),
                                 tint0, tint0, tint0 | (150u << IM_COL32_A_SHIFT), tint0);
 
-    ImFont* brandFont = g_sbMontFont ? g_sbMontFont : condFont;
+    ImFont* brandFont = (g_sbMontSmallFont ? g_sbMontSmallFont : (g_sbMontFont ? g_sbMontFont : condFont));
     const char* brand = "peacock";
     const float brFs = 25.0f * scale;
     const float brW = brandFont->CalcTextSizeA(brFs, FLT_MAX, 0.0f, brand).x;
@@ -1940,7 +1944,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     if (scLow) dl->AddRectFilled(ImVec2(scC.x - 27.0f * scale, scC.y - 14.0f * scale),
                                  ImVec2(scC.x + 27.0f * scale, scC.y + 14.0f * scale),
                                  IM_COL32(220, 38, 38, 150), 8.0f * scale);
-    sb_detail::DrawCenteredText(dl, condFont, 31.0f * scale, scC, white, scBuf);
+    sb_detail::DrawCenteredText(dl, (31.0f * scale <= 32.0f && g_sbCondSmallFont) ? g_sbCondSmallFont : condFont, 31.0f * scale, scC, white, scBuf);
 
     // Flat charcoal footer
     dl->AddRectFilled(ImVec2(x0, yMid), ImVec2(x0 + sbW, yBot), IM_COL32(48, 48, 50, 255), outerR, ImDrawFlags_RoundCornersBottom);
@@ -1976,23 +1980,24 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
     };
 
     // High-legibility FOULS label + bright digit (+ amber BONUS badge at >= 5 fouls)
+    ImFont* footerFont = (bFs <= 32.0f && g_sbCondSmallFont) ? g_sbCondSmallFont : condFont;
     auto drawFoulReadout = [&](float centerX, int fouls) {
         const bool bonus = (fouls >= 5);
         char lbl[16];
         char num[16];
         std::snprintf(lbl, sizeof(lbl), "FOULS ");
         std::snprintf(num, sizeof(num), bonus ? "%d BONUS" : "%d", fouls);
-        const float lw = condFont->CalcTextSizeA(bFs, FLT_MAX, 0.0f, lbl).x;
-        const float nw = condFont->CalcTextSizeA(bFs, FLT_MAX, 0.0f, num).x;
+        const float lw = footerFont->CalcTextSizeA(bFs, FLT_MAX, 0.0f, lbl).x;
+        const float nw = footerFont->CalcTextSizeA(bFs, FLT_MAX, 0.0f, num).x;
         const float startX = std::floor(centerX - (lw + nw) * 0.5f + 0.5f);
         const float py = std::floor(foulCy - bFs * 0.50f + 0.5f);
         const ImU32 lblCol = IM_COL32(236, 240, 246, 212);
         const ImU32 numCol = bonus ? IM_COL32(251, 191, 36, 255) : IM_COL32(255, 255, 255, 255);
-        dl->AddText(condFont, bFs, ImVec2(startX, py + 1.0f), IM_COL32(0, 0, 0, 165), lbl);
-        dl->AddText(condFont, bFs, ImVec2(startX, py), lblCol, lbl);
+        dl->AddText(footerFont, bFs, ImVec2(startX, py + 1.0f), IM_COL32(0, 0, 0, 165), lbl);
+        dl->AddText(footerFont, bFs, ImVec2(startX, py), lblCol, lbl);
         const float numX = std::floor(startX + lw + 0.5f);
-        dl->AddText(condFont, bFs, ImVec2(numX, py + 1.0f), IM_COL32(0, 0, 0, 165), num);
-        dl->AddText(condFont, bFs, ImVec2(numX, py), numCol, num);
+        dl->AddText(footerFont, bFs, ImVec2(numX, py + 1.0f), IM_COL32(0, 0, 0, 165), num);
+        dl->AddText(footerFont, bFs, ImVec2(numX, py), numCol, num);
     };
 
     const float foulMid = 8.0f * scale + (7.0f * dashW + 6.0f * dashG) * 0.5f; // centered under the dashes
