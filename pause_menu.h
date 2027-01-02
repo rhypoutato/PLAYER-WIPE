@@ -302,8 +302,13 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
     const pause_detail::TopBarLayout L = pause_detail::ComputeTopBar(sz.x, sz.y);
 
     // Eat ALL DOWN/MOVE/UP touches while 2K27 PAUSE is open (never leak taps to hidden stock UI)
+    // Quit fires on release: opening the popup on press leaks the release to the game
+    static bool quitArmed = false;
+    if (action == 0) quitArmed = false;
     if (action == 1 || action == 3) {
         g_pauseMenu.touchDown = false;
+        if (action == 1 && quitArmed && cb.onQuit) cb.onQuit();
+        quitArmed = false;
         return (action == 3) ? false : true;
     }
     if (action == 2) return true;
@@ -376,7 +381,7 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
                 g_pauseMenu.inOptions    = false;
                 g_pauseMenu.inAudio      = false;
                 g_pauseMenu.inController = false;
-                if (cb.onQuit) cb.onQuit();
+                quitArmed = true;
             }
             return true;
         }
