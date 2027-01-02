@@ -266,10 +266,8 @@ static CtrlVoidInt_t       g_gdDecCtrlLS       = nullptr;
 static CtrlGetInt_t        g_gdGetCtrlRSS      = nullptr;
 static CtrlSetInt_t        g_gdSetCtrlRSS      = nullptr;
 using SwitchMenuFn_t       = void (*)(void* proc, const void* sub);
-using QueryQuitFn_t        = void (*)(void* proc, void* item);
 static SwitchMenuFn_t      g_switchGameRules   = nullptr;
 static SwitchMenuFn_t      g_switchPres        = nullptr;
-static QueryQuitFn_t       g_queryQuitConsent  = nullptr;
 // Safe zeroed dummy MENU_NAVIGATION_SUBITEM buffer (prevents 0x2c SIGSEGV when launching directly)
 alignas(16) static uint8_t s_dummySubItem[256] = {};
 static void*               g_pauseProc         = nullptr;
@@ -2424,25 +2422,21 @@ static void PauseMenu_Queue(int act) {
     g_pauseTapTid = gettid();
     __atomic_store_n(&g_pauseAct, act, __ATOMIC_RELEASE);
 }
-static bool WriteTextWordSafe(uint32_t* site, uint32_t word);
-// The stock quit popup is online-only: its update callback (0xf96690) closes it at once offline.
-// Make the callback return true (keep open). Signature-checked, so it patches only once.
-static void KeepQuitPopupOpen() {
-    if (!g_gameBase) return;
-    auto* site = reinterpret_cast<uint32_t*>(g_gameBase + 0xf96690u);
-    if (!IsMapped(site, 8) || site[0] != 0x6dbd23e9u || site[1] != 0xa9014ff4u) return;
-    if (WriteTextWordSafe(site + 1, 0xd65f03c0u))   // ret
-        WriteTextWordSafe(site, 0x52800020u);       // mov w0, #1
-}
 static VoidNoArg_t g_origBeginFrame = nullptr;
+// Stock offline quit routine (unnamed, 0x19a2c08): shows any game prompts itself, then exits the match.
+static void RunStockQuit(void* proc) {
+    if (!g_gameBase) return;
+    auto* code = reinterpret_cast<const uint32_t*>(g_gameBase + 0x19a2c08u);
+    const uint32_t* exitCall = code + (0x19a2cb8u - 0x19a2c08u) / 4;  // bl Game_Exit
+    if (!IsMapped(code, 0xb4) || code[0] != 0xa9be4ff4u || *exitCall != 0x97c7aeceu) return;
+    g_quitDialogPending.store(true);
+    reinterpret_cast<void (*)(void*)>(const_cast<uint32_t*>(code))(proc);
+    ResetQuitDialog(); // the prompts block, so they are closed by now
+}
 static void hooked_VCScreenBeginFrame() {
     if (__atomic_exchange_n(&g_quitQueued, false, __ATOMIC_ACQ_REL)) {
         void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc;
-        if (g_queryQuitConsent && proc) {
-            KeepQuitPopupOpen();
-            g_quitDialogPending.store(true);
-            g_queryQuitConsent(proc, s_dummySubItem);
-        }
+        if (proc) RunStockQuit(proc);
     }
     if (g_origBeginFrame) g_origBeginFrame();
 }
@@ -4575,7 +4569,6 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_gdSetCtrlRSS  = reinterpret_cast<CtrlSetInt_t>(dlsym(h, "_Z31GlobalData_SetControllerRSSModei19GLOBALDATA_RSS_MODE"));
             g_switchGameRules   = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z30OptionsMenu_SwitchTo_GameRulesP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
             g_switchPres        = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z33OptionsMenu_SwitchTo_PresentationP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
-            g_queryQuitConsent  = reinterpret_cast<QueryQuitFn_t>(dlsym(h, "_Z42SlideOnNav_PauseMenu_Main_QueryQuitConsentP16PROCESS_INSTANCEP29MENU_NAVIGATION_INSTANCE_ITEM"));
 
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
             g_getStarter     = reinterpret_cast<GetStarter_t>(dlsym(h, "_Z19TeamData_GetStarterPK8TEAMDATAi"));
