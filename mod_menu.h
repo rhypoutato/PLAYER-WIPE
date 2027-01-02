@@ -299,7 +299,7 @@ inline void ModMenu_Draw(bool allowGear) {
         const float bx0 = rx1 - bw - 10.0f * s, by0 = ry + (rowH - bh) * 0.5f;
         dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw, by0 + bh), stCol, 5.0f * s);
         const ImVec2 stSz = bold->CalcTextSizeA(13.5f * s, FLT_MAX, 0.0f, stName);
-        dl->AddText(bold, 13.5f * s, ImVec2(std::floor((bx0 + (bw - stSz.x) * 0.5f) + 0.5f), std::floor((by0 + (bh - stSz.y) + 0.5f)) * 0.5f),
+        dl->AddText(bold, 13.5f * s, ImVec2(std::floor((bx0 + (bw - stSz.x) * 0.5f) + 0.5f), std::floor((by0 + (bh - stSz.y) * 0.5f) + 0.5f)),
                     IM_COL32(255, 255, 255, 255), stName);
         ry += rowH + 5.0f * s;
     }

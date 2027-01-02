@@ -715,7 +715,7 @@ inline void DrawThreeHand(ImDrawList* dl, ImFont* font, float cx, float bottom, 
 inline GLuint HandTextureNBC(int layer) {
     static GLuint ids[3] = {0, 0, 0};
     if (ids[layer]) return ids[layer];
-    constexpr int W = 256, H = 256;
+    constexpr int W = 160, H = 160;
     auto seg = [](float x, float y, float ax, float ay, float bx, float by, float r) {
         const float dx = bx - ax, dy = by - ay;
         const float t = Clamp01(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy));
@@ -731,8 +731,8 @@ inline GLuint HandTextureNBC(int layer) {
     for (int j = 0; j < H; ++j) {
         for (int i = 0; i < W; ++i) {
             // Virtual canvas 128x128 centered nicely with headroom for white sticker halo
-            const float x = (i + 0.5f) * 0.5f;
-            const float y = (j + 0.5f) * 0.5f;
+            const float x = (i + 0.5f) * (128.0f / static_cast<float>(W));
+            const float y = (j + 0.5f) * (128.0f / static_cast<float>(H));
             // Splayed 3 raised fingers (middle, ring, pinky)
             const float fMid   = seg(x, y, 56.0f, 66.0f, 47.0f, 16.0f, 7.6f);
             const float fRing  = seg(x, y, 71.0f, 64.0f, 73.0f, 13.0f, 7.4f);
@@ -807,10 +807,10 @@ inline void DrawOutlinedRotatedTextNBC(ImDrawList* dl, ImFont* font, float fs, I
     const ImVec2 sz = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, txt);
     const ImVec2 basePos(center.x - sz.x * 0.5f, center.y - sz.y * 0.5f);
     const int vtxStart = dl->VtxBuffer.Size;
-    static const float dirs[8][2] = {
-        {1,0},{-1,0},{0,1},{0,-1},{0.707f,0.707f},{-0.707f,0.707f},{0.707f,-0.707f},{-0.707f,-0.707f}
+    static const float dirs[4][2] = {
+        {0.85f,0.85f},{-0.85f,0.85f},{0.85f,-0.85f},{-0.85f,-0.85f}
     };
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 4; ++i) {
         dl->AddText(font, fs, ImVec2(basePos.x + dirs[i][0] * strokePx, basePos.y + dirs[i][1] * strokePx), outlineCol, txt);
     }
     dl->AddText(font, fs, basePos, fillCol, txt);
@@ -1875,10 +1875,7 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
                                       g_sb.away.score, awayNum, g_sb.burstPts, g_sb.burstOldScore, aFrame, scale * 1.48f);
     sb_detail::DrawScoreTransitionNBC(dl, nbcScoreFont, hScX0, inY0 - 0.12f * inH, hScW, inH * 1.24f,
                                       g_sb.home.score, homeNum, g_sb.burstPts, g_sb.burstOldScore, hFrame, scale * 1.48f);
-    if (g_sb.burstPts == 3) {
-        sb_detail::DrawThreeHandNBC(dl, condFont, aScX0 + aScW * 0.5f, y0, topH, awayPri, false, aFrame);
-        sb_detail::DrawThreeHandNBC(dl, condFont, hScX0 + hScW * 0.5f, y0, topH, homePri, true, hFrame);
-    }
+    // (+3 sticker hand drawn after Scorebug_DrawNbcDrawer below so it never clips under GAME FLOW!)
 
     // Center glossy dark clock hub + frosted peacock fan + SOFTER condFont clock
     dl->AddRectFilledMultiColor(ImVec2(clkL, y0), ImVec2(clkR, yMid),
@@ -2049,6 +2046,11 @@ inline void Scorebug_DrawNBC(ImDrawList* dl, float sw, float sh, double now,
 
     const float nbcDrawerY = nbcIsTop ? std::floor(sh - 18.0f * scale) : y0;
     Scorebug_DrawNbcDrawer(dl, sw, now, nbcDrawerY, sbW, awayLogo, homeLogo, scale * 0.90f, scale, condFont);
+    if (g_sb.burstPts == 3) {
+        // Draw over BOTH the scorebug AND the GAME FLOW drawer so the hand & +3 badges are never clipped
+        sb_detail::DrawThreeHandNBC(dl, condFont, aScX0 + aScW * 0.5f, y0, topH, awayPri, false, aFrame);
+        sb_detail::DrawThreeHandNBC(dl, condFont, hScX0 + hScW * 0.5f, y0, topH, homePri, true, hFrame);
+    }
     Scorebug_DrawToast(dl, sw, sh, now);
 }
 

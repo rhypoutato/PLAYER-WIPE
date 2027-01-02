@@ -554,7 +554,7 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
 
     const float padX = 20.0f * s;
     const float tagFs = 27.0f * s;
-    dl->AddText(wf, tagFs, ImVec2(std::floor((padX) + 0.5f), std::floor(((L.hdrH - tagFs) + 0.5f)) * 0.5f - 1.0f * s), kWhite, "MyNBA");
+    dl->AddText(wf, tagFs, ImVec2(std::floor((padX) + 0.5f), std::floor(((L.hdrH - tagFs) * 0.5f - 1.0f * s) + 0.5f)), kWhite, "MyNBA");
 
     char aSc[12], hSc[12], qStr[8], clkStr[16];
     std::snprintf(aSc, sizeof(aSc), "%d", g_sb.away.score);
@@ -580,19 +580,19 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
         wipe_detail::DrawLogoNormalized(dl, awayLogo, cx + lSz * 0.5f, L.hdrH * 0.5f, lSz, 1.0f);
         cx += lSz + 6.0f * s;
     } else if (aAb && aAb[0]) {
-        dl->AddText(cf, abFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - abFs) + 0.5f)) * 0.5f + 1.0f * s), kMuted, aAb);
+        dl->AddText(cf, abFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - abFs) * 0.5f + 1.0f * s) + 0.5f)), kMuted, aAb);
         cx += cf->CalcTextSizeA(abFs, FLT_MAX, 0.0f, aAb).x + 6.0f * s;
     }
-    dl->AddText(wf, scFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - scFs) + 0.5f)) * 0.5f), kWhite, aSc);
+    dl->AddText(wf, scFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - scFs) * 0.5f) + 0.5f)), kWhite, aSc);
     cx += wf->CalcTextSizeA(scFs, FLT_MAX, 0.0f, aSc).x + 18.0f * s;
     if (homeLogo.id != 0) {
         wipe_detail::DrawLogoNormalized(dl, homeLogo, cx + lSz * 0.5f, L.hdrH * 0.5f, lSz, 1.0f);
         cx += lSz + 6.0f * s;
     } else if (hAb && hAb[0]) {
-        dl->AddText(cf, abFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - abFs) + 0.5f)) * 0.5f + 1.0f * s), kMuted, hAb);
+        dl->AddText(cf, abFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - abFs) * 0.5f + 1.0f * s) + 0.5f)), kMuted, hAb);
         cx += cf->CalcTextSizeA(abFs, FLT_MAX, 0.0f, hAb).x + 6.0f * s;
     }
-    dl->AddText(wf, scFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - scFs) + 0.5f)) * 0.5f), kWhite, hSc);
+    dl->AddText(wf, scFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - scFs) * 0.5f) + 0.5f)), kWhite, hSc);
     cx += wf->CalcTextSizeA(scFs, FLT_MAX, 0.0f, hSc).x + 22.0f * s;
     dl->AddLine(ImVec2(cx, 12.0f * s), ImVec2(cx, L.hdrH - 12.0f * s), kBorder, 1.2f);
     cx += 18.0f * s;
@@ -732,8 +732,8 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
             dl->AddRect(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + rowH), isFirst ? kGold : kBorder, 5.0f * s, 0, 1.0f);
             const float maxFs = std::min(14.5f * s, rowH * 0.44f);
             const float fs = sb_detail::FitFontSize(wf, maxFs, 9.5f * s, kOptLabels[i], ddW - 44.0f * s);
-            dl->AddText(wf, fs, ImVec2(std::floor((ddX0 + 14.0f * s) + 0.5f), std::floor((ry0 + (rowH - fs) + 0.5f)) * 0.5f), isFirst ? kDarkTxt : kWhite, kOptLabels[i]);
-            dl->AddText(wf, 13.0f * s, ImVec2(std::floor((ddX0 + ddW - 22.0f * s) + 0.5f), std::floor((ry0 + (rowH - 13.0f * s) + 0.5f)) * 0.5f),
+            dl->AddText(wf, fs, ImVec2(std::floor((ddX0 + 14.0f * s) + 0.5f), std::floor((ry0 + (rowH - fs) * 0.5f) + 0.5f)), isFirst ? kDarkTxt : kWhite, kOptLabels[i]);
+            dl->AddText(wf, 13.0f * s, ImVec2(std::floor((ddX0 + ddW - 22.0f * s) + 0.5f), std::floor((ry0 + (rowH - 13.0f * s) * 0.5f) + 0.5f)),
                         isFirst ? kDarkTxt : kMuted, ">");
         }
     }

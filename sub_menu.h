@@ -229,7 +229,7 @@ inline void SubMenu_DrawRow(ImDrawList* dl, ImFont* font, ImFont* bold,
         const float bx = x0 + w - bw - 8.0f * s, by = y0 + 5.0f * s;
         dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), IM_COL32(220, 38, 38, 255), 3.0f * s);
         const ImVec2 isz = bold->CalcTextSizeA(10.5f * s, FLT_MAX, 0.0f, "IN");
-        dl->AddText(bold, 10.5f * s, ImVec2(std::floor((bx + (bw - isz.x) * 0.5f) + 0.5f), std::floor((by + (bh - isz.y) + 0.5f)) * 0.5f),
+        dl->AddText(bold, 10.5f * s, ImVec2(std::floor((bx + (bw - isz.x) * 0.5f) + 0.5f), std::floor((by + (bh - isz.y) * 0.5f) + 0.5f)),
                     IM_COL32(255, 255, 255, 255), "IN");
     }
     // Right side: PF badge + stamina bar
@@ -264,7 +264,7 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
         dl->AddRect(ImVec2(px0, py0), ImVec2(px0 + pw, py0 + ph),
                     g_subMenu.open ? IM_COL32(224, 52, 62, 255) : IM_COL32(255, 255, 255, 96), ph * 0.5f, 0, 1.3f * s);
         const ImVec2 pillTxtSz = bold->CalcTextSizeA(15.0f * s, FLT_MAX, 0.0f, "SUBS");
-        dl->AddText(bold, 15.0f * s, ImVec2(std::floor((px0 + (pw - pillTxtSz.x) * 0.5f) + 0.5f), std::floor((py0 + (ph - pillTxtSz.y) + 0.5f)) * 0.5f), IM_COL32(255, 255, 255, 255), "SUBS");
+        dl->AddText(bold, 15.0f * s, ImVec2(std::floor((px0 + (pw - pillTxtSz.x) * 0.5f) + 0.5f), std::floor((py0 + (ph - pillTxtSz.y) * 0.5f) + 0.5f)), IM_COL32(255, 255, 255, 255), "SUBS");
     } else {
         g_subMenu.pillX0 = g_subMenu.pillY0 = g_subMenu.pillX1 = g_subMenu.pillY1 = 0.0f;
     }
@@ -310,7 +310,7 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     dl->AddRectFilled(ImVec2(ax0, ay0), ImVec2(ax1, ay1), g_subMenu.autoSubs ? IM_COL32(16, 185, 129, 255) : IM_COL32(58, 64, 78, 255), 13.0f * s);
     const char* autoTxt = g_subMenu.autoSubs ? "AUTO ON" : "AUTO OFF";
     const ImVec2 aTxtSz = bold->CalcTextSizeA(13.0f * s, FLT_MAX, 0.0f, autoTxt);
-    dl->AddText(bold, 13.0f * s, ImVec2(std::floor((ax0 + (ax1 - ax0 - aTxtSz.x) * 0.5f) + 0.5f), std::floor((ay0 + (ay1 - ay0 - aTxtSz.y) + 0.5f)) * 0.5f), IM_COL32(255, 255, 255, 255), autoTxt);
+    dl->AddText(bold, 13.0f * s, ImVec2(std::floor((ax0 + (ax1 - ax0 - aTxtSz.x) * 0.5f) + 0.5f), std::floor((ay0 + (ay1 - ay0 - aTxtSz.y) * 0.5f) + 0.5f)), IM_COL32(255, 255, 255, 255), autoTxt);
 
     // Close X
     const float cx = x0 + cw - 22.0f * s, cy = y0 + 23.0f * s;
@@ -417,13 +417,13 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
 
     dl->AddRectFilled(ImVec2(g_subMenu.clrX0, fy), ImVec2(g_subMenu.clrX1, fy + 30.0f * s), IM_COL32(34, 39, 49, 255), 5.0f * s);
     const ImVec2 clrSz = font->CalcTextSizeA(13.5f * s, FLT_MAX, 0.0f, "CLEAR");
-    dl->AddText(font, 13.5f * s, ImVec2(std::floor((g_subMenu.clrX0 + (68.0f * s - clrSz.x) * 0.5f) + 0.5f), std::floor((fy + (30.0f * s - clrSz.y) + 0.5f)) * 0.5f),
+    dl->AddText(font, 13.5f * s, ImVec2(std::floor((g_subMenu.clrX0 + (68.0f * s - clrSz.x) * 0.5f) + 0.5f), std::floor((fy + (30.0f * s - clrSz.y) * 0.5f) + 0.5f)),
                 IM_COL32(205, 212, 224, 255), "CLEAR");
 
     const bool ready = (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0);
     dl->AddRectFilled(ImVec2(g_subMenu.cfmX0, fy), ImVec2(g_subMenu.cfmX1, fy + 30.0f * s),
                       ready ? IM_COL32(224, 52, 62, 255) : IM_COL32(58, 64, 78, 255), 5.0f * s);
     const ImVec2 cfmSz = bold->CalcTextSizeA(13.5f * s, FLT_MAX, 0.0f, "CONFIRM");
-    dl->AddText(bold, 13.5f * s, ImVec2(std::floor((g_subMenu.cfmX0 + (96.0f * s - cfmSz.x) * 0.5f) + 0.5f), std::floor((fy + (30.0f * s - cfmSz.y) + 0.5f)) * 0.5f),
+    dl->AddText(bold, 13.5f * s, ImVec2(std::floor((g_subMenu.cfmX0 + (96.0f * s - cfmSz.x) * 0.5f) + 0.5f), std::floor((fy + (30.0f * s - cfmSz.y) * 0.5f) + 0.5f)),
                 IM_COL32(255, 255, 255, ready ? 255 : 150), "CONFIRM");
 }
