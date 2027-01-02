@@ -208,17 +208,7 @@ static PauseVoidFn_t       g_pauseGameFn       = nullptr;
 static PausePopupFn_t      g_pausePopupFn      = nullptr;
 static PausePopupFn_t      g_pausePushCascadeFn = nullptr;
 static PausePopupFn_t      g_procPopSwitchTo   = nullptr;
-static const void*         g_menuBoxScoreInGame = nullptr;
-static const void*         g_menuPauseTeamStats = nullptr;
-static const void*         g_menuOptionsGamePlay = nullptr;
-static const void*         g_menuOptionsGameRules = nullptr;
-static const void*         g_menuOptionsPresentation = nullptr;
-static const void*         g_menuOptionsVideo  = nullptr;
-static const void*         g_menuControllerCfg = nullptr;
-static const void*         g_menuAdvControls   = nullptr;
-static const void*         g_menuChooseSide    = nullptr;
-static const void*         g_menuCamera        = nullptr;
-static const void*         g_menuInstantReplay = nullptr;
+static const void*         g_pauseMenus[PI_COUNT] = {};   // filled by dlsym, indexed by PauseItem
 static void*               g_lastPauseProc     = nullptr;
 static bool                g_pauseSubScreenActive = false;
 static bool                g_pregameObserversInstalled = false;
@@ -238,35 +228,7 @@ static constexpr uint32_t  kDraw2DExpected[3]  = { 0x97d84c31u, 0x97d8ee1cu, 0x9
 static uint32_t  g_draw2DOrigWords[3]  = { 0, 0, 0 };
 static bool      g_draw2DOrigSaved     = false;
 static bool      g_draw2DPatched       = false;
-using AudioVoidFn_t        = void (*)();
-using AudioGetFloatFn_t    = float (*)();
-struct AudioChannelSyms {
-    AudioGetFloatFn_t get;
-    AudioVoidFn_t     inc;
-    AudioVoidFn_t     dec;
-};
-static AudioChannelSyms    g_audioCh[8]        = {};
-static AudioVoidFn_t       g_globalUpdateAudio = nullptr;
-static AudioVoidFn_t       g_gameUpdateAudio   = nullptr;
-using MainGetInst_t        = void* (*)();
-using MenuGetCtrlId_t      = int (*)(const void* proc);
-using CtrlGetInt_t         = int (*)(int ctrlId);
-using CtrlVoidInt_t        = void (*)(int ctrlId);
-using CtrlSetInt_t         = void (*)(int ctrlId, int val);
-static MainGetInst_t       g_mainGetInst       = nullptr;
-static MenuGetCtrlId_t     g_menuGetCtrlId     = nullptr;
-static CtrlGetInt_t        g_gdGetCtrlCfg      = nullptr;
-static CtrlVoidInt_t       g_gdIncCtrlCfg      = nullptr;
-static CtrlVoidInt_t       g_gdDecCtrlCfg      = nullptr;
-static CtrlGetInt_t        g_gdGetCtrlSize     = nullptr;
-static CtrlSetInt_t        g_gdSetCtrlSize     = nullptr;
-static CtrlGetInt_t        g_gdGetCtrlLS       = nullptr;
-static CtrlVoidInt_t       g_gdIncCtrlLS       = nullptr;
-static CtrlVoidInt_t       g_gdDecCtrlLS       = nullptr;
-static CtrlGetInt_t        g_gdGetCtrlRSS      = nullptr;
-static CtrlSetInt_t        g_gdSetCtrlRSS      = nullptr;
 using SwitchMenuFn_t       = void (*)(void* proc, const void* sub);
-static SwitchMenuFn_t      g_switchGameRules   = nullptr;
 static SwitchMenuFn_t      g_switchPres        = nullptr;
 // Safe zeroed dummy MENU_NAVIGATION_SUBITEM buffer (prevents 0x2c SIGSEGV when launching directly)
 alignas(16) static uint8_t s_dummySubItem[256] = {};
@@ -2454,130 +2416,27 @@ static void PauseMenu_TimeoutCb() {
     const bool allowed = g_pauseTimeoutOk ? g_pauseTimeoutOk() : true;
     if (allowed) PauseMenu_Queue(2);
 }
-static void PauseMenu_OpenSubsCb() {
-    g_subMenu.open = true;
-    SubMenu_RefreshCb(g_subMenu);
-}
 static bool LaunchStockPauseMenu(const void* menu) {
     void* proc = g_pauseProc ? g_pauseProc : g_lastPauseProc;
     if (!menu || !proc) return false;
     PausePopupFn_t fn = g_procPopSwitchTo;
     if (!fn) return false;
     g_pauseSubScreenActive = true;
-    g_pauseMenu.inOptions  = false;
-    g_pauseMenu.showStats  = false;
     fn(proc, menu);
     return true;
 }
-static void PauseMenu_OpenCameraCb() {
-    LaunchStockPauseMenu(g_menuCamera);
-}
-static void PauseMenu_OpenTeamStatsCb() {
-    // PauseTeamStatsMenu crashes via direct PopSwitchTo because GameStatsMenu_GetDisplayTeam() (0x3bb2680)
-    // is only populated by the stock parent menu. Keep the live custom Team Stats card open instead.
-    g_pauseMenu.showStats = true;
-    g_pauseMenu.statsTab  = 0;
-}
-static void PauseMenu_OptionItemCb(int optIdx) {
-    switch (optIdx) {
-        case 0: // GAME SETTINGS (Difficulty, Quarter Length, Sliders)
-            if (LaunchStockPauseMenu(g_menuOptionsGamePlay)) return;
-            g_modMenu.open = true;
-            return;
-        case 1: // GAME RULES (Shot Clock, OOB, Backcourt, Fouls)
-            if (g_switchGameRules && (g_pauseProc || g_lastPauseProc)) {
-                g_pauseSubScreenActive = true;
-                g_pauseMenu.inOptions  = false;
-                g_pauseMenu.showStats  = false;
-                g_switchGameRules(g_pauseProc ? g_pauseProc : g_lastPauseProc, s_dummySubItem);
-                return;
-            }
-            if (LaunchStockPauseMenu(g_menuOptionsGameRules)) return;
-            break;
-        case 2: // CONTROLLER
-            if (LaunchStockPauseMenu(g_menuControllerCfg)) return;
-            break;
-        case 3: // CONTROLLER SETUP (custom 2K27 panel)
-            g_pauseMenu.inController = true;
-            return;
-        case 4: // CHOOSE SIDE
-            if (LaunchStockPauseMenu(g_menuChooseSide)) return;
-            break;
-        case 5: // CAMERA
-            PauseMenu_OpenCameraCb();
-            return;
-        case 6: // VIDEO SETTINGS
-            if (LaunchStockPauseMenu(g_menuOptionsVideo)) return;
-            break;
-        case 7: // PRESENTATION (in-house 8-ch live audio mixer)
-            g_pauseMenu.inAudio = true;
-            return;
-        case 8: // INSTANT REPLAY (direct InstantReplayMenu; do NOT call InstantReplay_Game_InitMenu directly!)
-            if (LaunchStockPauseMenu(g_menuInstantReplay)) return;
-            break;
-        default:
-            break;
+static void PauseMenu_OpenItemCb(PauseItem item) {
+    // SEB MODS lives inside libcourtstyle's stock nav: step aside so the stock pause menu shows
+    if (item == PI_SEB) {
+        g_pauseMenu.dismissed = true;
+        return;
     }
-}
-static float PauseMenu_GetAudioVolCb(int ch) {
-    if (ch < 0 || ch >= 8 || !g_audioCh[ch].get) return -1.0f;
-    return g_audioCh[ch].get();
-}
-static void PauseMenu_StepAudioVolCb(int ch, int delta) {
-    if (ch < 0 || ch >= 8) return;
-    if (delta > 0 && g_audioCh[ch].inc) g_audioCh[ch].inc();
-    else if (delta < 0 && g_audioCh[ch].dec) g_audioCh[ch].dec();
-    if (g_globalUpdateAudio) g_globalUpdateAudio();
-    if (g_gameUpdateAudio)   g_gameUpdateAudio();
-}
-static int GetActiveCtrlId() {
-    if (g_mainGetInst && g_menuGetCtrlId) {
-        const void* proc = g_mainGetInst();
-        if (IsPlausiblePtr(proc)) return g_menuGetCtrlId(proc);
+    if (item == PI_PRESENTATION && g_switchPres && (g_pauseProc || g_lastPauseProc)) {
+        g_pauseSubScreenActive = true;
+        g_switchPres(g_pauseProc ? g_pauseProc : g_lastPauseProc, s_dummySubItem);
+        return;
     }
-    return 0;
-}
-static int PauseMenu_GetCtrlValCb(int row) {
-    const int id = GetActiveCtrlId();
-    switch (row) {
-        case 0: return g_gdGetCtrlCfg  ? g_gdGetCtrlCfg(id)  : -1;
-        case 1: return g_gdGetCtrlSize ? g_gdGetCtrlSize(id) : -1;
-        case 2: return g_gdGetCtrlLS   ? g_gdGetCtrlLS(id)   : -1;
-        case 3: return g_gdGetCtrlRSS  ? g_gdGetCtrlRSS(id)  : -1;
-        default: return -1;
-    }
-}
-static void PauseMenu_StepCtrlValCb(int row, int delta) {
-    const int id = GetActiveCtrlId();
-    switch (row) {
-        case 0:
-            if (delta > 0 && g_gdIncCtrlCfg) g_gdIncCtrlCfg(id);
-            else if (delta < 0 && g_gdDecCtrlCfg) g_gdDecCtrlCfg(id);
-            break;
-        case 1:
-            if (g_gdGetCtrlSize && g_gdSetCtrlSize) {
-                const int cfg   = g_gdGetCtrlCfg ? g_gdGetCtrlCfg(id) : 0;
-                const int maxSz = (cfg == 1) ? 3 : 2;
-                const int cur   = g_gdGetCtrlSize(id);
-                int next = cur + (delta >= 0 ? 1 : -1);
-                if (next < 1) next = maxSz;
-                else if (next > maxSz) next = 1;
-                g_gdSetCtrlSize(id, next);
-            }
-            break;
-        case 2:
-            if (delta > 0 && g_gdIncCtrlLS) g_gdIncCtrlLS(id);
-            else if (delta < 0 && g_gdDecCtrlLS) g_gdDecCtrlLS(id);
-            break;
-        case 3:
-            if (g_gdGetCtrlRSS && g_gdSetCtrlRSS) {
-                const int cur = g_gdGetCtrlRSS(id);
-                g_gdSetCtrlRSS(id, (cur <= 0) ? 1 : 0);
-            }
-            break;
-        default:
-            break;
-    }
+    if (!LaunchStockPauseMenu(g_pauseMenus[item])) LOGW("pause item %d: stock menu not resolved", item);
 }
 static void PauseMenu_OpenPauseCb() {
     if (g_pauseGameFn && IsPlausiblePtr(g_lastPauseProc)) {
@@ -2587,23 +2446,12 @@ static void PauseMenu_OpenPauseCb() {
     }
     if (g_evtPauseStart) g_evtPauseStart();
 }
-static void PauseMenu_OpenBoxScoreCb() {
-    LaunchStockPauseMenu(g_menuBoxScoreInGame);
-}
 static const PauseMenuCallbacks kPauseCallbacks = {
     +[](){ PauseMenu_Queue(1); },
     &PauseMenu_TimeoutCb,
-    &PauseMenu_OpenSubsCb,
-    &PauseMenu_OptionItemCb,
-    &PauseMenu_OpenCameraCb,
+    &PauseMenu_OpenItemCb,
     +[](){ PauseMenu_Queue(3); }, // Direct 1-tap Quit consent dialog
-    &PauseMenu_GetAudioVolCb,
-    &PauseMenu_StepAudioVolCb,
-    &PauseMenu_OpenPauseCb,
-    &PauseMenu_OpenBoxScoreCb,
-    &PauseMenu_OpenTeamStatsCb,
-    &PauseMenu_GetCtrlValCb,
-    &PauseMenu_StepCtrlValCb
+    &PauseMenu_OpenPauseCb
 };
 
 static int32_t hooked_AInputQueue_getEvent(AInputQueue* queue, AInputEvent** outEvent) {
@@ -4063,28 +3911,11 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             UpdateStockPauseVisibility(hideStockPause);
             g_vcuiQuarter.store(g_sb.quarter, std::memory_order_relaxed);
             UpdateStockOverlay2DVisibility(hideStockOvl2D);
-            if (g_cfg.pauseMenu && g_sb.isPaused && g_pauseMenu.showStats && g_pauseMenu.statsTab == 0) {
-                static double s_lastPauseBoxAt = -10.0;
-                if (monoNow - s_lastPauseBoxAt >= 0.50) {
-                    s_lastPauseBoxAt = monoNow;
-                    auto fillBox = [](const void* tmPtr, int sc, PauseTeamBox& dst) {
-                        ReportTeamStats ts{};
-                        if (tmPtr && ReadTeamBoxScore(tmPtr, sc, ts)) {
-                            dst.valid = true;
-                            dst.fgm = ts.fgm; dst.tpm = ts.tpm; dst.ftm = ts.ftm;
-                            dst.reb = ts.reb; dst.ast = ts.ast; dst.stl = ts.stl;
-                            dst.blk = ts.blk; dst.tov = ts.tov;
-                        }
-                    };
-                    fillBox(g_getAwayTeam ? g_getAwayTeam() : nullptr, g_sb.away.score, g_pauseMenu.awayBox);
-                    fillBox(g_getHomeTeam ? g_getHomeTeam() : nullptr, g_sb.home.score, g_pauseMenu.homeBox);
-                }
-            }
             if (g_cfg.pauseMenu && !onStockSubScreen && !QuitDialogUp()) {
                 const bool drawPauseLogos = g_sb.isPaused && !g_pauseMenu.dismissed;
                 const CachedTexture pAway = (drawPauseLogos && g_sb.away.logoKey[0]) ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
                 const CachedTexture pHome = (drawPauseLogos && g_sb.home.logoKey[0]) ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
-                PauseMenu_Draw(pAway, pHome, &PauseMenu_GetAudioVolCb, &PauseMenu_GetCtrlValCb);
+                PauseMenu_Draw(pAway, pHome);
                 g_pauseMenu.nbaBtnShown = false;
             }
             float subTop = 0.0f; // > 0: pause menu showing, drawer goes under its tiles
@@ -4511,17 +4342,14 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
             g_pausePopupFn      = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z26SlideOnNav_PauseMenu_PopupP16PROCESS_INSTANCEPK4MENU"));
             g_pausePushCascadeFn = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z37SlideOnNav_PauseMenu_PushPauseCascadeP16PROCESS_INSTANCEPK4MENU"));
             g_procPopSwitchTo   = reinterpret_cast<PausePopupFn_t>(dlsym(h, "_Z19Process_PopSwitchToP16PROCESS_INSTANCEPK4MENU"));
-            g_menuBoxScoreInGame = dlsym(h, "BoxScoreMenu_InGame");
-            g_menuPauseTeamStats = dlsym(h, "PauseTeamStatsMenu");
-            g_menuOptionsGamePlay = dlsym(h, "OptionsMenu_GamePlay");
-            g_menuOptionsGameRules = dlsym(h, "OptionsMenu_GameRules");
-            g_menuOptionsPresentation = dlsym(h, "OptionsMenu_Presentation");
-            g_menuOptionsVideo  = dlsym(h, "OptionsMenu_VideoSettings");
-            g_menuControllerCfg = dlsym(h, "ControllerConfigMenu");
-            g_menuAdvControls   = dlsym(h, "AdvancedControlsMenu_Mobile");
-            g_menuChooseSide    = dlsym(h, "ControllerAssignMenu_Pause");
-            g_menuCamera        = dlsym(h, "CameraMenu");
-            g_menuInstantReplay = dlsym(h, "InstantReplayMenu");
+            static constexpr const char* kPauseMenuSyms[PI_COUNT] = {
+                "SubstituteMenu", "CoachSettingsMenu", "BoxScoreMenu_InGame", "InstantReplayMenu",
+                "AdvancedControlsMenu_Mobile", "ControllerDescriptionMenu", "AdvancedControlsMenu",
+                "ControllerConfigMenu", "OptionsMenu_GamePlay", "OptionsMenu_Presentation",
+                "ControllerAssignMenu_Pause", nullptr, "CameraMenu"
+            };
+            for (int i = 0; i < PI_COUNT; ++i)
+                if (kPauseMenuSyms[i]) g_pauseMenus[i] = dlsym(h, kPauseMenuSyms[i]);
 
             // Verified Menu_CommonDraw bl 0xf2e4f0 call site (0xf346a8, word 0x97ffe792)
             // Leaves sigx_app patch @ 0xf3462c untouched; safe no-op on other APKs.
@@ -4541,44 +4369,6 @@ static int PatchLibrary(dl_phdr_info* info, size_t, void* self) {
 
             // Verified audio/volume symbols from gamesettings_audio.txt + pause_deep.txt (0..7)
             // Use GlobalData_* directly: matches GlobalData_Get* (0.0..1.0 float) AND calls UpdateAudioSlider().
-            auto loadAud = [&](int idx, const char* getSym, const char* incSym, const char* decSym) {
-                g_audioCh[idx].get = reinterpret_cast<AudioGetFloatFn_t>(dlsym(h, getSym));
-                g_audioCh[idx].inc = reinterpret_cast<AudioVoidFn_t>(dlsym(h, incSym));
-                g_audioCh[idx].dec = reinterpret_cast<AudioVoidFn_t>(dlsym(h, decSym));
-            };
-            // Verified via options_dis.txt: InGameOrFEOption_* writes GameData [x8+0xc40..0xc64],
-            // which GlobalData_UpdateAudioSlider() copies into the live audio engine when Game_IsInProgress().
-            loadAud(0, "_Z37InGameOrFEOption_GetCommentatorVolumev",
-                       "_Z37InGameOrFEOption_IncCommentatorVolumev", "_Z37InGameOrFEOption_DecCommentatorVolumev");
-            loadAud(1, "_Z38InGameOrFEOption_GetSoundEffectsVolumev",
-                       "_Z38InGameOrFEOption_IncSoundEffectsVolumev", "_Z38InGameOrFEOption_DecSoundEffectsVolumev");
-            loadAud(2, "_Z31InGameOrFEOption_GetCrowdVolumev",
-                       "_Z31InGameOrFEOption_IncCrowdVolumev", "_Z31InGameOrFEOption_DecCrowdVolumev");
-            loadAud(3, "_Z28InGameOrFEOption_GetPAVolumev",
-                       "_Z28InGameOrFEOption_IncPAVolumev", "_Z28InGameOrFEOption_DecPAVolumev");
-            loadAud(4, "_Z27GlobalData_GetPAMusicVolumev",
-                       "_Z27GlobalData_IncPAMusicVolumev", "_Z27GlobalData_DecPAMusicVolumev");
-            loadAud(5, "_Z36InGameOrFEOption_GetBeatsMusicVolumev",
-                       "_Z36InGameOrFEOption_IncBeatsMusicVolumev", "_Z36InGameOrFEOption_DecBeatsMusicVolumev");
-            loadAud(6, "_Z31InGameOrFEOption_GetSmackVolumev",
-                       "_Z31InGameOrFEOption_IncSmackVolumev", "_Z31InGameOrFEOption_DecSmackVolumev");
-            loadAud(7, "_Z35InGameOrFEOption_GetMenuMusicVolumev",
-                       "_Z35InGameOrFEOption_IncMenuMusicVolumev", "_Z35InGameOrFEOption_DecMenuMusicVolumev");
-            g_globalUpdateAudio = reinterpret_cast<AudioVoidFn_t>(dlsym(h, "_Z28GlobalData_UpdateAudioSliderv"));
-            g_gameUpdateAudio   = reinterpret_cast<AudioVoidFn_t>(dlsym(h, "_Z26GameData_UpdateAudioSliderv"));
-            g_mainGetInst   = reinterpret_cast<MainGetInst_t>(dlsym(h, "_Z16Main_GetInstancev"));
-            g_menuGetCtrlId = reinterpret_cast<MenuGetCtrlId_t>(dlsym(h, "_Z20Menu_GetControllerIDPK16PROCESS_INSTANCE"));
-            g_gdGetCtrlCfg  = reinterpret_cast<CtrlGetInt_t>(dlsym(h, "_Z37GlobalData_GetControllerConfigurationi"));
-            g_gdIncCtrlCfg  = reinterpret_cast<CtrlVoidInt_t>(dlsym(h, "_Z37GlobalData_IncControllerConfigurationi"));
-            g_gdDecCtrlCfg  = reinterpret_cast<CtrlVoidInt_t>(dlsym(h, "_Z37GlobalData_DecControllerConfigurationi"));
-            g_gdGetCtrlSize = reinterpret_cast<CtrlGetInt_t>(dlsym(h, "_Z28GlobalData_GetControllerSizei"));
-            g_gdSetCtrlSize = reinterpret_cast<CtrlSetInt_t>(dlsym(h, "_Z28GlobalData_SetControllerSizei33GLOBALDATA_VIRTUALCONTROLLER_SIZE"));
-            g_gdGetCtrlLS   = reinterpret_cast<CtrlGetInt_t>(dlsym(h, "_Z30GlobalData_GetControllerLSModei"));
-            g_gdIncCtrlLS   = reinterpret_cast<CtrlVoidInt_t>(dlsym(h, "_Z30GlobalData_IncControllerLSModei"));
-            g_gdDecCtrlLS   = reinterpret_cast<CtrlVoidInt_t>(dlsym(h, "_Z30GlobalData_DecControllerLSModei"));
-            g_gdGetCtrlRSS  = reinterpret_cast<CtrlGetInt_t>(dlsym(h, "_Z31GlobalData_GetControllerRSSModei"));
-            g_gdSetCtrlRSS  = reinterpret_cast<CtrlSetInt_t>(dlsym(h, "_Z31GlobalData_SetControllerRSSModei19GLOBALDATA_RSS_MODE"));
-            g_switchGameRules   = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z30OptionsMenu_SwitchTo_GameRulesP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
             g_switchPres        = reinterpret_cast<SwitchMenuFn_t>(dlsym(h, "_Z33OptionsMenu_SwitchTo_PresentationP16PROCESS_INSTANCEPK23MENU_NAVIGATION_SUBITEM"));
 
             g_getPeriodAndTime = reinterpret_cast<GetPeriodAndTime_t>(dlsym(h, "_Z41REF_GetPeriodAndTimeRemainingForSimulatorPiPf"));
