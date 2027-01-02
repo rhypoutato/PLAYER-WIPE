@@ -215,27 +215,27 @@ inline void SubMenu_DrawRow(ImDrawList* dl, ImFont* font, ImFont* bold,
         char init[2] = { p.lastName[0] ? p.lastName[0] : '?', '\0' };
         const float initSz = 16.0f * s;
         const ImVec2 isz = bold->CalcTextSizeA(initSz, FLT_MAX, 0.0f, init);
-        dl->AddText(bold, initSz, ImVec2(pcx - isz.x * 0.5f, pcy - isz.y * 0.5f),
+        dl->AddText(bold, initSz, ImVec2(std::floor((pcx - isz.x * 0.5f) + 0.5f), std::floor((pcy - isz.y * 0.5f) + 0.5f)),
                     IM_COL32(226, 232, 240, 255), init);
     }
 
     char meta[24];
     std::snprintf(meta, sizeof(meta), "%s #%d", p.pos[0] ? p.pos : "F", p.jersey);
-    dl->AddText(font, 12.5f * s, ImVec2(pcx + pr + 8.0f * s, y0 + 6.0f * s), IM_COL32(180, 190, 206, 255), meta);
-    dl->AddText(bold, 16.5f * s, ImVec2(pcx + pr + 8.0f * s, y0 + 21.0f * s), IM_COL32(255, 255, 255, 255), p.lastName);
+    dl->AddText(font, 12.5f * s, ImVec2(std::floor((pcx + pr + 8.0f * s) + 0.5f), std::floor((y0 + 6.0f * s) + 0.5f)), IM_COL32(180, 190, 206, 255), meta);
+    dl->AddText(bold, 16.5f * s, ImVec2(std::floor((pcx + pr + 8.0f * s) + 0.5f), std::floor((y0 + 21.0f * s) + 0.5f)), IM_COL32(255, 255, 255, 255), p.lastName);
 
     if (highlightNew) {
         const float bw = 28.0f * s, bh = 16.0f * s;
         const float bx = x0 + w - bw - 8.0f * s, by = y0 + 5.0f * s;
         dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), IM_COL32(220, 38, 38, 255), 3.0f * s);
         const ImVec2 isz = bold->CalcTextSizeA(10.5f * s, FLT_MAX, 0.0f, "IN");
-        dl->AddText(bold, 10.5f * s, ImVec2(bx + (bw - isz.x) * 0.5f, by + (bh - isz.y) * 0.5f),
+        dl->AddText(bold, 10.5f * s, ImVec2(std::floor((bx + (bw - isz.x) * 0.5f) + 0.5f), std::floor((by + (bh - isz.y) + 0.5f)) * 0.5f),
                     IM_COL32(255, 255, 255, 255), "IN");
     }
     // Right side: PF badge + stamina bar
     char pf[16];
     std::snprintf(pf, sizeof(pf), "F:%d", p.fouls);
-    if (!highlightNew) dl->AddText(font, 12.5f * s, ImVec2(x0 + w - 48.0f * s, y0 + 7.0f * s), IM_COL32(215, 222, 232, 255), pf);
+    if (!highlightNew) dl->AddText(font, 12.5f * s, ImVec2(std::floor((x0 + w - 48.0f * s) + 0.5f), std::floor((y0 + 7.0f * s) + 0.5f)), IM_COL32(215, 222, 232, 255), pf);
     const float barW = 58.0f * s, barH = 5.0f * s;
     const float bx0 = x0 + w - barW - 8.0f * s, by0 = y0 + h - 12.0f * s;
     dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + barW, by0 + barH), IM_COL32(46, 52, 64, 255), 2.5f * s);
@@ -251,7 +251,7 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     float s = std::clamp(std::min(sz.x / 1344.0f, sz.y / 756.0f), 0.55f, 2.20f);
     const float margin = 20.0f * s;
-    ImFont* font  = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : ImGui::GetFont();
+    ImFont* font  = g_hudSmallFont ? g_hudSmallFont : (ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : ImGui::GetFont());
     ImFont* bold  = g_wipeNameFont ? g_wipeNameFont : font;
 
     // Upper-right compact SUBS pill (live gameplay only, clear of top-left 2K27 watermark)
@@ -264,7 +264,7 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
         dl->AddRect(ImVec2(px0, py0), ImVec2(px0 + pw, py0 + ph),
                     g_subMenu.open ? IM_COL32(224, 52, 62, 255) : IM_COL32(255, 255, 255, 96), ph * 0.5f, 0, 1.3f * s);
         const ImVec2 pillTxtSz = bold->CalcTextSizeA(15.0f * s, FLT_MAX, 0.0f, "SUBS");
-        dl->AddText(bold, 15.0f * s, ImVec2(px0 + (pw - pillTxtSz.x) * 0.5f, py0 + (ph - pillTxtSz.y) * 0.5f), IM_COL32(255, 255, 255, 255), "SUBS");
+        dl->AddText(bold, 15.0f * s, ImVec2(std::floor((px0 + (pw - pillTxtSz.x) * 0.5f) + 0.5f), std::floor((py0 + (ph - pillTxtSz.y) + 0.5f)) * 0.5f), IM_COL32(255, 255, 255, 255), "SUBS");
     } else {
         g_subMenu.pillX0 = g_subMenu.pillY0 = g_subMenu.pillX1 = g_subMenu.pillY1 = 0.0f;
     }
@@ -302,7 +302,7 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
         dl->AddImage((ImTextureID)(uintptr_t)teamLogo.id, ImVec2(hx, y0 + 9.0f * s), ImVec2(hx + 26.0f * s, y0 + 35.0f * s));
         hx += 34.0f * s;
     }
-    dl->AddText(bold, 22.0f * s, ImVec2(hx, y0 + 10.0f * s), IM_COL32(255, 255, 255, 255), "SUBS");
+    dl->AddText(bold, 22.0f * s, ImVec2(std::floor((hx) + 0.5f), std::floor((y0 + 10.0f * s) + 0.5f)), IM_COL32(255, 255, 255, 255), "SUBS");
 
     // AUTO toggle pill
     const float ax1 = x0 + cw - 44.0f * s, ax0 = ax1 - 88.0f * s, ay0 = y0 + 10.0f * s, ay1 = ay0 + 26.0f * s;
@@ -310,7 +310,7 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     dl->AddRectFilled(ImVec2(ax0, ay0), ImVec2(ax1, ay1), g_subMenu.autoSubs ? IM_COL32(16, 185, 129, 255) : IM_COL32(58, 64, 78, 255), 13.0f * s);
     const char* autoTxt = g_subMenu.autoSubs ? "AUTO ON" : "AUTO OFF";
     const ImVec2 aTxtSz = bold->CalcTextSizeA(13.0f * s, FLT_MAX, 0.0f, autoTxt);
-    dl->AddText(bold, 13.0f * s, ImVec2(ax0 + (ax1 - ax0 - aTxtSz.x) * 0.5f, ay0 + (ay1 - ay0 - aTxtSz.y) * 0.5f), IM_COL32(255, 255, 255, 255), autoTxt);
+    dl->AddText(bold, 13.0f * s, ImVec2(std::floor((ax0 + (ax1 - ax0 - aTxtSz.x) * 0.5f) + 0.5f), std::floor((ay0 + (ay1 - ay0 - aTxtSz.y) + 0.5f)) * 0.5f), IM_COL32(255, 255, 255, 255), autoTxt);
 
     // Close X
     const float cx = x0 + cw - 22.0f * s, cy = y0 + 23.0f * s;
@@ -324,9 +324,9 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     const float colW = (cw - pad * 2.0f - gap) * 0.5f;
     const float lx = x0 + pad, rx = lx + colW + gap;
     const float ly = y0 + 48.0f * s;
-    dl->AddText(font, 12.5f * s, ImVec2(lx + 4.0f * s, ly), IM_COL32(180, 190, 206, 255), "ON COURT (5)");
+    dl->AddText(font, 12.5f * s, ImVec2(std::floor((lx + 4.0f * s) + 0.5f), std::floor((ly) + 0.5f)), IM_COL32(180, 190, 206, 255), "ON COURT (5)");
     char bHdr[24]; std::snprintf(bHdr, sizeof(bHdr), "BENCH (%d)", static_cast<int>(g_subMenu.bench.size()));
-    dl->AddText(font, 12.5f * s, ImVec2(rx + 4.0f * s, ly), IM_COL32(180, 190, 206, 255), bHdr);
+    dl->AddText(font, 12.5f * s, ImVec2(std::floor((rx + 4.0f * s) + 0.5f), std::floor((ly) + 0.5f)), IM_COL32(180, 190, 206, 255), bHdr);
 
     const float rowH = 44.0f * s, rowGap = 5.0f * s;
     float ry = ly + 18.0f * s;
@@ -408,7 +408,7 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
     }
     const ImU32 statusCol = (now < g_subMenu.statusUntil && g_subMenu.selOut < 0 && g_subMenu.selIn < 0)
         ? IM_COL32(52, 211, 153, 255) : IM_COL32(215, 222, 232, 255);
-    dl->AddText(font, 14.0f * s, ImVec2(lx + 4.0f * s, fy + 8.0f * s), statusCol, status);
+    dl->AddText(font, 14.0f * s, ImVec2(std::floor((lx + 4.0f * s) + 0.5f), std::floor((fy + 8.0f * s) + 0.5f)), statusCol, status);
 
     g_subMenu.cfmX1 = x0 + cw - pad; g_subMenu.cfmX0 = g_subMenu.cfmX1 - 96.0f * s;
     g_subMenu.cfmY0 = fy; g_subMenu.cfmY1 = fy + 30.0f * s;
@@ -417,13 +417,13 @@ inline void SubMenu_Draw(bool allowPill, const SubMenuCallbacks& cb, const Cache
 
     dl->AddRectFilled(ImVec2(g_subMenu.clrX0, fy), ImVec2(g_subMenu.clrX1, fy + 30.0f * s), IM_COL32(34, 39, 49, 255), 5.0f * s);
     const ImVec2 clrSz = font->CalcTextSizeA(13.5f * s, FLT_MAX, 0.0f, "CLEAR");
-    dl->AddText(font, 13.5f * s, ImVec2(g_subMenu.clrX0 + (68.0f * s - clrSz.x) * 0.5f, fy + (30.0f * s - clrSz.y) * 0.5f),
+    dl->AddText(font, 13.5f * s, ImVec2(std::floor((g_subMenu.clrX0 + (68.0f * s - clrSz.x) * 0.5f) + 0.5f), std::floor((fy + (30.0f * s - clrSz.y) + 0.5f)) * 0.5f),
                 IM_COL32(205, 212, 224, 255), "CLEAR");
 
     const bool ready = (g_subMenu.selOut >= 0 && g_subMenu.selIn >= 0);
     dl->AddRectFilled(ImVec2(g_subMenu.cfmX0, fy), ImVec2(g_subMenu.cfmX1, fy + 30.0f * s),
                       ready ? IM_COL32(224, 52, 62, 255) : IM_COL32(58, 64, 78, 255), 5.0f * s);
     const ImVec2 cfmSz = bold->CalcTextSizeA(13.5f * s, FLT_MAX, 0.0f, "CONFIRM");
-    dl->AddText(bold, 13.5f * s, ImVec2(g_subMenu.cfmX0 + (96.0f * s - cfmSz.x) * 0.5f, fy + (30.0f * s - cfmSz.y) * 0.5f),
+    dl->AddText(bold, 13.5f * s, ImVec2(std::floor((g_subMenu.cfmX0 + (96.0f * s - cfmSz.x) * 0.5f) + 0.5f), std::floor((fy + (30.0f * s - cfmSz.y) + 0.5f)) * 0.5f),
                 IM_COL32(255, 255, 255, ready ? 255 : 150), "CONFIRM");
 }

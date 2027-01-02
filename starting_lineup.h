@@ -112,19 +112,20 @@ struct Canvas {
         float cx = x - w * align;
         const ImU32 cc = C(col);
         auto snap = [](ImVec2 v) { return ImVec2(std::floor(v.x + 0.5f), std::floor(v.y + 0.5f)); };
-        const float boldOff = (bold && font != g_sbWideFont && size >= 18.0f) ? (size * 0.022f) : 0.0f;
+        const bool useShadow = (bold && font != g_sbWideFont && size >= 18.0f);
+        const ImU32 shCol = IM_COL32(0, 0, 0, (cc >> IM_COL32_A_SHIFT) * 140 / 255);
         if (space == 0.0f) {
             const ImVec2 pt = snap(P(cx, y));
+            if (useShadow) dl->AddText(font, size * s, ImVec2(pt.x, pt.y + 1.0f), shCol, text);
             dl->AddText(font, size * s, pt, cc, text);
-            if (boldOff > 0.0f) dl->AddText(font, size * s, snap(P(cx + boldOff, y)), cc, text);
             return;
         }
         for (const char* p = text; *p;) {
             const char* e = p + 1;
             while ((*e & 0xC0) == 0x80) ++e;
             const ImVec2 pt = snap(P(cx, y));
+            if (useShadow) dl->AddText(font, size * s, ImVec2(pt.x, pt.y + 1.0f), shCol, p, e);
             dl->AddText(font, size * s, pt, cc, p, e);
-            if (boldOff > 0.0f) dl->AddText(font, size * s, snap(P(cx + boldOff, y)), cc, p, e);
             cx += font->CalcTextSizeA(size, FLT_MAX, 0.0f, p, e).x + space;
             p = e;
         }

@@ -3389,6 +3389,17 @@ static void InitImGui(int width, int height) {
     g_sbMontItalicFont = io.Fonts->AddFontFromMemoryTTF(
         const_cast<unsigned char*>(g_montserratItalicFontData), static_cast<int>(g_montserratItalicFontDataSize), 56.0f, &fontCfg);
 
+    // Dedicated 26px crisp UI font tiers (OversampleH=2, OversampleV=2, PixelSnapH=true)
+    // Prevents 4x-8.7x bilinear minification blur on small menus, pause_menu, and scorebug footer text.
+    g_hudSmallFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_hudFontData), static_cast<int>(g_hudFontDataSize), 26.0f, &fontCfg);
+    g_sbWideSmallFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_eurostileFontData), static_cast<int>(g_eurostileFontDataSize), 26.0f, &fontCfg);
+    g_sbCondSmallFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_barlowCondFontData), static_cast<int>(g_barlowCondFontDataSize), 26.0f, &fontCfg);
+    g_sbMontSmallFont = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(g_montserratBoldFontData), static_cast<int>(g_montserratBoldFontDataSize), 26.0f, &fontCfg);
+
     ImGui::StyleColorsDark();
     ImGui_ImplOpenGL3_Init("#version 300 es");
 

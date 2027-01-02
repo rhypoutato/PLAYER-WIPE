@@ -208,7 +208,7 @@ inline void ModMenu_Draw(bool allowGear) {
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const float s = std::clamp(std::min(sz.x / 1344.0f, sz.y / 756.0f), 0.55f, 2.20f);
     const float margin = 20.0f * s;
-    ImFont* font  = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : ImGui::GetFont();
+    ImFont* font  = g_hudSmallFont ? g_hudSmallFont : (ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : ImGui::GetFont());
     ImFont* bold  = g_wipeNameFont ? g_wipeNameFont : font;
 
     // Upper-right circular gear button (Pause / Main Menu only)
@@ -244,8 +244,8 @@ inline void ModMenu_Draw(bool allowGear) {
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), IM_COL32(255, 255, 255, 86), 10.0f * s, 0, 1.3f * s);
 
     // Header: 2K27 SETTINGS + X
-    dl->AddText(bold, 17.0f * s, ImVec2(x0 + 14.0f * s, y0 + 15.0f * s), IM_COL32(224, 52, 62, 255), "2K27");
-    dl->AddText(bold, 20.0f * s, ImVec2(x0 + 66.0f * s, y0 + 13.5f * s), IM_COL32(255, 255, 255, 255), "SETTINGS");
+    dl->AddText(bold, 17.0f * s, ImVec2(std::floor((x0 + 14.0f * s) + 0.5f), std::floor((y0 + 15.0f * s) + 0.5f)), IM_COL32(224, 52, 62, 255), "2K27");
+    dl->AddText(bold, 20.0f * s, ImVec2(std::floor((x0 + 66.0f * s) + 0.5f), std::floor((y0 + 13.5f * s) + 0.5f)), IM_COL32(255, 255, 255, 255), "SETTINGS");
     const float cx = x0 + w - 26.0f * s, cy = y0 + 24.0f * s;
     g_modMenu.closeX0 = cx - 18.0f * s; g_modMenu.closeY0 = cy - 18.0f * s;
     g_modMenu.closeX1 = cx + 18.0f * s; g_modMenu.closeY1 = cy + 18.0f * s;
@@ -265,7 +265,7 @@ inline void ModMenu_Draw(bool allowGear) {
         const bool on = *ModMenu_FieldPtr(i);
         dl->AddRectFilled(ImVec2(rx0, ry), ImVec2(rx1, ry + rowH), IM_COL32(26, 30, 39, 255), 6.0f * s);
         dl->AddRect(ImVec2(rx0, ry), ImVec2(rx1, ry + rowH), IM_COL32(255, 255, 255, 28), 6.0f * s, 0, 1.0f * s);
-        dl->AddText(font, 17.0f * s, ImVec2(rx0 + 12.0f * s, ry + 10.0f * s), IM_COL32(242, 245, 250, 255), kLabels[i]);
+        dl->AddText(font, 17.0f * s, ImVec2(std::floor((rx0 + 12.0f * s) + 0.5f), std::floor((ry + 10.0f * s) + 0.5f)), IM_COL32(242, 245, 250, 255), kLabels[i]);
 
         // Pill switch
         const float swW = 42.0f * s, swH = 22.0f * s;
@@ -284,7 +284,7 @@ inline void ModMenu_Draw(bool allowGear) {
         g_modMenu.styX1 = rx1; g_modMenu.styY1 = ry + rowH;
         dl->AddRectFilled(ImVec2(rx0, ry), ImVec2(rx1, ry + rowH), IM_COL32(28, 34, 46, 255), 6.0f * s);
         dl->AddRect(ImVec2(rx0, ry), ImVec2(rx1, ry + rowH), IM_COL32(255, 255, 255, 42), 6.0f * s, 0, 1.0f * s);
-        dl->AddText(font, 17.0f * s, ImVec2(rx0 + 12.0f * s, ry + 10.0f * s), IM_COL32(242, 245, 250, 255), "SB Style");
+        dl->AddText(font, 17.0f * s, ImVec2(std::floor((rx0 + 12.0f * s) + 0.5f), std::floor((ry + 10.0f * s) + 0.5f)), IM_COL32(242, 245, 250, 255), "SB Style");
         const char* stName = (g_cfg.scorebugStyle == 1) ? "NBC"
                            : (g_cfg.scorebugStyle == 2) ? "SPORTSNET"
                            : (g_cfg.scorebugStyle == 3) ? "2K25"
@@ -299,7 +299,7 @@ inline void ModMenu_Draw(bool allowGear) {
         const float bx0 = rx1 - bw - 10.0f * s, by0 = ry + (rowH - bh) * 0.5f;
         dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw, by0 + bh), stCol, 5.0f * s);
         const ImVec2 stSz = bold->CalcTextSizeA(13.5f * s, FLT_MAX, 0.0f, stName);
-        dl->AddText(bold, 13.5f * s, ImVec2(bx0 + (bw - stSz.x) * 0.5f, by0 + (bh - stSz.y) * 0.5f),
+        dl->AddText(bold, 13.5f * s, ImVec2(std::floor((bx0 + (bw - stSz.x) * 0.5f) + 0.5f), std::floor((by0 + (bh - stSz.y) + 0.5f)) * 0.5f),
                     IM_COL32(255, 255, 255, 255), stName);
         ry += rowH + 5.0f * s;
     }
@@ -308,11 +308,11 @@ inline void ModMenu_Draw(bool allowGear) {
     const float fy = ry + 6.0f * s;
     g_modMenu.rstX0 = x0 + pad; g_modMenu.rstY0 = fy;
     g_modMenu.rstX1 = x0 + 96.0f * s; g_modMenu.rstY1 = fy + 34.0f * s;
-    dl->AddText(font, 15.5f * s, ImVec2(x0 + 18.0f * s, fy + 9.0f * s), IM_COL32(180, 188, 204, 255), "RESET");
+    dl->AddText(font, 15.5f * s, ImVec2(std::floor((x0 + 18.0f * s) + 0.5f), std::floor((fy + 9.0f * s) + 0.5f)), IM_COL32(180, 188, 204, 255), "RESET");
 
     g_modMenu.savX0 = x0 + w - pad - 88.0f * s; g_modMenu.savY0 = fy;
     g_modMenu.savX1 = x0 + w - pad; g_modMenu.savY1 = fy + 34.0f * s;
     dl->AddRectFilled(ImVec2(g_modMenu.savX0, g_modMenu.savY0), ImVec2(g_modMenu.savX1, g_modMenu.savY1),
                       IM_COL32(224, 52, 62, 255), 6.0f * s);
-    dl->AddText(bold, 15.5f * s, ImVec2(g_modMenu.savX0 + 22.0f * s, fy + 9.0f * s), IM_COL32(255, 255, 255, 255), "SAVE");
+    dl->AddText(bold, 15.5f * s, ImVec2(std::floor((g_modMenu.savX0 + 22.0f * s) + 0.5f), std::floor((fy + 9.0f * s) + 0.5f)), IM_COL32(255, 255, 255, 255), "SAVE");
 }

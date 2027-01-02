@@ -514,8 +514,8 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
 
     const pause_detail::TopBarLayout L = pause_detail::ComputeTopBar(sz.x, sz.y);
     const float s = L.s;
-    ImFont* cf = g_sbCondFont ? g_sbCondFont : ImGui::GetFont();
-    ImFont* wf = g_sbWideFont ? g_sbWideFont : cf;
+    ImFont* cf = g_sbCondSmallFont ? g_sbCondSmallFont : (g_sbCondFont ? g_sbCondFont : ImGui::GetFont());
+    ImFont* wf = g_sbWideSmallFont ? g_sbWideSmallFont : (g_sbWideFont ? g_sbWideFont : cf);
     if (!wf) return;
 
     const ImU32 kRed      = IM_COL32(224, 52, 62, 255);
@@ -554,7 +554,7 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
 
     const float padX = 20.0f * s;
     const float tagFs = 27.0f * s;
-    dl->AddText(wf, tagFs, ImVec2(padX, (L.hdrH - tagFs) * 0.5f - 1.0f * s), kWhite, "MyNBA");
+    dl->AddText(wf, tagFs, ImVec2(std::floor((padX) + 0.5f), std::floor(((L.hdrH - tagFs) + 0.5f)) * 0.5f - 1.0f * s), kWhite, "MyNBA");
 
     char aSc[12], hSc[12], qStr[8], clkStr[16];
     std::snprintf(aSc, sizeof(aSc), "%d", g_sb.away.score);
@@ -580,27 +580,27 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
         wipe_detail::DrawLogoNormalized(dl, awayLogo, cx + lSz * 0.5f, L.hdrH * 0.5f, lSz, 1.0f);
         cx += lSz + 6.0f * s;
     } else if (aAb && aAb[0]) {
-        dl->AddText(cf, abFs, ImVec2(cx, (L.hdrH - abFs) * 0.5f + 1.0f * s), kMuted, aAb);
+        dl->AddText(cf, abFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - abFs) + 0.5f)) * 0.5f + 1.0f * s), kMuted, aAb);
         cx += cf->CalcTextSizeA(abFs, FLT_MAX, 0.0f, aAb).x + 6.0f * s;
     }
-    dl->AddText(wf, scFs, ImVec2(cx, (L.hdrH - scFs) * 0.5f), kWhite, aSc);
+    dl->AddText(wf, scFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - scFs) + 0.5f)) * 0.5f), kWhite, aSc);
     cx += wf->CalcTextSizeA(scFs, FLT_MAX, 0.0f, aSc).x + 18.0f * s;
     if (homeLogo.id != 0) {
         wipe_detail::DrawLogoNormalized(dl, homeLogo, cx + lSz * 0.5f, L.hdrH * 0.5f, lSz, 1.0f);
         cx += lSz + 6.0f * s;
     } else if (hAb && hAb[0]) {
-        dl->AddText(cf, abFs, ImVec2(cx, (L.hdrH - abFs) * 0.5f + 1.0f * s), kMuted, hAb);
+        dl->AddText(cf, abFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - abFs) + 0.5f)) * 0.5f + 1.0f * s), kMuted, hAb);
         cx += cf->CalcTextSizeA(abFs, FLT_MAX, 0.0f, hAb).x + 6.0f * s;
     }
-    dl->AddText(wf, scFs, ImVec2(cx, (L.hdrH - scFs) * 0.5f), kWhite, hSc);
+    dl->AddText(wf, scFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - scFs) + 0.5f)) * 0.5f), kWhite, hSc);
     cx += wf->CalcTextSizeA(scFs, FLT_MAX, 0.0f, hSc).x + 22.0f * s;
     dl->AddLine(ImVec2(cx, 12.0f * s), ImVec2(cx, L.hdrH - 12.0f * s), kBorder, 1.2f);
     cx += 18.0f * s;
-    dl->AddText(wf, 11.0f * s, ImVec2(cx, 10.0f * s), kMuted, "QTR");
-    dl->AddText(wf, 22.0f * s, ImVec2(cx, 26.0f * s), kWhite, qStr);
+    dl->AddText(wf, 11.0f * s, ImVec2(std::floor((cx) + 0.5f), std::floor((10.0f * s) + 0.5f)), kMuted, "QTR");
+    dl->AddText(wf, 22.0f * s, ImVec2(std::floor((cx) + 0.5f), std::floor((26.0f * s) + 0.5f)), kWhite, qStr);
     cx += 74.0f * s;
-    dl->AddText(wf, 11.0f * s, ImVec2(cx, 10.0f * s), kMuted, "TIME");
-    dl->AddText(wf, 22.0f * s, ImVec2(cx, 26.0f * s), kWhite, clkStr);
+    dl->AddText(wf, 11.0f * s, ImVec2(std::floor((cx) + 0.5f), std::floor((10.0f * s) + 0.5f)), kMuted, "TIME");
+    dl->AddText(wf, 22.0f * s, ImVec2(std::floor((cx) + 0.5f), std::floor((26.0f * s) + 0.5f)), kWhite, clkStr);
 
     // 6 Horizontal Top Tiles (1000025952.png style: dark matte + gold icons; active = crisp white)
     static const char* kLabels[6] = { "Timeout", "Game Stats", "Subs", "Options", "Camera", "Quit" };
@@ -650,12 +650,12 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
                 px0 + pw * 0.90f
             };
             static const char* kHdrs[5] = { "1ST", "2ND", "3RD", "4TH", "TOT" };
-            dl->AddText(wf, 13.0f * s, ImVec2(colT, hdrY), kMuted, "TEAM");
+            dl->AddText(wf, 13.0f * s, ImVec2(std::floor((colT) + 0.5f), std::floor((hdrY) + 0.5f)), kMuted, "TEAM");
             for (int c = 0; c < 5; ++c) sb_detail::DrawCenteredText(dl, wf, 13.0f * s, ImVec2(colQ[c], hdrY + 6.0f * s), kMuted, kHdrs[c]);
             dl->AddLine(ImVec2(px0 + 12.0f * s, hdrY + 22.0f * s), ImVec2(px0 + pw - 12.0f * s, hdrY + 22.0f * s), kBorder, 1.0f);
             const int curQ = std::clamp(g_sb.quarter, 1, 4);
             auto drawQRow = [&](float ry, const char* ab, const int qArr[4], int tot) {
-                dl->AddText(wf, 16.5f * s, ImVec2(colT, ry - 8.0f * s), kWhite, ab);
+                dl->AddText(wf, 16.5f * s, ImVec2(std::floor((colT) + 0.5f), std::floor((ry - 8.0f * s) + 0.5f)), kWhite, ab);
                 for (int c = 0; c < 4; ++c) {
                     char buf[8];
                     if (c + 1 <= curQ) std::snprintf(buf, sizeof(buf), "%d", qArr[c]);
@@ -694,8 +694,8 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
                     sb_detail::DrawCenteredText(dl, wf, 14.0f * s, ImVec2(cx, byHdr + 34.0f * s), kWhite, ab);
                     sb_detail::DrawCenteredText(dl, wf, 14.0f * s, ImVec2(cx, byHdr + 64.0f * s), kWhite, hb);
                 }
-                dl->AddText(wf, 13.5f * s, ImVec2(colT, byHdr + 27.0f * s), kWhite, aAb);
-                dl->AddText(wf, 13.5f * s, ImVec2(colT, byHdr + 57.0f * s), kWhite, hAb);
+                dl->AddText(wf, 13.5f * s, ImVec2(std::floor((colT) + 0.5f), std::floor((byHdr + 27.0f * s) + 0.5f)), kWhite, aAb);
+                dl->AddText(wf, 13.5f * s, ImVec2(std::floor((colT) + 0.5f), std::floor((byHdr + 57.0f * s) + 0.5f)), kWhite, hAb);
             }
         } else {
             // Box Score / Mode summary
@@ -732,8 +732,8 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
             dl->AddRect(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + rowH), isFirst ? kGold : kBorder, 5.0f * s, 0, 1.0f);
             const float maxFs = std::min(14.5f * s, rowH * 0.44f);
             const float fs = sb_detail::FitFontSize(wf, maxFs, 9.5f * s, kOptLabels[i], ddW - 44.0f * s);
-            dl->AddText(wf, fs, ImVec2(ddX0 + 14.0f * s, ry0 + (rowH - fs) * 0.5f), isFirst ? kDarkTxt : kWhite, kOptLabels[i]);
-            dl->AddText(wf, 13.0f * s, ImVec2(ddX0 + ddW - 22.0f * s, ry0 + (rowH - 13.0f * s) * 0.5f),
+            dl->AddText(wf, fs, ImVec2(std::floor((ddX0 + 14.0f * s) + 0.5f), std::floor((ry0 + (rowH - fs) + 0.5f)) * 0.5f), isFirst ? kDarkTxt : kWhite, kOptLabels[i]);
+            dl->AddText(wf, 13.0f * s, ImVec2(std::floor((ddX0 + ddW - 22.0f * s) + 0.5f), std::floor((ry0 + (rowH - 13.0f * s) + 0.5f)) * 0.5f),
                         isFirst ? kDarkTxt : kMuted, ">");
         }
     }
@@ -768,7 +768,7 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
             dl->AddRectFilled(ImVec2(innerX0, y0), ImVec2(innerX0 + innerW, y0 + L.audRowH), kTileBg, 4.0f * s);
 
             const float lFs = sb_detail::FitFontSize(wf, 13.5f * s, 10.0f * s, kAudioLabels[i], (minusX0 - innerX0) - 12.0f * s);
-            dl->AddText(wf, lFs, ImVec2(innerX0 + 10.0f * s, yc - lFs * 0.5f), kWhite, kAudioLabels[i]);
+            dl->AddText(wf, lFs, ImVec2(std::floor((innerX0 + 10.0f * s) + 0.5f), std::floor((yc - lFs * 0.5f) + 0.5f)), kWhite, kAudioLabels[i]);
 
             const float by0 = y0 + 3.0f * s, by1 = y0 + L.audRowH - 3.0f * s;
             dl->AddRectFilled(ImVec2(minusX0, by0), ImVec2(minusX1, by1), IM_COL32(42, 50, 64, 255), 4.0f * s);
@@ -821,7 +821,7 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
             dl->AddRectFilled(ImVec2(innerX0, y0), ImVec2(innerX0 + innerW, y0 + L.ctrlRowH), kTileBg, 4.0f * s);
 
             const float lFs = sb_detail::FitFontSize(wf, 13.5f * s, 10.0f * s, kCtrlLabels[i], (minusX0 - innerX0) - 12.0f * s);
-            dl->AddText(wf, lFs, ImVec2(innerX0 + 10.0f * s, yc - lFs * 0.5f), kWhite, kCtrlLabels[i]);
+            dl->AddText(wf, lFs, ImVec2(std::floor((innerX0 + 10.0f * s) + 0.5f), std::floor((yc - lFs * 0.5f) + 0.5f)), kWhite, kCtrlLabels[i]);
 
             const float by0 = y0 + 4.0f * s, by1 = y0 + L.ctrlRowH - 4.0f * s;
             dl->AddRectFilled(ImVec2(minusX0, by0), ImVec2(minusX1, by1), IM_COL32(42, 50, 64, 255), 4.0f * s);
