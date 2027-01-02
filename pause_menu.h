@@ -29,19 +29,19 @@ struct PauseTile {
     const char* rowLabel[4];
     PauseItem   rowItem[4];
 };
-static constexpr int kPauseTiles = 8;
-static constexpr int kTileTimeout = 0, kTileStats = 2, kTileQuit = 7;
+static constexpr int kPauseTiles = 8, kPauseVisible = 6;
+static constexpr int kTileQuit = 0, kTileTimeout = 2, kTileStats = 3;
 inline const PauseTile kPauseNav[kPauseTiles] = {
-    { "Timeout",        0, 0, {}, {} },
-    { "Coaching",       2, 2, { "SUBSTITUTIONS", "COACH SETTINGS" }, { PI_SUBS, PI_COACH } },
-    { "Game Stats",     1, 0, {}, {} },
-    { "Instant Replay", 6, 1, { "WATCH REPLAY" }, { PI_REPLAY } },
-    { "Controller",     7, 4, { "TOUCH CONTROLS", "CONTROLLER TUTORIAL", "PHYSICAL CONTROLS", "CONTROLLER SETTINGS" },
-                              { PI_TOUCH, PI_TUTORIAL, PI_PHYSICAL, PI_CTRL_SETTINGS } },
-    { "Options",        3, 4, { "GAMEPLAY", "PRESENTATION", "CHOOSE SIDE", "SEB MODS" },
-                              { PI_GAMEPLAY, PI_PRESENTATION, PI_SIDE, PI_SEB } },
-    { "Camera",         4, 1, { "CHANGE CAMERA" }, { PI_CAMERA } },
     { "Quit",           5, 0, {}, {} },
+    { "Instant Replay", 6, 1, { "Watch Replay" }, { PI_REPLAY } },
+    { "Timeout",        0, 0, {}, {} },
+    { "Game Stats",     1, 0, {}, {} },
+    { "Coaching",       2, 2, { "Substitutions", "Coach Settings" }, { PI_SUBS, PI_COACH } },
+    { "Options",        3, 4, { "Gameplay", "Presentation", "Choose Side", "SEB Mods" },
+                              { PI_GAMEPLAY, PI_PRESENTATION, PI_SIDE, PI_SEB } },
+    { "Controller",     7, 4, { "Touch Controls", "Controller Tutorial", "Physical Controls", "Controller Settings" },
+                              { PI_TOUCH, PI_TUTORIAL, PI_PHYSICAL, PI_CTRL_SETTINGS } },
+    { "Camera",         4, 1, { "Change Camera" }, { PI_CAMERA } },
 };
 
 struct PauseMenuCallbacks {
@@ -56,7 +56,9 @@ struct PauseMenuState {
     bool   open       = false;
     bool   dismissed  = false;
     bool   touchDown  = false;
-    int    activeTile = 0;     // index into kPauseNav
+    int    activeTile = 1;     // index into kPauseNav
+    int    firstTile  = 0;     // leftmost tile on screen
+    float  downX = 0, downY = 0;
     int    openTile   = -1;    // tile whose dropdown is showing
     // Clickable NBA logo pause button hitbox (replaces stock pause button hidden by Option B)
     bool   nbaBtnShown = false;
@@ -75,12 +77,10 @@ namespace pause_detail {
 
 struct TopBarLayout {
     float sw = 0, sh = 0, s = 1;
-    float hdrH = 62, hdrW = 620;
-    float stripX0 = 0, stripY0 = 76, gap = 14;
-    float tileW = 146, tileH = 128;
-    float resX0 = 16, resY0 = 640, resW = 152, resH = 48;
-    // Dropdown metrics
-    float ddRowH = 44, ddGap = 4;
+    float hdrH = 82, hdrW = 536, railW = 106;
+    float stripX0 = 160, stripY0 = 106, gap = 16;
+    float tileW = 144, tileH = 116, lift = 15;
+    float ddRowH = 35, ddGap = 3;
 };
 
 inline TopBarLayout ComputeTopBar(float sw, float sh) {
@@ -88,35 +88,24 @@ inline TopBarLayout ComputeTopBar(float sw, float sh) {
     L.sw = sw; L.sh = sh;
     L.s  = std::clamp(sh / 720.0f, 0.55f, 1.85f);
     const float s = L.s;
-
-    L.hdrH = 64.0f * s;
-    L.hdrW = std::min(sw * 0.52f, 640.0f * s);
-
-    L.gap   = 13.0f * s;
-    const float sidePad = 24.0f * s;
-    const float availW  = std::max(300.0f * s, sw - sidePad * 2.0f);
-    // Keep the tiles balanced & sleek like 1000025952.png
-    const float idealW  = 152.0f * s;
-    const float maxFitW = (availW - L.gap * (kPauseTiles - 1)) / kPauseTiles;
-    L.tileW = std::min(idealW, maxFitW);
-    L.tileH = std::clamp(L.tileW * 0.88f, 84.0f * s, 136.0f * s);
-    L.stripX0 = sidePad; // Shift tile row flush-left to eliminate left gap
-    L.stripY0 = L.hdrH + 14.0f * s;
-
-    L.resW  = 156.0f * s;
-    L.resH  = 48.0f * s;
-    L.resX0 = 18.0f * s;
-    L.resY0 = sh - 18.0f * s - L.resH;
-
-    L.ddRowH = 42.0f * s;
-    L.ddGap  = 3.0f * s;
-
+    L.hdrH    = 82.0f * s;
+    L.hdrW    = std::min(sw * 0.62f, 536.0f * s);
+    L.railW   = 106.0f * s;
+    L.gap     = 16.0f * s;
+    L.stripX0 = 160.0f * s;
+    L.stripY0 = 106.0f * s;
+    L.tileW   = std::min(144.0f * s, (sw - L.stripX0 - 24.0f * s - L.gap * (kPauseVisible - 1)) / kPauseVisible);
+    L.tileH   = 116.0f * s;
+    L.lift    = 15.0f * s;
+    L.ddRowH  = 35.0f * s;
+    L.ddGap   = 3.0f * s;
     return L;
 }
 
+// Screen rect of a tile; the selected one is raised
 inline void TileRect(const TopBarLayout& L, int idx, float& x0, float& y0, float& x1, float& y1) {
-    x0 = L.stripX0 + idx * (L.tileW + L.gap);
-    y0 = L.stripY0;
+    x0 = L.stripX0 + (idx - g_pauseMenu.firstTile) * (L.tileW + L.gap);
+    y0 = L.stripY0 - (idx == g_pauseMenu.activeTile ? L.lift : 0.0f);
     x1 = x0 + L.tileW;
     y1 = y0 + L.tileH;
 }
@@ -124,9 +113,15 @@ inline void TileRect(const TopBarLayout& L, int idx, float& x0, float& y0, float
 inline void DropdownRect(const TopBarLayout& L, int tile, float& x0, float& y0, float& w) {
     float tx0, ty0, tx1, ty1;
     TileRect(L, tile, tx0, ty0, tx1, ty1);
-    w  = std::max(L.tileW + 104.0f * L.s, 250.0f * L.s);
-    x0 = std::clamp(tx0, 12.0f * L.s, std::max(12.0f * L.s, L.sw - 12.0f * L.s - w));
-    y0 = ty1 + 6.0f * L.s;
+    w  = L.tileW;
+    x0 = tx0;
+    y0 = ty1 + 3.0f * L.s;
+}
+
+inline void SelectTile(int i) {
+    g_pauseMenu.activeTile = std::clamp(i, 0, kPauseTiles - 1);
+    g_pauseMenu.firstTile  = std::clamp(g_pauseMenu.firstTile, g_pauseMenu.activeTile - kPauseVisible + 1, g_pauseMenu.activeTile);
+    g_pauseMenu.openTile   = kPauseNav[g_pauseMenu.activeTile].rows > 0 ? g_pauseMenu.activeTile : -1;
 }
 
 inline void DrawTileIcon(ImDrawList* dl, int idx, ImVec2 c, float r, ImU32 col, float th) {
@@ -250,23 +245,34 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
     if (sz.x <= 10.0f || sz.y <= 10.0f) return false;
     const pause_detail::TopBarLayout L = pause_detail::ComputeTopBar(sz.x, sz.y);
 
-    // Eat ALL DOWN/MOVE/UP touches while 2K27 PAUSE is open (never leak taps to hidden stock UI)
-    // Quit fires on release: opening the popup on press leaks the release to the game
-    static bool quitArmed = false;
-    if (action == 0) quitArmed = false;
-    if (action == 1 || action == 3) {
-        g_pauseMenu.touchDown = false;
-        if (action == 1 && quitArmed && cb.onQuit) cb.onQuit();
-        quitArmed = false;
-        return (action == 3) ? false : true;
+    // Eat ALL touches while paused. Taps act on release, so nothing leaks to the game and swipes can't misfire
+    if (action == 3) { g_pauseMenu.touchDown = false; return false; }
+    if (action == 0) {
+        g_pauseMenu.touchDown = true;
+        g_pauseMenu.downX = tx;
+        g_pauseMenu.downY = ty;
+        return true;
     }
     if (action == 2) return true;
-    if (action != 0) return false;
+    if (action != 1) return false;
+    if (!g_pauseMenu.touchDown) return true;
+    g_pauseMenu.touchDown = false;
 
-    g_pauseMenu.touchDown = true;
+    const float dx = tx - g_pauseMenu.downX;
+    tx = g_pauseMenu.downX;
+    ty = g_pauseMenu.downY;
+    const float s = L.s;
 
-    // 1) Bottom-left RESUME (or BACK while a dropdown is open)
-    if (tx >= L.resX0 && tx <= L.resX0 + L.resW && ty >= L.resY0 && ty <= L.resY0 + L.resH) {
+    // Swipe along the tile row scrolls it
+    if (std::fabs(dx) > 50.0f * s && ty < L.stripY0 + L.tileH) {
+        const int step = std::max(1, static_cast<int>(std::fabs(dx) / (L.tileW + L.gap) + 0.5f));
+        g_pauseMenu.firstTile = std::clamp(g_pauseMenu.firstTile + (dx < 0 ? step : -step), 0, kPauseTiles - kPauseVisible);
+        g_pauseMenu.openTile = -1;
+        return true;
+    }
+
+    // 1) CLOSE (or BACK) at the foot of the left rail
+    if (tx <= L.railW + 24.0f * s && ty >= L.sh - 70.0f * s) {
         if (g_pauseMenu.openTile >= 0) {
             g_pauseMenu.openTile = -1;
             return true;
@@ -276,25 +282,38 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
         return true;
     }
 
-    // 2) Top tiles (always tappable for instant 1-tap switching)
-    for (int i = 0; i < kPauseTiles; ++i) {
+    // 2) Arrows on the selected tile step the selection without firing it
+    const int act = g_pauseMenu.activeTile;
+    if (act >= g_pauseMenu.firstTile && act < g_pauseMenu.firstTile + kPauseVisible) {
+        float x0, y0, x1, y1;
+        pause_detail::TileRect(L, act, x0, y0, x1, y1);
+        const float aw = L.tileW * 0.24f;
+        if (ty >= y0 && ty <= y0 + L.tileH * 0.65f) {
+            if (tx >= x0 && tx <= x0 + aw) { pause_detail::SelectTile(act - 1); return true; }
+            if (tx >= x1 - aw && tx <= x1) { pause_detail::SelectTile(act + 1); return true; }
+        }
+    }
+
+    // 3) Tiles
+    for (int i = g_pauseMenu.firstTile; i < g_pauseMenu.firstTile + kPauseVisible; ++i) {
         float x0, y0, x1, y1;
         pause_detail::TileRect(L, i, x0, y0, x1, y1);
         if (tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1) {
-            g_pauseMenu.activeTile = i;
-            g_pauseMenu.openTile = (kPauseNav[i].rows > 0 && g_pauseMenu.openTile != i) ? i : -1;
+            const bool wasOpen = g_pauseMenu.openTile == i;
+            pause_detail::SelectTile(i);
+            if (wasOpen) g_pauseMenu.openTile = -1;
             if (i == kTileTimeout) {
                 if (cb.onTimeout) cb.onTimeout();
             } else if (i == kTileStats) {
                 if (cb.onOpenItem) cb.onOpenItem(PI_STATS);
             } else if (i == kTileQuit) { // reveals stock Quit dialog cleanly
-                quitArmed = true;
+                if (cb.onQuit) cb.onQuit();
             }
             return true;
         }
     }
 
-    // 3) Dropdown rows; tapping outside closes it
+    // 4) Dropdown rows; tapping outside closes it
     if (g_pauseMenu.openTile >= 0) {
         const PauseTile& tile = kPauseNav[g_pauseMenu.openTile];
         float ddX0, ddY0, ddW;
@@ -313,7 +332,7 @@ inline bool PauseMenu_HandleTouch(float tx, float ty, int action, const PauseMen
     return true;
 }
 
-inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& homeLogo) {
+inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& homeLogo, bool timeoutOk = true) {
     if (!g_sb.isPaused) {
         g_pauseMenu.open      = false;
         g_pauseMenu.dismissed = false;
@@ -332,51 +351,34 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
     const pause_detail::TopBarLayout L = pause_detail::ComputeTopBar(sz.x, sz.y);
     const float s = L.s;
     ImFont* cf = g_sbCondSmallFont ? g_sbCondSmallFont : (g_sbCondFont ? g_sbCondFont : ImGui::GetFont());
-    ImFont* wf = g_sbWideSmallFont ? g_sbWideSmallFont : (g_sbWideFont ? g_sbWideFont : cf);
+    ImFont* wf = g_sbMontSmallFont ? g_sbMontSmallFont : (g_sbMontFont ? g_sbMontFont : cf);
     if (!wf) return;
 
-    const ImU32 kRed      = IM_COL32(224, 52, 62, 255);
-    const ImU32 kGold     = IM_COL32(246, 195, 36, 255);
+    const ImU32 kGold     = IM_COL32(222, 178, 52, 255);
     const ImU32 kWhite    = IM_COL32(252, 253, 255, 255);
     const ImU32 kDarkTxt  = IM_COL32(18, 22, 28, 255);
-    const ImU32 kMuted    = IM_COL32(178, 188, 206, 255);
-    const ImU32 kHdrBg    = IM_COL32(20, 24, 32, 248);
-    const ImU32 kTileBg   = IM_COL32(28, 33, 42, 244);
-    const ImU32 kBorder   = IM_COL32(255, 255, 255, 48);
+    const ImU32 kMuted    = IM_COL32(150, 152, 158, 255);
+    const ImU32 kPanel    = IM_COL32(24, 28, 34, 238);
+    const ImU32 kTileBg   = IM_COL32(52, 55, 62, 218);
+    const ImU32 kBorder   = IM_COL32(255, 255, 255, 70);
+    const ImU32 kFocus    = IM_COL32(230, 240, 48, 255);
 
-    // Optional static pause_bg.jpg -> fallback arena_bg.jpg backdrop behind a clean dark scrim
-    static bool s_pauseBgTried = false;
-    static CachedTexture s_pauseBgTex{};
-    if (!s_pauseBgTried) {
-        s_pauseBgTried = true;
-        s_pauseBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "pause_bg", "pause_bg");
-        if (s_pauseBgTex.id == 0) s_pauseBgTex = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "arena_bg", "arena_bg");
-        if (s_pauseBgTex.id == 0) s_pauseBgTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "pause_bg", "pause_bg_alt");
-        if (s_pauseBgTex.id == 0) s_pauseBgTex = Wipe_GetTexture(kPortraitDir, kPortraitDirAlt, "arena_bg", "arena_bg_alt");
-    }
-    if (s_pauseBgTex.id != 0) {
-        dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(s_pauseBgTex.id)),
-                     ImVec2(0, 0), ImVec2(L.sw, L.sh), ImVec2(0, 0), ImVec2(1, 1),
-                     IM_COL32(255, 255, 255, 255));
-        dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.sw, L.sh), IM_COL32(6, 8, 12, 186));
-    } else {
-        dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.sw, L.sh), IM_COL32(6, 8, 12, 92));
-    }
+    // Live game stays visible: light scrim only
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.sw, L.sh), IM_COL32(6, 8, 12, 45));
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.hdrW, L.hdrH), kPanel);
+    dl->AddRectFilled(ImVec2(0, L.hdrH), ImVec2(L.railW, L.sh), kPanel);
 
-    // Left-anchored top MyNBA header bar + crimson accent line (1000025952.png)
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(L.hdrW, L.hdrH), kHdrBg);
-    dl->AddRectFilled(ImVec2(0, L.hdrH - 3.0f * s), ImVec2(L.sw, L.hdrH), IM_COL32(255, 255, 255, 24));
-    dl->AddRectFilled(ImVec2(0, L.hdrH - 3.0f * s), ImVec2(L.hdrW, L.hdrH), kRed);
-
-    const float padX = 20.0f * s;
-    const float tagFs = 27.0f * s;
-    dl->AddText(wf, tagFs, ImVec2(std::floor((padX) + 0.5f), std::floor(((L.hdrH - tagFs) * 0.5f - 1.0f * s) + 0.5f)), kWhite, "MyNBA");
+    const float padX = 38.0f * s;
+    const float tagFs = 31.0f * s;
+    dl->AddText(wf, tagFs, ImVec2(std::floor(padX + 0.5f), std::floor((L.hdrH - tagFs) * 0.5f + 0.5f)), kWhite, "MyNBA");
 
     char aSc[12], hSc[12], qStr[8], clkStr[16];
     std::snprintf(aSc, sizeof(aSc), "%d", g_sb.away.score);
     std::snprintf(hSc, sizeof(hSc), "%d", g_sb.home.score);
-    sb_detail::FormatQuarter(g_sb.quarter, qStr, sizeof(qStr));
-    if (g_sb.hasClock) sb_detail::FormatClock(g_sb.clockSec, clkStr, sizeof(clkStr));
+    if (g_sb.quarter <= 4) std::snprintf(qStr, sizeof(qStr), "%d", g_sb.quarter);
+    else sb_detail::FormatQuarter(g_sb.quarter, qStr, sizeof(qStr));
+    if (g_sb.hasClock && g_sb.clockSec < 60.0f) std::snprintf(clkStr, sizeof(clkStr), "%.1f", g_sb.clockSec);
+    else if (g_sb.hasClock) sb_detail::FormatClock(g_sb.clockSec, clkStr, sizeof(clkStr));
     else std::snprintf(clkStr, sizeof(clkStr), "0:00");
 
     char aAbBuf[8] = "", hAbBuf[8] = "";
@@ -387,72 +389,94 @@ inline void PauseMenu_Draw(const CachedTexture& awayLogo, const CachedTexture& h
     const char* aAb = pause_detail::ResolvePauseAbbrev(g_sb.away.abbrev, aNameFb, aKeyFb, "AWY", aAbBuf);
     const char* hAb = pause_detail::ResolvePauseAbbrev(g_sb.home.abbrev, hNameFb, hKeyFb, "HME", hAbBuf);
 
-    // Compact away/home logo (or abbrev) + score + QTR + TIME — zero empty gap when logo missing
-    const float lSz = 32.0f * s;
-    const float scFs = 24.0f * s;
-    const float abFs = 15.0f * s;
-    float cx = padX + wf->CalcTextSizeA(tagFs, FLT_MAX, 0.0f, "MyNBA").x + 22.0f * s;
-    if (awayLogo.id != 0) {
-        wipe_detail::DrawLogoNormalized(dl, awayLogo, cx + lSz * 0.5f, L.hdrH * 0.5f, lSz, 1.0f);
-        cx += lSz + 6.0f * s;
-    } else if (aAb && aAb[0]) {
-        dl->AddText(cf, abFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - abFs) * 0.5f + 1.0f * s) + 0.5f)), kMuted, aAb);
-        cx += cf->CalcTextSizeA(abFs, FLT_MAX, 0.0f, aAb).x + 6.0f * s;
-    }
-    dl->AddText(wf, scFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - scFs) * 0.5f) + 0.5f)), kWhite, aSc);
-    cx += wf->CalcTextSizeA(scFs, FLT_MAX, 0.0f, aSc).x + 18.0f * s;
-    if (homeLogo.id != 0) {
-        wipe_detail::DrawLogoNormalized(dl, homeLogo, cx + lSz * 0.5f, L.hdrH * 0.5f, lSz, 1.0f);
-        cx += lSz + 6.0f * s;
-    } else if (hAb && hAb[0]) {
-        dl->AddText(cf, abFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - abFs) * 0.5f + 1.0f * s) + 0.5f)), kMuted, hAb);
-        cx += cf->CalcTextSizeA(abFs, FLT_MAX, 0.0f, hAb).x + 6.0f * s;
-    }
-    dl->AddText(wf, scFs, ImVec2(std::floor((cx) + 0.5f), std::floor(((L.hdrH - scFs) * 0.5f) + 0.5f)), kWhite, hSc);
-    cx += wf->CalcTextSizeA(scFs, FLT_MAX, 0.0f, hSc).x + 22.0f * s;
-    dl->AddLine(ImVec2(cx, 12.0f * s), ImVec2(cx, L.hdrH - 12.0f * s), kBorder, 1.2f);
-    cx += 18.0f * s;
-    dl->AddText(wf, 11.0f * s, ImVec2(std::floor((cx) + 0.5f), std::floor((10.0f * s) + 0.5f)), kMuted, "QTR");
-    dl->AddText(wf, 22.0f * s, ImVec2(std::floor((cx) + 0.5f), std::floor((26.0f * s) + 0.5f)), kWhite, qStr);
-    cx += 74.0f * s;
-    dl->AddText(wf, 11.0f * s, ImVec2(std::floor((cx) + 0.5f), std::floor((10.0f * s) + 0.5f)), kMuted, "TIME");
-    dl->AddText(wf, 22.0f * s, ImVec2(std::floor((cx) + 0.5f), std::floor((26.0f * s) + 0.5f)), kWhite, clkStr);
+    // Logo (or abbrev) + score per team, then centred QTR and TIME columns
+    float cx = padX + wf->CalcTextSizeA(tagFs, FLT_MAX, 0.0f, "MyNBA").x + 20.0f * s;
+    auto team = [&](const CachedTexture& logo, const char* ab, const char* score) {
+        const float lSz = 46.0f * s, scFs = 35.0f * s;
+        if (logo.id != 0) {
+            wipe_detail::DrawLogoNormalized(dl, logo, cx + lSz * 0.5f, L.hdrH * 0.5f, lSz, 1.0f);
+            cx += lSz + 6.0f * s;
+        } else {
+            dl->AddText(wf, 17.0f * s, ImVec2(cx, (L.hdrH - 17.0f * s) * 0.5f), kMuted, ab);
+            cx += wf->CalcTextSizeA(17.0f * s, FLT_MAX, 0.0f, ab).x + 8.0f * s;
+        }
+        dl->AddText(wf, scFs, ImVec2(std::floor(cx + 0.5f), std::floor((L.hdrH - scFs) * 0.5f + 0.5f)), kWhite, score);
+        cx += wf->CalcTextSizeA(scFs, FLT_MAX, 0.0f, score).x + 16.0f * s;
+    };
+    team(awayLogo, aAb, aSc);
+    team(homeLogo, hAb, hSc);
+    auto column = [&](const char* label, const char* value, float w) {
+        sb_detail::DrawCenteredText(dl, wf, 16.0f * s, ImVec2(cx + w * 0.5f, L.hdrH * 0.32f), kWhite, label);
+        sb_detail::DrawCenteredText(dl, wf, 23.0f * s, ImVec2(cx + w * 0.5f, L.hdrH * 0.66f), kWhite, value);
+        cx += w + 8.0f * s;
+    };
+    column("QTR", qStr, 52.0f * s);
+    column("TIME", clkStr, 68.0f * s);
 
-    // Top tiles (dark matte + gold icons; active = crisp white)
-    for (int i = 0; i < kPauseTiles; ++i) {
+    // Tiles: slate cards with ringed gold icons; selected = raised white with arrows
+    for (int i = g_pauseMenu.firstTile; i < g_pauseMenu.firstTile + kPauseVisible; ++i) {
         float x0, y0, x1, y1;
         pause_detail::TileRect(L, i, x0, y0, x1, y1);
         const char* label = kPauseNav[i].label;
         const bool act = (i == g_pauseMenu.activeTile);
+        const bool off = (i == kTileTimeout && !timeoutOk);
+        const ImU32 icon = off ? IM_COL32(222, 178, 52, 70) : kGold;
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), act ? kWhite : kTileBg, 7.0f * s);
-        dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), act ? kWhite : kBorder, 7.0f * s, 0, 1.2f);
-        pause_detail::DrawTileIcon(dl, kPauseNav[i].icon, ImVec2((x0 + x1) * 0.5f, y0 + L.tileH * 0.39f), L.tileH * 0.22f, kGold, 3.0f * s);
-        const float lFs = sb_detail::FitFontSize(wf, 15.0f * s, 9.5f * s, label, L.tileW - 12.0f * s);
-        sb_detail::DrawCenteredText(dl, wf, lFs, ImVec2((x0 + x1) * 0.5f, y1 - 22.0f * s), act ? kDarkTxt : kWhite, label);
-    }
-
-    // Dropdown under the open tile
-    if (g_pauseMenu.openTile >= 0) {
-        const PauseTile& tile = kPauseNav[g_pauseMenu.openTile];
-        float ddX0, ddY0, ddW;
-        pause_detail::DropdownRect(L, g_pauseMenu.openTile, ddX0, ddY0, ddW);
-        for (int i = 0; i < tile.rows; ++i) {
-            const float ry0 = ddY0 + i * (L.ddRowH + L.ddGap);
-            dl->AddRectFilled(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + L.ddRowH), kTileBg, 5.0f * s);
-            dl->AddRect(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + L.ddRowH), kBorder, 5.0f * s, 0, 1.0f);
-            const float fs = sb_detail::FitFontSize(wf, 14.5f * s, 9.5f * s, tile.rowLabel[i], ddW - 44.0f * s);
-            dl->AddText(wf, fs, ImVec2(std::floor((ddX0 + 14.0f * s) + 0.5f), std::floor((ry0 + (L.ddRowH - fs) * 0.5f) + 0.5f)), kWhite, tile.rowLabel[i]);
-            dl->AddText(wf, 13.0f * s, ImVec2(std::floor((ddX0 + ddW - 22.0f * s) + 0.5f), std::floor((ry0 + (L.ddRowH - 13.0f * s) * 0.5f) + 0.5f)),
-                        kMuted, ">");
+        dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), act ? kWhite : kBorder, 7.0f * s, 0, 1.5f * s);
+        const ImVec2 ic((x0 + x1) * 0.5f, y0 + L.tileH * 0.39f);
+        dl->AddCircle(ic, 29.0f * s, icon, 40, 2.0f * s);
+        pause_detail::DrawTileIcon(dl, kPauseNav[i].icon, ic, 24.0f * s, icon, 2.6f * s);
+        const float lFs = sb_detail::FitFontSize(wf, 16.0f * s, 10.0f * s, label, L.tileW - 12.0f * s);
+        sb_detail::DrawCenteredText(dl, wf, lFs, ImVec2(ic.x, y1 - 21.0f * s), act ? kDarkTxt : (off ? kMuted : kWhite), label);
+        if (act) {
+            const float ah = 11.0f * s, aw = 10.0f * s;
+            if (i > 0)
+                dl->AddTriangleFilled(ImVec2(x0 + 11.0f * s, ic.y), ImVec2(x0 + 11.0f * s + aw, ic.y - ah),
+                                      ImVec2(x0 + 11.0f * s + aw, ic.y + ah), kDarkTxt);
+            if (i < kPauseTiles - 1)
+                dl->AddTriangleFilled(ImVec2(x1 - 11.0f * s, ic.y), ImVec2(x1 - 11.0f * s - aw, ic.y + ah),
+                                      ImVec2(x1 - 11.0f * s - aw, ic.y - ah), kDarkTxt);
         }
     }
 
-    // Bottom-left RESUME (or BACK) pill button (1000025952.png style)
-    const bool showBack = g_pauseMenu.openTile >= 0;
-    dl->AddRectFilled(ImVec2(L.resX0, L.resY0), ImVec2(L.resX0 + L.resW, L.resY0 + L.resH), kTileBg, 7.0f * s);
-    dl->AddRect(ImVec2(L.resX0, L.resY0), ImVec2(L.resX0 + L.resW, L.resY0 + L.resH), showBack ? kGold : kBorder, 7.0f * s, 0, 1.3f);
-    sb_detail::DrawCenteredText(dl, wf, 16.5f * s, ImVec2(L.resX0 + L.resW * 0.5f, L.resY0 + L.resH * 0.5f),
-                                showBack ? kGold : kWhite, showBack ? "BACK" : "RESUME");
+    // Scroll thumb after the last visible tile
+    {
+        const float x = L.stripX0 + kPauseVisible * (L.tileW + L.gap) - L.gap + 7.0f * s;
+        const float seg = L.tileH / kPauseTiles;
+        const float y = L.stripY0 + g_pauseMenu.firstTile * seg;
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + 4.0f * s, y + seg * kPauseVisible), IM_COL32(255, 255, 255, 170), 2.0f * s);
+    }
+
+    // Dropdown under the selected tile
+    const int open = g_pauseMenu.openTile;
+    if (open >= g_pauseMenu.firstTile && open < g_pauseMenu.firstTile + kPauseVisible) {
+        const PauseTile& tile = kPauseNav[open];
+        float ddX0, ddY0, ddW;
+        pause_detail::DropdownRect(L, open, ddX0, ddY0, ddW);
+        for (int i = 0; i < tile.rows; ++i) {
+            const float ry0 = ddY0 + i * (L.ddRowH + L.ddGap);
+            const bool focus = (i == 0);
+            dl->AddRectFilled(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + L.ddRowH), focus ? kFocus : kTileBg, 5.0f * s);
+            dl->AddRect(ImVec2(ddX0, ry0), ImVec2(ddX0 + ddW, ry0 + L.ddRowH), focus ? kFocus : kBorder, 5.0f * s, 0, 1.0f);
+            const float fs = sb_detail::FitFontSize(wf, 16.0f * s, 9.0f * s, tile.rowLabel[i], ddW - 14.0f * s);
+            sb_detail::DrawCenteredText(dl, wf, fs, ImVec2(ddX0 + ddW * 0.5f, ry0 + L.ddRowH * 0.5f), focus ? kDarkTxt : kWhite, tile.rowLabel[i]);
+        }
+    }
+
+    // Left rail: NBA logo (nba.png) + CLOSE / BACK
+    static CachedTexture s_nba{};
+    static bool s_nbaTried = false;
+    if (!s_nbaTried) {
+        s_nbaTried = true;
+        s_nba = Wipe_GetTexture(kLogoDir, kLogoDirAlt, "nba", "nba");
+    }
+    const float railX = L.railW * 0.72f;
+    if (s_nba.id != 0) wipe_detail::DrawLogoNormalized(dl, s_nba, railX, L.sh - 105.0f * s, 66.0f * s, 1.0f);
+    else sb_detail::DrawCenteredText(dl, wf, 18.0f * s, ImVec2(railX, L.sh - 105.0f * s), kWhite, "NBA");
+    const float closeY = L.sh - 38.0f * s;
+    dl->AddCircle(ImVec2(34.0f * s, closeY), 7.0f * s, kWhite, 20, 1.6f * s);
+    dl->AddCircleFilled(ImVec2(34.0f * s, closeY), 3.5f * s, kWhite);
+    dl->AddText(wf, 17.0f * s, ImVec2(48.0f * s, closeY - 9.0f * s), kWhite, g_pauseMenu.openTile >= 0 ? "BACK" : "CLOSE");
 }
 
 inline bool PauseMenu_HandleNbaButtonTouch(float tx, float ty, int action, const PauseMenuCallbacks& cb) {

@@ -3948,7 +3948,8 @@ static EGLBoolean hooked_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
                 const bool drawPauseLogos = g_sb.isPaused && !g_pauseMenu.dismissed;
                 const CachedTexture pAway = (drawPauseLogos && g_sb.away.logoKey[0]) ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.away.logoKey, "logo") : CachedTexture{};
                 const CachedTexture pHome = (drawPauseLogos && g_sb.home.logoKey[0]) ? Wipe_GetTexture(kLogoDir, kLogoDirAlt, g_sb.home.logoKey, "logo") : CachedTexture{};
-                PauseMenu_Draw(pAway, pHome);
+                const bool timeoutOk = !(drawPauseLogos && g_pauseTimeoutOk) || g_pauseTimeoutOk();
+                PauseMenu_Draw(pAway, pHome, timeoutOk);
                 g_pauseMenu.nbaBtnShown = false;
             }
             float subTop = 0.0f; // > 0: pause menu showing, drawer goes under its tiles
